@@ -3,7 +3,7 @@ use std::{path::Path, str::FromStr, sync::Arc, time::SystemTime};
 use super::{REPODATA_SHARDS_FILENAME, SHARDS_CACHE_SUFFIX, ShardedRepodata};
 use crate::{
     GatewayError, Reporter,
-    fetch::CacheAction,
+    fetch::{CacheAction, CacheFreshness},
     gateway::{
         error::SubdirNotFoundError,
         sharded_subdir::{decode_zst_bytes_async, is_missing_sharded_repodata_status},
@@ -49,6 +49,7 @@ pub async fn fetch_index(
     channel_base_url: &Url,
     cache_dir: &Path,
     cache_action: CacheAction,
+    cache_freshness: CacheFreshness,
     concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     reporter: Option<&dyn Reporter>,
 ) -> Result<ShardedRepodata, GatewayError> {
@@ -165,36 +166,57 @@ pub async fn fetch_index(
     if cache_action != CacheAction::NoCache
         && let Ok(cache_header) = read_cached_index(&mut cache_reader).await
     {
-        // Check if the cache indicates the resource was unavailable
-        // (404 or 501)
-        if cache_header.not_found {
-            tracing::debug!(
-                "cached not-available response for sharded index at {channel_base_url}"
-            );
-            return Err(create_subdir_not_found_error(channel_base_url));
-        }
-
         // If we are in cache-only mode we can't fetch the index from the server
         if cache_action == CacheAction::ForceCacheOnly {
+            if cache_header.not_found {
+                return Err(create_subdir_not_found_error(channel_base_url));
+            }
             if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
                 tracing::debug!("using locally cached shard index for {channel_base_url}");
                 return Ok(shard_index);
             }
         } else {
-            match cache_header
-                .policy
-                .before_request(&canonical_request, SystemTime::now())
-            {
-                BeforeRequest::Fresh(_) => {
+            let now = SystemTime::now();
+            let override_is_fresh = match cache_freshness {
+                CacheFreshness::Override(max_age) => cache_header.policy.age(now) < max_age,
+                CacheFreshness::AlwaysRevalidate | CacheFreshness::HttpCacheControl => false,
+            };
+            let mut revalidation_request = SimpleRequest::get(&canonical_shards_url);
+            if matches!(
+                cache_freshness,
+                CacheFreshness::AlwaysRevalidate | CacheFreshness::Override(_)
+            ) {
+                revalidation_request.headers.insert(
+                    http::header::CACHE_CONTROL,
+                    http::HeaderValue::from_static("no-cache"),
+                );
+            }
+            let before_request = if override_is_fresh {
+                None
+            } else {
+                Some(
+                    cache_header
+                        .policy
+                        .before_request(&revalidation_request, now),
+                )
+            };
+            match before_request {
+                None | Some(BeforeRequest::Fresh(_)) => {
+                    if cache_header.not_found {
+                        tracing::debug!(
+                            "cached not-available response for sharded index at {channel_base_url}"
+                        );
+                        return Err(create_subdir_not_found_error(channel_base_url));
+                    }
                     if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
                         tracing::debug!("shard index cache hit");
                         return Ok(shard_index);
                     }
                 }
-                BeforeRequest::Stale {
+                Some(BeforeRequest::Stale {
                     request: state_request,
                     ..
-                } => {
+                }) => {
                     if cache_action == CacheAction::UseCacheOnly {
                         // Cache-only and what we have may not be used, so this
                         // subdir has no sharded index we can read. The caller
@@ -271,6 +293,23 @@ pub async fn fetch_index(
                     ) {
                         AfterResponse::NotModified(policy, _) => {
                             download.finish(response.url());
+
+                            if cache_header.not_found {
+                                // Still unavailable. Store the refreshed caching headers so
+                                // the marker stays fresh for as long as the server allows.
+                                write_not_found_cache(cache_reader.get_mut().inner_mut(), policy)
+                                    .await
+                                    .map_err(|e| {
+                                        GatewayError::IoError(
+                                            format!(
+                                                "failed to update not-found cache for shard index at {}",
+                                                cache_path.display()
+                                            ),
+                                            e,
+                                        )
+                                    })?;
+                                return Err(create_subdir_not_found_error(channel_base_url));
+                            }
 
                             match read_shard_index_with_bytes(&mut cache_reader).await {
                                 Ok((shard_index, bytes)) => {

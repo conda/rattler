@@ -313,7 +313,7 @@ async fn parse_records<R: AsRef<[u8]> + Send + 'static>(
 // Tests are only run on non-wasm targets since they use tokio and axum
 #[cfg(test)]
 mod tests {
-    use crate::fetch::CacheAction;
+    use crate::fetch::{CacheAction, CacheFreshness};
     use crate::gateway::error::GatewayError;
     use crate::gateway::subdir::SubdirClient;
     use crate::sparse::FormatBucketSet;
@@ -546,6 +546,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shard_index_freshness_can_force_revalidation() {
+        let server = MockShardedServer::new(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        for freshness in [
+            CacheFreshness::HttpCacheControl,
+            CacheFreshness::AlwaysRevalidate,
+        ] {
+            ShardedSubdir::new(
+                server.channel(),
+                "linux-64".to_string(),
+                rattler_networking::LazyClient::default(),
+                cache_dir.path().to_path_buf(),
+                ShardCachePolicy {
+                    action: CacheAction::CacheOrFetch,
+                    freshness,
+                    missing_shards_are_empty: false,
+                },
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(server.index_request_count(), 2);
+    }
+
+    #[tokio::test]
     async fn test_empty_shard_response_error() {
         let server = MockShardedServer::new(MockShardResponse::Empty).await;
         let channel = server.channel();
@@ -560,6 +590,7 @@ mod tests {
             cache_dir.path().to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::NoCache,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -631,6 +662,7 @@ mod tests {
             cache_dir.path().to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::NoCache,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -673,6 +705,7 @@ mod tests {
             cache_dir.path().to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::NoCache,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -757,6 +790,7 @@ mod tests {
             cache_dir.to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::CacheOrFetch,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -773,6 +807,7 @@ mod tests {
             cache_dir.to_path_buf(),
             ShardCachePolicy {
                 action: cache_only_action,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty,
             },
             None,
@@ -796,6 +831,7 @@ mod tests {
             cache_dir.to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::CacheOrFetch,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -863,6 +899,7 @@ mod tests {
             cache_dir.path().to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::ForceCacheOnly,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: true,
             },
             None,
@@ -1141,6 +1178,7 @@ mod tests {
             cache_dir.to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::NoCache,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
@@ -1211,6 +1249,7 @@ mod tests {
             cache_dir.path().to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::NoCache,
+                freshness: CacheFreshness::default(),
                 missing_shards_are_empty: false,
             },
             None,
