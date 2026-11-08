@@ -34,7 +34,7 @@ file_url = { workspace = true }
 pep508_rs = { workspace = true }
 pep440_rs = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }
 serde_with = { workspace = true, features = ["indexmap_2"] }
 serde-untagged = { workspace = true }
 serde_repr = { workspace = true }

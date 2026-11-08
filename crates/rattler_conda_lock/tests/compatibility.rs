@@ -55,7 +55,7 @@ fn lowercase_hashes(value: &mut Value) {
 }
 
 fn semantic_yaml(source: &str) -> Value {
-    let mut value: Value = serde_yaml::from_str(source).unwrap();
+    let mut value: Value = yaml_serde::from_str(source).unwrap();
     value
         .as_object_mut()
         .unwrap()

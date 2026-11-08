@@ -25,8 +25,8 @@ async fn get_channel_target_from_variant_config(
         .await
         .into_diagnostic()?;
 
-    let variant_config: serde_yaml::Value =
-        serde_yaml::from_str(&variant_config).into_diagnostic()?;
+    let variant_config: yaml_serde::Value =
+        yaml_serde::from_str(&variant_config).into_diagnostic()?;
 
     let channel_target = variant_config
         .get("channel_targets")

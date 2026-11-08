@@ -611,12 +611,12 @@ impl LockFile {
     /// Writes the conda lock to a file
     pub fn to_path(&self, path: &Path) -> Result<(), std::io::Error> {
         let file = std::fs::File::create(path)?;
-        serde_yaml::to_writer(file, self).map_err(std::io::Error::other)
+        yaml_serde::to_writer(file, self).map_err(std::io::Error::other)
     }
 
     /// Writes the conda lock to a string
     pub fn render_to_string(&self) -> Result<String, std::io::Error> {
-        serde_yaml::to_string(self).map_err(std::io::Error::other)
+        yaml_serde::to_string(self).map_err(std::io::Error::other)
     }
 
     /// Returns the platform with the given name.
@@ -1699,7 +1699,7 @@ packages:
         // This catches mismatches between PackageSelector (which serializes
         // the inner UrlOrPath via Display) and the package data (which
         // serializes via Verbatim, preferring the `given` string).
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
@@ -1773,7 +1773,7 @@ packages:
         // the package path. This fails because the selector serializes the
         // inner UrlOrPath (producing "/tmp/project/my_pkg") while the package
         // serializes via Verbatim (producing "file:///tmp/project/my_pkg").
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
