@@ -38,7 +38,7 @@ use std::{
     fs,
     future::ready,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -370,7 +370,7 @@ pub async fn link_package(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref())?;
 
     // register all paths in the install driver path registry
     let clobber_paths = Arc::new(
@@ -727,7 +727,7 @@ pub fn link_package_sync(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref())?;
 
     // register all paths in the install driver path registry
     let clobber_paths = clobber_registry
@@ -1035,9 +1035,10 @@ fn compute_paths(
     index_json: &IndexJson,
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
-) -> Vec<(rattler_conda_types::package::PathsEntry, PathBuf)> {
+) -> Result<Vec<(rattler_conda_types::package::PathsEntry, PathBuf)>, InstallError> {
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
     for entry in &paths_json.paths {
+        ensure_path_stays_inside(&entry.relative_path)?;
         let path = if index_json.noarch.is_python() {
             python_info
                 .unwrap()
@@ -1046,10 +1047,28 @@ fn compute_paths(
         } else {
             entry.relative_path.clone()
         };
+        ensure_path_stays_inside(&path)?;
 
         final_paths.push((entry.clone(), path));
     }
-    final_paths
+    Ok(final_paths)
+}
+
+/// Rejects a path from `paths.json` that is absolute or contains a `..`
+/// component. Such a path is joined to the package directory and to the
+/// prefix, so it could read or write outside of them, for instance through a
+/// symlink that another package placed in the prefix.
+fn ensure_path_stays_inside(path: &Path) -> Result<(), InstallError> {
+    if path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Ok(());
+    }
+    Err(InstallError::FailedToReadPathsJson(std::io::Error::new(
+        ErrorKind::InvalidData,
+        format!("path '{}' is absolute or contains '..'", path.display()),
+    )))
 }
 
 /// A helper function that reads the `paths.json` file from a package unless it
@@ -1779,5 +1798,62 @@ mod test {
             .find(|p| p.path_type == rattler_conda_types::prefix_record::PathType::HardLink)
             .expect("expected patched entry in sync link");
         assert!(patched_sync.sha256_in_prefix.is_some());
+    }
+
+    /// A `paths.json` entry with a `..` component must not be linked outside
+    /// of the prefix.
+    #[tokio::test]
+    async fn test_paths_json_entry_with_parent_dir_is_rejected() {
+        use rattler_conda_types::package::{IndexJson, PathType, PathsEntry, PathsJson};
+        use std::path::PathBuf;
+
+        let temp_dir = tempdir().unwrap();
+        let package_dir = temp_dir.path().join("pkg");
+        fs_err::create_dir_all(&package_dir).unwrap();
+        fs_err::write(temp_dir.path().join("escaped.txt"), "outside").unwrap();
+        let target_dir = temp_dir.path().join("envs").join("prefix");
+        let escaped = temp_dir.path().join("envs").join("escaped.txt");
+
+        let index_json: IndexJson = serde_json::from_str(
+            r#"{"name": "test-pkg", "version": "1.0.0", "build": "0", "build_number": 0}"#,
+        )
+        .unwrap();
+        let paths_json = PathsJson {
+            paths: vec![PathsEntry {
+                relative_path: PathBuf::from("../escaped.txt"),
+                no_link: false,
+                path_type: PathType::HardLink,
+                prefix_placeholder: None,
+                sha256: None,
+                size_in_bytes: None,
+            }],
+            paths_version: 1,
+        };
+        let install_options = InstallOptions {
+            index_json: Some(index_json),
+            paths_json: Some(paths_json),
+            ..InstallOptions::default()
+        };
+        let install_driver = InstallDriver::default();
+        let prefix = Prefix::create(&target_dir).unwrap();
+
+        let result = link_package(
+            &package_dir,
+            &prefix,
+            &install_driver,
+            install_options.clone(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!escaped.exists());
+
+        let result = crate::install::link_package_sync(
+            &package_dir,
+            &prefix,
+            install_driver.clobber_registry.clone(),
+            install_options,
+        );
+        assert!(result.is_err());
+        assert!(!escaped.exists());
     }
 }
