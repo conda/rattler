@@ -323,9 +323,10 @@ pub struct PathsEntry {
     // The alphabetical order of the fields is important for the serialization of the struct.
     // ['_path', 'no_link', 'path_type', 'prefix_placeholder', 'sha256', 'size_in_bytes']
     // rename can't be sorted by the macro yet.
-    /// The relative path from the root of the package
+    /// The relative path from the root of the package. Deserializing or serializing an entry
+    /// whose path is absolute or contains a `..` component fails.
     #[serde(rename = "_path")]
-    #[serde_as(as = "crate::utils::serde::NormalizedPath")]
+    #[serde_as(as = "crate::utils::serde::NormalizedPackagePath")]
     pub relative_path: PathBuf,
 
     /// Whether or not this file should be linked or not when installing the package.
@@ -1398,5 +1399,71 @@ mod test {
             serde_json::from_str::<PathsJson>(&json).unwrap(),
             paths_json
         );
+    }
+
+    /// Deserializes a `paths.json` with a single hardlink entry for `path`.
+    fn paths_json_with_path(path: &str) -> Result<PathsJson, serde_json::Error> {
+        let json = serde_json::json!({
+            "paths": [{"_path": path, "path_type": "hardlink"}],
+            "paths_version": 1,
+        });
+        serde_json::from_value(json)
+    }
+
+    #[test]
+    pub fn test_deserialize_rejects_parent_dir_in_path() {
+        for path in [
+            "../escaped.txt",
+            "lib/../../escaped.txt",
+            "lib\\..\\..\\escaped.txt",
+            "..",
+        ] {
+            let err = paths_json_with_path(path).unwrap_err();
+            assert!(err.to_string().contains("contains '..'"), "{path}: {err}");
+        }
+    }
+
+    #[test]
+    pub fn test_deserialize_rejects_absolute_path() {
+        for path in [
+            "/etc/passwd",
+            "\\Windows\\x",
+            "\\\\server\\share\\x",
+            "C:\\x",
+            "C:x",
+        ] {
+            let err = paths_json_with_path(path).unwrap_err();
+            assert!(err.to_string().contains("is absolute"), "{path}: {err}");
+        }
+    }
+
+    #[test]
+    pub fn test_deserialize_accepts_nested_path() {
+        for path in [
+            "lib/python3.12/site-packages/pkg/__init__.py",
+            "share/..data/x",
+            "./bin/tool",
+        ] {
+            let paths_json = paths_json_with_path(path).unwrap();
+            assert_eq!(paths_json.paths[0].relative_path, Path::new(path));
+        }
+    }
+
+    #[test]
+    pub fn test_serialize_rejects_path_outside_package() {
+        for path in ["../escaped.txt", "/etc/passwd"] {
+            let paths_json = PathsJson {
+                paths: vec![PathsEntry {
+                    relative_path: PathBuf::from(path),
+                    path_type: super::PathType::HardLink,
+                    prefix_placeholder: None,
+                    no_link: false,
+                    sha256: None,
+                    size_in_bytes: None,
+                }],
+                paths_version: 1,
+            };
+            assert!(serde_json::to_string(&paths_json).is_err(), "{path}");
+        }
     }
 }

@@ -71,6 +71,16 @@ pub(crate) fn is_path(path: &str) -> bool {
         Some((letter, ':', '/' | '\\')) if letter.is_alphabetic())
 }
 
+/// Returns true if `path`, a path inside a package, could resolve outside the
+/// directory it is joined to: it is absolute, starts with a drive letter, or
+/// has a `..` component. Both `/` and `\` count as separators, because a
+/// package built on one platform may be installed on Windows.
+pub(crate) fn escapes_package_root(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+        || path.split(['/', '\\']).any(|component| component == "..")
+}
+
 mod tests {
     #[test]
     fn test_ensure_safe_path_component() {
