@@ -1,5 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::borrow::Cow;
 use std::{
-    borrow::Cow,
     fmt::{Display, Formatter},
     path::{Path, PathBuf},
     str::FromStr,
@@ -63,11 +64,18 @@ impl ChannelConfig {
     /// `https://conda.anaconda.org/conda-forge` when the channel alias is
     /// `https://conda.anaconda.org`).
     pub fn strip_channel_alias(&self, base_url: &Url) -> Option<String> {
-        base_url
-            .as_str()
-            .strip_prefix(self.channel_alias.as_str())
-            .map(|s| s.trim_matches('/').to_string())
-            .filter(|s| !s.is_empty())
+        let alias_str = self.channel_alias.as_str();
+        let rest = if alias_str.ends_with('/') {
+            base_url.as_str().strip_prefix(alias_str)?
+        } else {
+            let without_alias = base_url.as_str().strip_prefix(alias_str)?;
+            if !without_alias.is_empty() && !without_alias.starts_with('/') {
+                return None;
+            }
+            without_alias
+        };
+        let trimmed = rest.trim_matches('/');
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     /// Returns the canonical name of a channel with the given base url.
@@ -112,8 +120,10 @@ impl NamedChannelOrUrl {
     pub fn into_base_url(self, config: &ChannelConfig) -> Result<ChannelUrl, ParseChannelError> {
         let url = match self {
             NamedChannelOrUrl::Name(name) => {
+                let name = name.trim_end_matches('/');
                 let mut base_url = config.channel_alias.clone();
                 if let Ok(mut segments) = base_url.path_segments_mut() {
+                    segments.pop_if_empty();
                     for segment in name.split(&['/', '\\']) {
                         segments.push(segment);
                     }
@@ -305,16 +315,20 @@ impl Channel {
     pub(crate) fn try_from_name(name: &str, config: &ChannelConfig) -> Option<Self> {
         // TODO: custom channels
 
-        let dir_name = if name.ends_with('/') {
-            Cow::Borrowed(name)
-        } else {
-            Cow::Owned(format!("{name}/"))
-        };
-
         let name = name.trim_end_matches('/');
+        let mut base_url = config.channel_alias.clone();
+        if let Ok(mut segments) = base_url.path_segments_mut() {
+            segments.pop_if_empty();
+            for segment in name.split(&['/', '\\']) {
+                segments.push(segment);
+            }
+        } else {
+            return None;
+        }
+
         Some(Self {
             platforms: None,
-            base_url: config.channel_alias.join(dir_name.as_ref()).ok()?.into(),
+            base_url: base_url.into(),
             name: (!name.is_empty()).then_some(name).map(str::to_owned),
         })
     }
@@ -557,6 +571,49 @@ mod tests {
 
         // Should be "conda_example", not "artifactory/api/conda/conda_example"
         assert_eq!(channel.name.as_deref(), Some("conda_example"));
+    }
+
+    #[test]
+    fn test_issue_3248_channel_alias_without_trailing_slash() {
+        for alias in [
+            "https://example.jfrog.io/artifactory/api/conda",
+            "https://example.jfrog.io/artifactory/api/conda/",
+        ] {
+            let config = ChannelConfig {
+                channel_alias: Url::parse(alias).unwrap(),
+                root_dir: std::env::current_dir().unwrap(),
+            };
+
+            let expected_url = "https://example.jfrog.io/artifactory/api/conda/conda-forge/";
+
+            let from_str = Channel::from_str("conda-forge", &config).unwrap();
+            assert_eq!(from_str.base_url.url().as_str(), expected_url);
+            assert_eq!(from_str.name.as_deref(), Some("conda-forge"));
+
+            let from_name = Channel::from_name("conda-forge", &config);
+            assert_eq!(from_name.base_url.url().as_str(), expected_url);
+            assert_eq!(from_name.name.as_deref(), Some("conda-forge"));
+
+            let from_named = NamedChannelOrUrl::from_str("conda-forge")
+                .unwrap()
+                .into_channel(&config)
+                .unwrap();
+            assert_eq!(from_named.base_url.url().as_str(), expected_url);
+            assert_eq!(from_named.name.as_deref(), Some("conda-forge"));
+
+            // Verify that strip_channel_alias respects path segment boundaries.
+            let child_url =
+                Url::parse("https://example.jfrog.io/artifactory/api/conda/conda-forge").unwrap();
+            assert_eq!(
+                config.strip_channel_alias(&child_url),
+                Some("conda-forge".to_string())
+            );
+
+            let sibling_url =
+                Url::parse("https://example.jfrog.io/artifactory/api/condaxyz/conda-forge")
+                    .unwrap();
+            assert_eq!(config.strip_channel_alias(&sibling_url), None);
+        }
     }
 
     #[test]
