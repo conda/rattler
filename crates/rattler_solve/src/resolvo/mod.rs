@@ -886,6 +886,60 @@ impl Interner for CondaDependencyProvider<'_> {
         result.trim_end().to_string()
     }
 
+    fn display_merged_solvables_detailed(&self, solvables: &[SolvableId]) -> impl Display + '_ {
+        // Used when two candidate groups would otherwise print the same, such
+        // as `mpi 1.0` built for mpich and for openmpi: add the build strings.
+        const HEAD: usize = 2;
+        const TAIL: usize = 1;
+
+        if solvables.is_empty() {
+            return String::new();
+        }
+
+        let records = solvables
+            .iter()
+            .filter_map(|&id| match self.pool.resolve_solvable(id).record {
+                SolverPackageRecord::Record(rec) => Some(&rec.package_record),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if records.len() != solvables.len() {
+            return self.display_merged_solvables(solvables).to_string();
+        }
+
+        let single_version = records.iter().map(|r| &r.version).all_equal();
+        let entries = records
+            .iter()
+            .map(|r| (r.version.version(), r.build.as_str()))
+            .sorted()
+            .dedup()
+            .map(|(version, build)| {
+                if single_version {
+                    build.to_string()
+                } else {
+                    format!("{version} {build}")
+                }
+            })
+            .collect::<Vec<_>>();
+        let entries = if entries.len() > HEAD + TAIL + 1 {
+            entries[..HEAD]
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(entries[entries.len() - TAIL..].iter().map(String::as_str))
+                .join(" | ")
+        } else {
+            entries.join(" | ")
+        };
+
+        let name = self.display_solvable_name(solvables[0]);
+        if single_version {
+            format!("{name} {} {entries}", records[0].version)
+        } else {
+            format!("{name} {entries}")
+        }
+    }
+
     fn display_name(&self, name: NameId) -> impl Display + '_ {
         self.pool.resolve_package_name(name)
     }

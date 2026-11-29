@@ -1544,7 +1544,7 @@ mod resolvo {
         );
 
         insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
         ├─ conflicting-extras[extra2] can be installed with any of the following options:
@@ -1554,7 +1554,7 @@ mod resolvo {
               ├─ bar >=2, which can be installed with any of the following options:
               │  └─ bar 2
               └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
+                 └─ bar 1, which conflicts with bar 2 reported above.
         "###);
     }
 
@@ -1571,7 +1571,7 @@ mod resolvo {
         );
 
         insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
         ├─ bar >=2 can be installed with any of the following options:
@@ -1579,7 +1579,7 @@ mod resolvo {
         └─ conflicting-extras [extras=[extra1]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
               └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
+                 └─ bar 1, which conflicts with bar 2 reported above.
         "###);
     }
 
