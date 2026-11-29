@@ -5715,7 +5715,7 @@ name = "rattler_pty"
 version = "0.2.18"
 dependencies = [
  "libc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "signal-hook",
  "tokio",
 ]
