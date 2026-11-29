@@ -1075,18 +1075,25 @@ mod resolvo {
         );
     }
 
-    /// When a single node in the conflict merges many versions, the version list
-    /// is abbreviated with an ellipsis instead of printing every version.
+    /// When a node in the conflict merges many versions, consecutive versions
+    /// are shown as a range and a list with gaps is abbreviated with an
+    /// ellipsis instead of printing every version.
     #[test]
     fn test_unsat_merged_versions_are_abbreviated() {
-        // Eight versions of `foo`, all depending on a `bar` that does not exist.
-        // They merge into a single node in the conflict graph.
-        let repo_data: Vec<RepoDataRecord> = (1..=8)
+        // Twelve versions of `foo`: the odd ones depend on a `bar` that does not
+        // exist and the even ones on a `baz` that does not exist. Each group
+        // merges into one node, and each group has gaps where the other one is.
+        let repo_data: Vec<RepoDataRecord> = (1..=12)
             .map(|major| {
                 let version = format!("{major}.0");
+                let dependency = if major % 2 == 1 {
+                    "bar ==1.0"
+                } else {
+                    "baz ==1.0"
+                };
                 let mut record = PackageBuilder::new("foo")
                     .version(&version)
-                    .depends(["bar ==1.0"])
+                    .depends([dependency])
                     .build();
                 // Give each build a unique identifier so they are not deduplicated.
                 record.identifier.identifier.version = version;
@@ -1103,7 +1110,33 @@ mod resolvo {
         let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
         insta::assert_snapshot!(err, @r###"
         Cannot solve the request because of: foo * cannot be installed because there are no viable options:
-        └─ foo 1.0 | 2.0 | ... | 8.0 would require
+        ├─ foo 2.0 | 4.0 | ... | 12.0 would require
+        │  └─ baz ==1.0, for which no candidates were found.
+        └─ foo 1.0 | 3.0 | ... | 11.0 would require
+           └─ bar ==1.0, for which no candidates were found.
+        "###);
+
+        // Consecutive versions collapse into a range.
+        let repo_data: Vec<RepoDataRecord> = (1..=8)
+            .map(|major| {
+                let version = format!("{major}.0");
+                let mut record = PackageBuilder::new("foo")
+                    .version(&version)
+                    .depends(["bar ==1.0"])
+                    .build();
+                record.identifier.identifier.version = version;
+                record.identifier.identifier.build_string = format!("h{major}_0");
+                record
+            })
+            .collect();
+        let task = SolverTask {
+            specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+            ..SolverTask::from_iter([&repo_data])
+        };
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @r###"
+        Cannot solve the request because of: foo * cannot be installed because there are no viable options:
+        └─ foo >=1.0,<=8.0 would require
            └─ bar ==1.0, for which no candidates were found.
         "###);
     }
@@ -1580,6 +1613,8 @@ mod resolvo {
            └─ conflicting-extras 1 would require
               └─ bar <2, which cannot be installed because there are no viable options:
                  └─ bar 1, which conflicts with bar 2 reported above.
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1]] conflicts with bar >=2
         "###);
     }
 

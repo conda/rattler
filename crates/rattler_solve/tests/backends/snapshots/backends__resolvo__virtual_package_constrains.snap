@@ -8,3 +8,5 @@ Cannot solve the request because of: The following packages are incompatible bec
 └─ cuda-version * cannot be installed because there are no viable options:
    └─ cuda-version 12.5 would constrain
       └─ __cuda >=12.1, which conflicts with __cuda 1 reported above
+The conflict comes from these requested packages:
+└─ cuda-version * conflicts with __cuda *
