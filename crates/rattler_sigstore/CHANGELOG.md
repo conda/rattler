@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.4...rattler_sigstore-v0.3.5) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.4](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.3...rattler_sigstore-v0.3.4) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.3](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.2...rattler_sigstore-v0.3.3) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.2](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.1...rattler_sigstore-v0.3.2) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.1](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.0...rattler_sigstore-v0.3.1) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
 ## [0.3.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.5...rattler_sigstore-v0.3.0) - 2026-10-23
 
 ### Changed

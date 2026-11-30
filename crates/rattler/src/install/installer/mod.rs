@@ -23,9 +23,10 @@ use itertools::Itertools;
 use rattler_cache::package_cache::{CacheMetadata, CacheReporter};
 use rattler_conda_types::{
     MatchSpec, PackageName, PackageNameMatcher, PackageRecord, PrefixRecord, RepoDataRecord,
-    Subdir, prefix_record::Link, utils::ensure_safe_path_component,
+    Subdir, package::DistArchiveType, prefix_record::Link, utils::ensure_safe_path_component,
 };
 use rattler_networking::{LazyClient, retry_policies::default_retry_policy};
+use rattler_redaction::strip_url_for_serialization;
 use rayon::prelude::*;
 pub use reporter::Reporter;
 use simple_spawn_blocking::tokio::run_blocking_task;
@@ -929,7 +930,15 @@ async fn link_package(
     driver: &InstallDriver,
     requested_specs: Vec<String>,
 ) -> Result<(), InstallerError> {
-    let record = record.clone();
+    // Prefix records ship with the environment, so they must not carry the
+    // credentials the package was fetched with.
+    let mut record = record.clone();
+    record.url = strip_url_for_serialization(&record.url);
+    if let Some(channel) = &mut record.channel
+        && let Ok(url) = url::Url::parse(channel)
+    {
+        *channel = strip_url_for_serialization(&url).to_string();
+    }
     let target_prefix = target_prefix.clone();
     let cached_package_dir = cached_package_dir.to_path_buf();
     let clobber_registry = driver.clobber_registry.clone();
@@ -1036,17 +1045,33 @@ async fn populate_cache(
             .await
             .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
     } else {
-        cache
-            .get_or_fetch_from_url_with_retry(
-                &record.package_record,
-                record.url.clone(),
-                downloader,
-                default_retry_policy(),
-                reporter,
-                concurrent_requests_semaphore,
-            )
-            .await
-            .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
+        let result = match record.identifier.archive_type {
+            DistArchiveType::Wheel(_) => {
+                cache
+                    .get_or_fetch_wheel_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+            DistArchiveType::Conda(_) => {
+                cache
+                    .get_or_fetch_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+        };
+        result.map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
     }
 }
 
@@ -1579,6 +1604,56 @@ mod tests {
             "empty >=0.1.0",
             "requested_specs should match the original spec"
         );
+    }
+
+    #[tokio::test]
+    async fn test_requested_specs_do_not_persist_credentials() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        let options = rattler_conda_types::ParseMatchSpecOptions::strict().with_conditionals(true);
+        let requested_specs = [
+            "https://user:password@example.com/t/channel-token/private::empty",
+            "empty[url='https://example.com/t/url-token/empty-0.1.0.conda?sig=signature#sha256:abc123']",
+            "empty[when='python[channel=\"https://user:password@example.com/conditional\"]']",
+            "empty[url='file:///t/artifacts/empty-0.1.0.conda']",
+            "empty[url='s3://bucket/t/artifacts/empty-0.1.0.conda']",
+        ]
+        .into_iter()
+        .map(|spec| MatchSpec::from_str(spec, options).unwrap())
+        .collect();
+
+        // The record itself was fetched with credentials too.
+        let mut repo_record = repo_record;
+        repo_record.channel =
+            Some("https://user:password@example.com/t/channel-token/private/".to_string());
+        repo_record.url.set_query(Some("sig=record-signature"));
+
+        let installer = Installer::new().with_requested_specs(requested_specs);
+        install_and_verify_success(installer, &target_prefix, repo_record.clone()).await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        let raw = std::fs::read_to_string(&meta_file_path).unwrap();
+        for secret in ["password", "channel-token", "url-token", "signature"] {
+            assert!(
+                !raw.contains(secret),
+                "conda-meta contains `{secret}`:\n{raw}"
+            );
+        }
+
+        let record = read_prefix_record(&meta_file_path);
+        assert_eq!(
+            record.repodata_record.channel.as_deref(),
+            Some("https://example.com/private/")
+        );
+        assert_eq!(record.repodata_record.url.query(), None);
+        insta::assert_yaml_snapshot!(record.requested_specs, @r#"
+        - "empty[channel=\"https://example.com/private/\"]"
+        - "empty[url=\"https://example.com/empty-0.1.0.conda#sha256:abc123\"]"
+        - "empty[when=\"python[channel=\\\"https://example.com/conditional/\\\"]\"]"
+        - "empty[url=\"file:///t/artifacts/empty-0.1.0.conda\"]"
+        - "empty[url=\"s3://bucket/t/artifacts/empty-0.1.0.conda\"]"
+        "#);
     }
 
     #[tokio::test]
