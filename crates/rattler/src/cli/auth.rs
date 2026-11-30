@@ -167,8 +167,7 @@ enum WorkloadIdentityExchange {
 impl WorkloadIdentityExchange {
     fn name(self) -> String {
         clap::ValueEnum::to_possible_value(&self)
-            .map(|value| value.get_name().to_string())
-            .unwrap_or_default()
+            .map_or_default(|value| value.get_name().to_string())
     }
 }
 
@@ -1112,20 +1111,14 @@ fn token_metadata(token: &str) -> Option<TokenMetadata> {
     let mut scopes = claims
         .get("scope")
         .and_then(Value::as_str)
-        .map(|scope| {
+        .map_or_default(|scope| {
             scope
                 .split_whitespace()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
 
-    scopes.extend(
-        claims
-            .get("scp")
-            .map(string_or_string_array)
-            .unwrap_or_default(),
-    );
+    scopes.extend(claims.get("scp").map_or_default(string_or_string_array));
     scopes.sort();
     scopes.dedup();
 
@@ -1140,18 +1133,14 @@ fn token_metadata(token: &str) -> Option<TokenMetadata> {
             .get("sub")
             .and_then(Value::as_str)
             .map(ToString::to_string),
-        audience: claims
-            .get("aud")
-            .map(string_or_string_array)
-            .unwrap_or_default(),
+        audience: claims.get("aud").map_or_default(string_or_string_array),
     })
 }
 
 fn now_unix_timestamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or_default()
+        .map_or_default(|duration| duration.as_secs() as i64)
 }
 
 fn format_timestamp(timestamp: i64) -> String {

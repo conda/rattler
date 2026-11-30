@@ -3,7 +3,6 @@ exclude = ["benches/**"]
 name = "path_resolver"
 version = "0.2.15"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true

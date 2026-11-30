@@ -183,7 +183,7 @@ impl<'a> SourcePackageDataModel<'a> {
 
         let source_data = CondaSourceData {
             location,
-            variants: self.variants.map(Cow::into_owned).unwrap_or_default(),
+            variants: self.variants.map_or_default(Cow::into_owned),
             package_build_source: self.source,
             identifier_hash: Some(hash),
             sources: self.source_depends,
@@ -220,11 +220,7 @@ impl<'a> From<&'a CondaSourceData> for SourcePackageDataModel<'a> {
                 noarch: full.noarch,
                 variants,
                 purls: Cow::Borrowed(&full.purls),
-                run_exports: full
-                    .run_exports
-                    .as_ref()
-                    .map(Cow::Borrowed)
-                    .unwrap_or_default(),
+                run_exports: full.run_exports.as_ref().map_or_default(Cow::Borrowed),
                 depends: Cow::Borrowed(&full.depends),
                 constrains: Cow::Borrowed(&full.constrains),
                 extra_depends: Cow::Borrowed(&full.extra_depends),
@@ -249,11 +245,7 @@ impl<'a> From<&'a CondaSourceData> for SourcePackageDataModel<'a> {
                 noarch: NoArchType::default(),
                 variants,
                 purls: Cow::Borrowed(&partial.purls),
-                run_exports: partial
-                    .run_exports
-                    .as_ref()
-                    .map(Cow::Borrowed)
-                    .unwrap_or_default(),
+                run_exports: partial.run_exports.as_ref().map_or_default(Cow::Borrowed),
                 depends: Cow::Borrowed(&partial.depends),
                 constrains: Cow::Borrowed(&partial.constrains),
                 extra_depends: Cow::Borrowed(&partial.extra_depends),

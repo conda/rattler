@@ -4,7 +4,6 @@ name = "rattler_pty"
 version = "0.2.18"
 description = "A crate to create pty"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true

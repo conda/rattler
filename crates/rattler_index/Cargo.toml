@@ -6,7 +6,6 @@ edition.workspace = true
 authors = []
 description = "A crate to index conda channels and create a repodata.json file."
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true

@@ -51,8 +51,7 @@ fn render() -> String {
     for (path, sub) in &commands {
         let about = sub
             .get_about()
-            .map(|about| about.to_string().replace('|', "\\|"))
-            .unwrap_or_default();
+            .map_or_default(|about| about.to_string().replace('|', "\\|"));
         writeln!(out, "| `{path}` | {about} |").unwrap();
     }
 
@@ -65,7 +64,7 @@ fn render() -> String {
         if let Some(long) = arg.get_long() {
             names.push(format!("--{long}"));
         }
-        let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+        let help = arg.get_help().map_or_default(ToString::to_string);
         writeln!(out, "- `{}`: {help}", names.join(", ")).unwrap();
     }
 

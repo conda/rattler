@@ -1372,8 +1372,7 @@ pub fn compute_env_hash(
                 let record = c.record();
                 let sha_hex = record
                     .and_then(|r| r.sha256.as_ref())
-                    .map(hex::encode)
-                    .unwrap_or_default();
+                    .map_or_default(hex::encode);
                 if sha_hex.is_empty() {
                     tracing::warn!(
                         "package {} has no sha256; env hash may collide across rebuilds",
@@ -1383,9 +1382,9 @@ pub fn compute_env_hash(
                 format!(
                     "conda\0{}\0{}\0{}\0{}\0{}",
                     c.name().as_normalized(),
-                    record.map(|r| r.version.to_string()).unwrap_or_default(),
-                    record.map(|r| r.build.as_str()).unwrap_or_default(),
-                    record.map(|r| r.subdir.as_str()).unwrap_or_default(),
+                    record.map_or_default(|r| r.version.to_string()),
+                    record.map_or_default(|r| r.build.as_str()),
+                    record.map_or_default(|r| r.subdir.as_str()),
                     sha_hex,
                 )
             }
@@ -1394,8 +1393,7 @@ pub fn compute_env_hash(
                     .as_wheel()
                     .and_then(|w| w.hash.as_ref())
                     .and_then(|h| h.sha256())
-                    .map(hex::encode)
-                    .unwrap_or_default();
+                    .map_or_default(hex::encode);
                 format!(
                     "pypi\0{}\0{}\0{}\0{}",
                     p.name(),

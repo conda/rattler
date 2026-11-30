@@ -3,7 +3,6 @@ name = "rattler_s3"
 version = "0.4.7"
 description = "A crate to streamline interaction with S3 storage for rattler"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
