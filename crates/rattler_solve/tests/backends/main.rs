@@ -1141,6 +1141,51 @@ mod resolvo {
         "###);
     }
 
+    /// Two builds of the same version that clash would print identically, so
+    /// their build strings are shown; lines that don't collide stay short.
+    #[test]
+    fn test_unsat_identical_versions_show_build_strings() {
+        let record = |name: &str, version: &str, build: &str, depends: &[&str]| {
+            let mut record = PackageBuilder::new(name)
+                .version(version)
+                .build_string(build)
+                .depends(depends.iter().copied())
+                .build();
+            record.identifier.identifier.version = version.to_string();
+            record.identifier.identifier.build_string = build.to_string();
+            record
+        };
+        let repo_data = vec![
+            record("mpi", "1.0", "mpich", &[]),
+            record("mpi", "1.0", "openmpi", &[]),
+            record("mpich", "4.3.0", "h1_0", &["mpi 1.0 mpich"]),
+            record("openmpi", "5.0.8", "h2_0", &["mpi 1.0 openmpi"]),
+        ];
+
+        let task = SolverTask {
+            specs: ["mpich", "openmpi"]
+                .iter()
+                .map(|s| MatchSpec::from_str(s, ParseStrictness::Lenient).unwrap())
+                .collect(),
+            ..SolverTask::from_iter([&repo_data])
+        };
+
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @r###"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of mpi
+        ├─ openmpi * can be installed with any of the following options:
+        │  └─ openmpi 5.0.8 would require
+        │     └─ mpi ==1.0 openmpi, which can be installed with any of the following options:
+        │        └─ mpi 1.0 openmpi
+        └─ mpich * cannot be installed because there are no viable options:
+           └─ mpich 4.3.0 would require
+              └─ mpi ==1.0 mpich, which cannot be installed because there are no viable options:
+                 └─ mpi 1.0 mpich, which conflicts with mpi 1.0 openmpi reported above.
+        The conflict comes from these requested packages:
+        └─ mpich * conflicts with openmpi *
+        "###);
+    }
+
     #[test]
     fn test_flags_select_matching_variant() {
         crate::variant_flags_tests::solve_flags_select_matching_variant::<
