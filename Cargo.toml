@@ -146,7 +146,7 @@ reqsign-core = { version = "3", default-features = false }
 reqwest = { version = "0.13", default-features = false }
 reqwest-middleware = { package = "astral-reqwest-middleware", version = "0.5" }
 reqwest-retry = { package = "astral-reqwest-retry", version = "0.9" }
-resolvo = { version = ">=0.12.1, <0.13" }
+resolvo = { git = "https://github.com/prefix-dev/resolvo", branch = "better-unsat-messages" }
 retry-policies = { version = "0.5", default-features = false }
 rkyv = { version = "0.8.18", default-features = false, features = ["std", "bytecheck"] }
 rmp = { version = "0.8" }
