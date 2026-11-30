@@ -92,7 +92,7 @@ pep508_rs = "0.9"
 serde = "1"
 serde_json = "1"
 tracing = "0.1"
-pyo3-file = "0.17"
+pyo3-file = "0.18"
 nix = { version = "0.32", features = ["process"], optional = true }
 
 [build-dependencies]
