@@ -1226,10 +1226,7 @@ mod test {
                     assert!(
                         Some(Ordering::Less) == comparison,
                         "{} is not less than {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );
@@ -1239,10 +1236,7 @@ mod test {
                     assert!(
                         Some(Ordering::Equal) == comparison,
                         "{} is not equal to {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );

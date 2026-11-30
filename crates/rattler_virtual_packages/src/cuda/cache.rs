@@ -218,26 +218,22 @@ fn device_fingerprint() -> Option<DeviceFingerprint> {
         // PCI bus ids of the GPUs the driver exposes to us.
         let gpus_dir = std::fs::read_dir("/proc/driver/nvidia/gpus").ok();
         let has_gpus_dir = gpus_dir.is_some();
-        let mut gpus: Vec<String> = gpus_dir
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut gpus: Vec<String> = gpus_dir.map_or_default(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        });
         gpus.sort();
 
         // The `/dev/nvidiaN` device nodes that are actually present.
-        let mut devices: Vec<String> = std::fs::read_dir("/dev")
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| is_nvidia_device_node(name))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut devices: Vec<String> = std::fs::read_dir("/dev").map_or_default(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| is_nvidia_device_node(name))
+                .collect()
+        });
         devices.sort();
 
         if !has_gpus_dir && devices.is_empty() {

@@ -574,11 +574,7 @@ impl Matches<RepoDataRecord> for MatchSpec {
             return false;
         }
 
-        if !self.matches(&other.package_record) {
-            return false;
-        }
-
-        true
+        self.matches(&other.package_record)
     }
 }
 
@@ -591,11 +587,7 @@ impl Matches<RepoDataRecord> for NamelessMatchSpec {
             return false;
         }
 
-        if !self.matches(&other.package_record) {
-            return false;
-        }
-
-        true
+        self.matches(&other.package_record)
     }
 }
 
