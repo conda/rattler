@@ -76,12 +76,13 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
             // This avoids fatal errors on filesystems like exFAT that
             // cannot represent timestamps before 1980-01-01.
             let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-            let file_time = filetime::FileTime::from_unix_time(clamped as i64, 0);
+            let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
+            let times = std::fs::FileTimes::new().set_modified(file_time);
 
             let result = if is_symlink {
-                filetime::set_symlink_file_times(path, file_time, file_time)
+                std::fs::set_times_nofollow(path, times.set_accessed(file_time))
             } else {
-                filetime::set_file_mtime(path, file_time)
+                std::fs::set_times(path, times)
             };
 
             if let Err(e) = result {

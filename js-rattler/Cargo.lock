@@ -2268,7 +2268,6 @@ dependencies = [
  "bytes",
  "bzip2",
  "csv",
- "filetime",
  "fs-err",
  "futures",
  "futures-util",

@@ -282,8 +282,8 @@ fn unpack_file<R: Read>(
     }
 
     let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = filetime::FileTime::from_unix_time(clamped as i64, 0);
-    if let Err(e) = filetime::set_file_handle_times(&file, None, Some(file_time)) {
+    let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
+    if let Err(e) = file.set_times(std::fs::FileTimes::new().set_modified(file_time)) {
         tracing::warn!(
             "Failed to set mtime for '{}': {}. \
              The target filesystem may not support this timestamp. \
@@ -403,9 +403,12 @@ fn unpacked_destination_path(destination: &Path, entry_path: &Path) -> Option<Pa
 /// redirecting the write to a location outside the destination.
 fn set_mtime_safe(path: &Path, mtime: u64) {
     let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = filetime::FileTime::from_unix_time(clamped as i64, 0);
+    let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
+    let times = std::fs::FileTimes::new()
+        .set_accessed(file_time)
+        .set_modified(file_time);
 
-    if let Err(e) = filetime::set_symlink_file_times(path, file_time, file_time) {
+    if let Err(e) = std::fs::set_times_nofollow(path, times) {
         tracing::warn!(
             "Failed to set mtime for '{}': {}. \
              The target filesystem may not support this timestamp. \
