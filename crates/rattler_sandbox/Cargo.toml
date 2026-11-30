@@ -4,7 +4,6 @@ name = "rattler_sandbox"
 version = "0.2.38"
 description = "A crate to run executables in a sandbox"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 # Note: because `birdcage` is GPL-3.0-or-later, this crate must also be GPL-3.0-or-later
 # We might be able to change this in the future if we switch to a different sandboxing solution.

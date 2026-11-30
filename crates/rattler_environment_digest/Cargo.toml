@@ -5,7 +5,6 @@ edition.workspace = true
 authors = ["Julian Hofer <julian@prefix.dev>"]
 description = "Stable fingerprints of resolved Conda environments"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
