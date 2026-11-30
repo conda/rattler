@@ -105,8 +105,6 @@ jobs:
           path: py-rattler/dist
 
   linux:
-    # Docker on ubuntu-26.04 denies `socketcall`, so the i686 manylinux container
-    # can't resolve hosts: https://github.com/actions/runner-images/issues/14790
     runs-on: ubuntu-26.04
     name: Build ${{ matrix.target }}
     strategy:
@@ -129,6 +127,9 @@ jobs:
           working-directory: py-rattler
           target: ${{ matrix.target }}
           manylinux: auto
+          # Docker on ubuntu-26.04 denies `socketcall`, so the i686 manylinux container
+          # can't resolve hosts: https://github.com/actions/runner-images/issues/14790
+          docker-options: --security-opt seccomp=unconfined
           args: --release --out dist --no-default-features --features rustls,pty
       - name: "Test wheel"
         if: ${{ startsWith(matrix.target, 'x86_64') }}
