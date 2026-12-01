@@ -38,6 +38,10 @@ pub enum S3MiddlewareError {
     #[error("the credentials stored for '{0}' are not S3 credentials")]
     UnsupportedAuthentication(Url),
 
+    /// The middleware does not know how to sign requests with this HTTP method.
+    #[error("the HTTP method '{0}' is not supported for S3 requests")]
+    UnsupportedMethod(Method),
+
     /// The requested expiry is not one the AWS SDK accepts for a presigned URL.
     #[error("cannot presign an S3 request that expires in {}s", expiration.as_secs())]
     Expiration {
@@ -319,7 +323,8 @@ impl S3 {
         }
     }
 
-    /// Generate a pre-signed S3 `GetObject` request.
+    /// Generate a pre-signed URL for the S3 operation that corresponds to
+    /// `method`.
     #[allow(clippy::result_large_err)]
     async fn generate_presigned_s3_url(
         &self,
@@ -359,7 +364,7 @@ impl S3 {
                 .presigned(presign_config)
                 .await
                 .map_err(|e| presign_failed(Box::new(e)))?,
-            Method::POST => client
+            Method::POST | Method::PUT => client
                 .put_object()
                 .bucket(bucket_name)
                 .key(key)
@@ -373,7 +378,7 @@ impl S3 {
                 .presigned(presign_config)
                 .await
                 .map_err(|e| presign_failed(Box::new(e)))?,
-            _ => unimplemented!("Only HEAD, POST and GET are supported for S3 requests"),
+            _ => return Err(S3MiddlewareError::UnsupportedMethod(method.clone())),
         };
 
         Url::parse(presigned_request.uri()).map_err(|source| {
@@ -706,6 +711,68 @@ region = eu-central-1
             .find(|(key, _)| key == "X-Amz-Credential")
             .map(|(_, value)| value.split('/').next().unwrap_or_default().to_owned())
             .expect("presigned URL carries the credentials it was signed with")
+    }
+
+    #[tokio::test]
+    async fn test_presigned_s3_request_put() {
+        let s3 = S3::new(
+            HashMap::from([(
+                "rattler-s3-testing".into(),
+                custom_config(Some(CountingProvider::shared())),
+            )]),
+            AuthenticationStorage::empty(),
+        );
+
+        let presigned = s3
+            .generate_presigned_s3_url(
+                Url::parse("s3://rattler-s3-testing/channel/noarch/repodata.json").unwrap(),
+                &Method::PUT,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            presigned.path(),
+            "/rattler-s3-testing/channel/noarch/repodata.json"
+        );
+        // The SDK records the operation the URL was signed for in `x-id`.
+        assert!(
+            presigned
+                .query_pairs()
+                .any(|(key, value)| key == "x-id" && value == "PutObject"),
+            "not signed as `PutObject`: {presigned}"
+        );
+    }
+
+    #[rstest]
+    #[case::delete(Method::DELETE)]
+    #[case::patch(Method::PATCH)]
+    #[tokio::test]
+    async fn test_unsupported_method_returns_error(#[case] method: Method) {
+        let middleware = S3Middleware::new(
+            HashMap::from([(
+                "rattler-s3-testing".into(),
+                custom_config(Some(CountingProvider::shared())),
+            )]),
+            AuthenticationStorage::empty(),
+        );
+        let client = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+            .with(middleware)
+            .build();
+
+        let error = client
+            .request(method.clone(), "s3://rattler-s3-testing/channel/file")
+            .send()
+            .await
+            .unwrap_err();
+
+        assert!(error.is_middleware(), "unexpected error: {error:?}");
+        assert!(
+            error.to_string().contains(&format!(
+                "the HTTP method '{method}' is not supported for S3 requests"
+            )),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[tokio::test]
