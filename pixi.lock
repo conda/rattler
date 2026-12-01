@@ -665,19 +665,19 @@ environments:
     packages:
       linux-64:
       - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-auth-1.0.2-h2824ed8_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-auth-1.0.4-h08ce118_2.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-cal-1.0.0-hcf7459e_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-common-1.0.6-hebe6cf0_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-compression-1.0.0-ha404f16_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-event-stream-1.0.0-h12d9caf_3.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-http-1.0.0-hb7dfbc4_2.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-io-1.1.2-he71e18f_1.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-mqtt-1.0.0-h816ed1f_2.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-s3-1.3.1-hf63ef51_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-http-1.2.0-hb7dfbc4_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-io-1.1.2-hb517676_2.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-mqtt-1.0.0-h96e0eaf_3.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/aws-c-s3-1.5.2-hc414f84_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-sdkutils-1.0.1-ha404f16_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-checksums-1.0.1-ha404f16_1.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/awscli-2.39.3-py315h433d357_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.0-py315h44cba0c_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/awscli-2.39.5-py315h433d357_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.0-py315h2c135dc_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/brotli-python-1.2.1-py315h80bb748_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/bzip2-1.0.8-hda65f42_10.conda
       - conda: https://prefix.dev/conda-forge/linux-64/docutils-0.18.1-py315h6439f66_2.conda
@@ -698,7 +698,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/python-3.15.2-h6e52b48_100_cp315.conda
       - conda: https://prefix.dev/conda-forge/linux-64/ruamel.yaml.clib-0.2.15-py315h55299fc_6.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/s2n-1.7.13-h6b754c5_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/s2n-1.7.14-h9f1c1ea_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/tk-8.6.13-noxft_h1df4ec4_4.conda
       - conda: https://prefix.dev/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda
       - conda: https://prefix.dev/conda-forge/noarch/backports.zstd-1.8.0-py314h723298c_2.conda
@@ -738,19 +738,19 @@ environments:
       - conda: https://prefix.dev/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/urllib3-2.6.3-pyhd8ed1ab_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/wcwidth-0.2.14-pyhd8ed1ab_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-auth-1.0.2-hb0f553d_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-auth-1.0.4-h3027bad_2.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-cal-1.0.0-h704dcf7_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-common-1.0.6-h9ec13f6_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-compression-1.0.0-h704dcf7_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-event-stream-1.0.0-hf6a2437_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-http-1.0.0-hb821d93_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-io-1.1.2-hc676471_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-mqtt-1.0.0-hfd7962d_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-s3-1.3.1-hb5a0a68_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-event-stream-1.0.0-hd4dad08_3.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-http-1.2.0-hb821d93_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-io-1.1.2-hb1e57cc_2.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-mqtt-1.0.0-h7f0df8d_3.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-c-s3-1.5.2-h9d1e54f_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-sdkutils-1.0.1-hfcfb7ce_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/aws-checksums-1.0.0-h704dcf7_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/awscli-2.39.3-py315h334711a_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.0-py315hfc1646f_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/aws-checksums-1.0.1-hfcfb7ce_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/awscli-2.39.5-py315h334711a_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.0-py315h1b98e07_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/brotli-python-1.2.1-py315h0424ce5_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/bzip2-1.0.8-h374f1ed_10.conda
       - conda: https://prefix.dev/conda-forge/osx-64/docutils-0.18.1-py315h5de8b50_2.conda
@@ -771,7 +771,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-64/pcre2-10.49-h31793e3_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/python-3.15.2-h0abcc05_100_cp315.conda
       - conda: https://prefix.dev/conda-forge/osx-64/ruamel.yaml.clib-0.2.15-py315h218ee3b_6.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/s2n-1.7.13-hb94138d_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/s2n-1.7.14-h23787d1_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/tk-8.6.13-ha6c374e_4.conda
       - conda: https://prefix.dev/conda-forge/osx-64/zstd-1.5.7-hbc1a06c_7.conda
       - conda_source: rattler[956dd844] @ crates/rattler-bin
@@ -794,19 +794,19 @@ environments:
       - conda: https://prefix.dev/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/urllib3-2.6.3-pyhd8ed1ab_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/wcwidth-0.2.14-pyhd8ed1ab_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-auth-1.0.2-hea6b85e_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-auth-1.0.4-h8f39930_2.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-cal-1.0.0-h50d513f_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-common-1.0.6-h602ebc4_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-compression-1.0.0-h50d513f_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-event-stream-1.0.0-h2e6238c_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-http-1.0.0-h66a2f59_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-io-1.1.2-h0f3197d_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-mqtt-1.0.0-h08ad404_2.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-s3-1.3.1-ha811aa9_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-event-stream-1.0.0-h0fb89ad_3.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-http-1.2.0-h66a2f59_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-io-1.1.2-h93f52e9_2.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-mqtt-1.0.0-h8a4e6d2_3.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-s3-1.5.2-h34bae17_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-sdkutils-1.0.1-h8339b81_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-checksums-1.0.0-h50d513f_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.39.3-py315habbd475_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.0-py315h0ce350b_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/aws-checksums-1.0.1-h8339b81_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.39.5-py315habbd475_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.0-py315h1594f6b_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/brotli-python-1.2.1-py315hbb42f36_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/docutils-0.18.1-py315h94a1d43_2.conda
@@ -827,7 +827,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/pcre2-10.49-he63d830_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/python-3.15.2-h2e4dbab_100_cp315.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/ruamel.yaml.clib-0.2.15-py315h829fc9d_6.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/s2n-1.7.13-hd1ca2f0_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/s2n-1.7.14-he0ce667_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/zstd-1.5.7-hf451053_7.conda
       - conda_source: rattler[b05447f0] @ crates/rattler-bin
@@ -851,19 +851,19 @@ environments:
       - conda: https://prefix.dev/conda-forge/noarch/urllib3-2.6.3-pyhd8ed1ab_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/wcwidth-0.2.14-pyhd8ed1ab_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/win_inet_pton-1.1.0-pyh7428d3b_8.conda
-      - conda: https://prefix.dev/conda-forge/win-64/aws-c-auth-1.0.2-h0e45ca3_1.conda
+      - conda: https://prefix.dev/conda-forge/win-64/aws-c-auth-1.0.4-h6bd8025_2.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-cal-1.0.0-h83b9fca_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-common-1.0.6-h7a3f0e1_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-compression-1.0.0-h83b9fca_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-event-stream-1.0.0-h4dcf50f_3.conda
-      - conda: https://prefix.dev/conda-forge/win-64/aws-c-http-1.0.0-hc307142_2.conda
-      - conda: https://prefix.dev/conda-forge/win-64/aws-c-io-1.1.2-hf08500a_1.conda
-      - conda: https://prefix.dev/conda-forge/win-64/aws-c-mqtt-1.0.0-h865aa06_2.conda
-      - conda: https://prefix.dev/conda-forge/win-64/aws-c-s3-1.3.1-hb4a6a51_1.conda
+      - conda: https://prefix.dev/conda-forge/win-64/aws-c-http-1.2.0-hc307142_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/aws-c-io-1.1.2-h55cd884_2.conda
+      - conda: https://prefix.dev/conda-forge/win-64/aws-c-mqtt-1.0.0-hf61754d_3.conda
+      - conda: https://prefix.dev/conda-forge/win-64/aws-c-s3-1.5.2-h3c7e0b5_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-sdkutils-1.0.1-h83b9fca_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-checksums-1.0.1-h83b9fca_1.conda
-      - conda: https://prefix.dev/conda-forge/win-64/awscli-2.39.3-py315h9b8d8fa_0.conda
-      - conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.0-py315h4038152_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/awscli-2.39.5-py315h9b8d8fa_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.0-py315h335cbb1_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/brotli-python-1.2.1-py315h2d564f3_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_10.conda
       - conda: https://prefix.dev/conda-forge/win-64/docutils-0.18.1-py315h5f0381a_2.conda
@@ -973,24 +973,24 @@ packages:
   run_exports: {}
   size: 2131192
   timestamp: 1774975766537
-- conda: https://prefix.dev/conda-forge/linux-64/aws-c-auth-1.0.2-h2824ed8_1.conda
-  sha256: c14266aad1cc2f9ab988526fa186255194499fc2dbf06408d59dfac8f3f867e9
-  md5: d4920601e9eb706cff865cc99360b51d
+- conda: https://prefix.dev/conda-forge/linux-64/aws-c-auth-1.0.4-h08ce118_2.conda
+  sha256: dc0da0c74778508b5f0555482d307722393125a5fe0cab5a43ac7961be30caf1
+  md5: 2665ec49997973aff4dcdec3f59e0e0c
   depends:
-  - __glibc >=2.17,<3.0.a0
   - libgcc >=15
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-sdkutils >=1.0.1,<1.1.0a0
-  - aws-c-io >=1.1.1,<1.2.0a0
+  - __glibc >=2.17,<3.0.a0
   - aws-c-cal >=1.0.0,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-sdkutils >=1.0.1,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-auth >=1.0.2,<1.0.3.0a0
-  size: 135575
-  timestamp: 1793081273494
+    - aws-c-auth >=1.0.4,<1.1.0a0
+  size: 136657
+  timestamp: 1794732392077
 - conda: https://prefix.dev/conda-forge/linux-64/aws-c-cal-1.0.0-hcf7459e_1.conda
   sha256: f56035cbb113894bb56101721bf1ac74ec8facf15ceb2ca6eedc991f11a7411f
   md5: 2009b71b358163738f339c76640b512c
@@ -1050,75 +1050,75 @@ packages:
     - aws-c-event-stream >=1.0.0,<1.1.0a0
   size: 59912
   timestamp: 1794771099787
-- conda: https://prefix.dev/conda-forge/linux-64/aws-c-http-1.0.0-hb7dfbc4_2.conda
-  sha256: f3af3d11b58e6e30abf34ef92bb2c31a76a68508c3b09b7e76d749be26be1a66
-  md5: 0d73738df34d0ed84750b2f49b816c47
+- conda: https://prefix.dev/conda-forge/linux-64/aws-c-http-1.2.0-hb7dfbc4_0.conda
+  sha256: 74270a493fbfde5557d631d26966184522ae42231d7dc6635d1d7d9576f570e5
+  md5: 6dee6b340c0a0e5b8deaf0d256b71f1a
   depends:
-  - libgcc >=15
   - __glibc >=2.17,<3.0.a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-compression >=1.0.0,<1.1.0a0
+  - libgcc >=15
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-compression >=1.0.0,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-http >=1.0.0,<1.1.0a0
-  size: 232761
-  timestamp: 1793046649917
-- conda: https://prefix.dev/conda-forge/linux-64/aws-c-io-1.1.2-he71e18f_1.conda
-  sha256: 2578ec9b456ec7945fd5db173ba79a6e56189e67512f9ddbc265415204ff7807
-  md5: 791df8c70fe31a2bdaebd9143b477d99
+    - aws-c-http >=1.2.0,<1.3.0a0
+  size: 236636
+  timestamp: 1793828209156
+- conda: https://prefix.dev/conda-forge/linux-64/aws-c-io-1.1.2-hb517676_2.conda
+  sha256: 80feb15ca15b7e055011cc87b016034618691c31f6ee8085eafa0889bb88580a
+  md5: 2fb9f06e3a574afc75ea94023cd91d7d
   depends:
   - libgcc >=15
   - __glibc >=2.17,<3.0.a0
-  - s2n >=1.7.13,<1.7.14.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - s2n >=1.7.14,<1.7.15.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-io >=1.1.2,<1.2.0a0
-  size: 215079
-  timestamp: 1794683962628
-- conda: https://prefix.dev/conda-forge/linux-64/aws-c-mqtt-1.0.0-h816ed1f_2.conda
-  sha256: 66eb7fd5c04e8966322fcd06ea4550bf7f62e2f509177cc8047575e994145ed2
-  md5: fbe4981c1d42dd7da93f285aa97bbfb1
+  size: 215337
+  timestamp: 1795459404555
+- conda: https://prefix.dev/conda-forge/linux-64/aws-c-mqtt-1.0.0-h96e0eaf_3.conda
+  sha256: adc2a295b3a328567804750a767322c10f7797e4d06ed91814e82ce9224c46da
+  md5: 0fe4c60396e30afa09ac63e57dc459de
   depends:
-  - __glibc >=2.17,<3.0.a0
   - libgcc >=15
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - __glibc >=2.17,<3.0.a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-mqtt >=1.0.0,<1.1.0a0
-  size: 226610
-  timestamp: 1793083808280
-- conda: https://prefix.dev/conda-forge/linux-64/aws-c-s3-1.3.1-hf63ef51_1.conda
-  sha256: a3c30dbfcfda7bceef18989c1d3d92433ba349fedaf8bca94e37a6afd291604c
-  md5: 6898581538da86a1ecad2a1ff14179c1
+  size: 226797
+  timestamp: 1795448955850
+- conda: https://prefix.dev/conda-forge/linux-64/aws-c-s3-1.5.2-hc414f84_1.conda
+  sha256: a85e9112233d1904879a88bf141b71108e8789bba231c2d9a4d7c6bb21028805
+  md5: 1ca8f0375eb395b587d491eea33462e5
   depends:
   - __glibc >=2.17,<3.0.a0
   - libgcc >=15
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
   - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - openssl >=3.5.9,<4.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-s3 >=1.3.1,<1.4.0a0
-  size: 174871
-  timestamp: 1793103298530
+    - aws-c-s3 >=1.5.2,<1.6.0a0
+  size: 181854
+  timestamp: 1794745372328
 - conda: https://prefix.dev/conda-forge/linux-64/aws-c-sdkutils-1.0.1-ha404f16_0.conda
   sha256: d19396b846746d8713cec74e390f691afcbbb75c970f3d896f4fb1e258658179
   md5: 9d491ed77aa2eef91553d2b0e9e9d701
@@ -1147,9 +1147,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 106099
   timestamp: 1794740626381
-- conda: https://prefix.dev/conda-forge/linux-64/awscli-2.39.3-py315h433d357_0.conda
-  sha256: 1ff1e1338ff8b92ac2b65c4bf974a47ec54dfeec4c99d0db23eca1747a3c9f70
-  md5: db2a6d5eaef9531b54f4481755b8d09b
+- conda: https://prefix.dev/conda-forge/linux-64/awscli-2.39.5-py315h433d357_0.conda
+  sha256: fbabfc3d5f4d6a1a895183dc62d20676d50bcb2a7fc1c7f786a586392957939a
+  md5: b07ff1afe7f2f8dfa184af91e529d1ec
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -1167,31 +1167,31 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16488973
-  timestamp: 1795391869743
-- conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.0-py315h44cba0c_0.conda
-  sha256: 4aaa9d8dae9075d04afb881f7d2013e9b760bbb7a4950b34606555eb8fae48a9
-  md5: 94bd9213137a8d003f632062d3bf4464
+  size: 16526229
+  timestamp: 1795453493939
+- conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.0-py315h2c135dc_1.conda
+  sha256: 3adac8d5b83d5b9485faa36644d74064b069bc013cf5caf4aa76cab74b0c6911
+  md5: d8e40c826a88e959d63088d74570844c
   depends:
   - python
   - __glibc >=2.17,<3.0.a0
   - libgcc >=15
-  - aws-c-s3 >=1.3.1,<1.4.0a0
-  - aws-c-common >=1.0.5,<1.1.0a0
-  - python_abi 3.15.* *_cp315
+  - aws-c-auth >=1.0.4,<1.1.0a0
   - aws-c-mqtt >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.2,<1.2.0a0
-  - aws-c-event-stream >=1.0.0,<1.1.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - s2n >=1.7.14,<1.7.15.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - s2n >=1.7.13,<1.7.14.0a0
+  - aws-c-s3 >=1.5.2,<1.6.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - python_abi 3.15.* *_cp315
   - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-event-stream >=1.0.0,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 311855
-  timestamp: 1794761720622
+  size: 311876
+  timestamp: 1795472592888
 - conda: https://prefix.dev/conda-forge/linux-64/binutils-2.46.1-default_h4852527_103.conda
   sha256: 1198587b78b20fa00ee397d4ea1bdb5098b08100c08ad7b3e6d10912cd487466
   md5: 3624cc8224aec1c58079dad844d354a2
@@ -2384,9 +2384,9 @@ packages:
   run_exports: {}
   size: 10504704
   timestamp: 1795173170498
-- conda: https://prefix.dev/conda-forge/linux-64/s2n-1.7.13-h6b754c5_0.conda
-  sha256: ef6c017a1d428952534730bef644c50717111bc84e217760162886fff488caf5
-  md5: 5c5f6416995b20629a693fae9aaa9993
+- conda: https://prefix.dev/conda-forge/linux-64/s2n-1.7.14-h9f1c1ea_1.conda
+  sha256: fdbcd7f5d197633e8050e2180e361d44c4d91f67d04abbd1f82b7199ba5226be
+  md5: eba27dee2363e832672b0bc3182d63f1
   depends:
   - __glibc >=2.17,<3.0.a0
   - libgcc >=15
@@ -2395,9 +2395,9 @@ packages:
   license_family: Apache
   run_exports:
     weak:
-    - s2n >=1.7.13,<1.7.14.0a0
-  size: 386731
-  timestamp: 1793152179337
+    - s2n >=1.7.14,<1.7.15.0a0
+  size: 386509
+  timestamp: 1795449223779
 - conda: https://prefix.dev/conda-forge/linux-64/shellcheck-0.11.0-hfc2019e_2.conda
   sha256: 0f2a8f55cd54eefdc428cb9699d14725502e4a61d9aecb6f3bc2f22e3bb7ba96
   md5: 9e11e4581c6fd3dae028f3923456dc7f
@@ -3037,23 +3037,23 @@ packages:
   run_exports: {}
   size: 2079880
   timestamp: 1774975813961
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-auth-1.0.2-hb0f553d_1.conda
-  sha256: b4c7740b54be247d96a6078d31a50c6cb32276ac7920dc61b53869d4a6fa0203
-  md5: f87dfb60df163f4e93ee328098d1cf76
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-auth-1.0.4-h3027bad_2.conda
+  sha256: eef2a3858d117c2ac228690cb058aaa4140bfd667482eb858acd89861430bc56
+  md5: fd940a082173610b89d805088f956a8b
   depends:
   - __osx >=11.0
-  - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-sdkutils >=1.0.1,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-cal >=1.0.0,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-auth >=1.0.2,<1.0.3.0a0
-  size: 121136
-  timestamp: 1793081322496
+    - aws-c-auth >=1.0.4,<1.1.0a0
+  size: 121850
+  timestamp: 1794732492104
 - conda: https://prefix.dev/conda-forge/osx-64/aws-c-cal-1.0.0-h704dcf7_1.conda
   sha256: fb089d27dfb099ef1c2b672331b5fc4c3324f808d105e1cd662b63f2ca579b94
   md5: 2e74dbc05fcce10aa8c388a6edc16d7a
@@ -3092,86 +3092,86 @@ packages:
     - aws-c-compression >=1.0.0,<1.1.0a0
   size: 21960
   timestamp: 1790877787258
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-event-stream-1.0.0-hf6a2437_2.conda
-  sha256: 934677df8746273b40830f6bf091adbbaa455ac293e053c026d3d1eaff00d3f3
-  md5: 98bbf751aa4715bd202db27a9b042acc
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-event-stream-1.0.0-hd4dad08_3.conda
+  sha256: 5a233d20f9bc31dc6c025be49034a3ab40c2b10ed5ee58485b40624f9d6be2f5
+  md5: 5880b29b5552a3536e14e61c4d112dbe
   depends:
   - __osx >=11.0
   - libcxx >=21
-  - aws-c-io >=1.1.0,<1.2.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-event-stream >=1.0.0,<1.1.0a0
-  size: 54765
-  timestamp: 1793046196346
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-http-1.0.0-hb821d93_2.conda
-  sha256: f30a6126c0702b4fb8403df4812b9517906a179a5d8586f24b47d6863ba0c094
-  md5: ca1ca82cbb2da3c2eb651bc992c5c6f6
+  size: 54867
+  timestamp: 1794771231232
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-http-1.2.0-hb821d93_0.conda
+  sha256: 1e3ce44d598891b5fa490fffe62c9c34d85f0cfcd692ee4dc5a9d9cb3a1e45e0
+  md5: 8c9b246383ade1f207cf2b325b25dbaa
   depends:
   - __osx >=11.0
   - aws-c-cal >=1.0.0,<1.1.0a0
   - aws-c-compression >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-http >=1.0.0,<1.1.0a0
-  size: 198120
-  timestamp: 1793046728599
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-io-1.1.2-hc676471_1.conda
-  sha256: 61fce2318e7ec2b0a3e9f4838487e55c179ecd4f6d3ed1ee68a09fb1ef15eaac
-  md5: b174828b349821e7fb1de682c17700ff
+    - aws-c-http >=1.2.0,<1.3.0a0
+  size: 201831
+  timestamp: 1793828349047
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-io-1.1.2-hb1e57cc_2.conda
+  sha256: 8c83fde8ebeb0c749f849ffe3facb2de3c06490e3a9d20ee5559a753fae1baef
+  md5: 37f102fb585733a3bc8c7e3583bc582a
   depends:
   - __osx >=11.0
+  - s2n >=1.7.14,<1.7.15.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - s2n >=1.7.13,<1.7.14.0a0
-  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-io >=1.1.2,<1.2.0a0
-  size: 222329
-  timestamp: 1794684029065
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-mqtt-1.0.0-hfd7962d_2.conda
-  sha256: 58f9e4ce1ab7b061c7eff20ce6ed8229a55b05e070101591a5871f3956124428
-  md5: 7ede3f064cd24bb08c8203705c0fc777
+  size: 222012
+  timestamp: 1795459506456
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-mqtt-1.0.0-h7f0df8d_3.conda
+  sha256: 7dbf8a8d141b4e0cebb84dc87c9476d2a1131cb276a43f03ecb3c64f799d0bc9
+  md5: 62b54075c03df1888c1292acddc795c0
   depends:
   - __osx >=11.0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-mqtt >=1.0.0,<1.1.0a0
-  size: 196605
-  timestamp: 1793083857934
-- conda: https://prefix.dev/conda-forge/osx-64/aws-c-s3-1.3.1-hb5a0a68_1.conda
-  sha256: f7d758ce4ceef4ed6aa581c96688bdab5559ecf85dab4a26243a6dac7ad1d2d8
-  md5: 52a0f2c02e2cea8045d96874fa8c6300
+  size: 196705
+  timestamp: 1795449072390
+- conda: https://prefix.dev/conda-forge/osx-64/aws-c-s3-1.5.2-h9d1e54f_1.conda
+  sha256: 065b1c7908c2c47e125ca8f04db990a12cc43d4b1f47790215ce78f882a88f7c
+  md5: 77379683c3fe9f97682ffd64bc454a75
   depends:
   - __osx >=11.0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-s3 >=1.3.1,<1.4.0a0
-  size: 156420
-  timestamp: 1793103474160
+    - aws-c-s3 >=1.5.2,<1.6.0a0
+  size: 162110
+  timestamp: 1794745424959
 - conda: https://prefix.dev/conda-forge/osx-64/aws-c-sdkutils-1.0.1-hfcfb7ce_0.conda
   sha256: eb5001a829809aa1809a0c913e9cb905c8089101f6d57362af89ffaae072e159
   md5: d2ec8a9da2afaad316d3470e043bd6a7
@@ -3185,22 +3185,22 @@ packages:
     - aws-c-sdkutils >=1.0.1,<1.1.0a0
   size: 66006
   timestamp: 1792791355729
-- conda: https://prefix.dev/conda-forge/osx-64/aws-checksums-1.0.0-h704dcf7_0.conda
-  sha256: c5de0296aa4e8811ec5831fe823d360b28dd697c039ccadc814d38ae5ab60c32
-  md5: 3c9bc13abb2df0b2a3c23aa7a3a0e766
+- conda: https://prefix.dev/conda-forge/osx-64/aws-checksums-1.0.1-hfcfb7ce_1.conda
+  sha256: aa29356bfef8a470b6a792b45d6b594556d61d628d27ff2fd33a68fec48c4968
+  md5: 370052ef949df69a6d5ce20681148582
   depends:
   - __osx >=11.0
-  - aws-c-common >=1.0.1,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-checksums >=1.0.0,<1.0.1.0a0
-  size: 96278
-  timestamp: 1790400260721
-- conda: https://prefix.dev/conda-forge/osx-64/awscli-2.39.3-py315h334711a_0.conda
-  sha256: abdd6560f74efa879cce901b1c70c37c09a05ed6c6008b185d6c1e446e709406
-  md5: bea0ebb3f806710b0bcc33391217d36a
+    - aws-checksums >=1.0.1,<1.0.2.0a0
+  size: 96906
+  timestamp: 1794740733980
+- conda: https://prefix.dev/conda-forge/osx-64/awscli-2.39.5-py315h334711a_0.conda
+  sha256: bb444c007456d7fd9bc72e3433b8efb77b0c3efc6d3b44b80d29b700565beab7
+  md5: 52de36c9ecfb9cdfe41629dc0f6ae965
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -3218,30 +3218,30 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16487971
-  timestamp: 1795391950800
-- conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.0-py315hfc1646f_0.conda
-  sha256: 21a6534ae145f4d2a89d46ca769237ece83306c99b8e0b547aed94f26ef3beab
-  md5: ec3c7a27a266c24ada2d9799c650bd26
+  size: 16525357
+  timestamp: 1795453660870
+- conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.0-py315h1b98e07_1.conda
+  sha256: d18c4e67653ba1797c09647312d61f05fde7912140920dbb1f87ed8fdc8de6c3
+  md5: adb6d8bada6f40b2f4cc88c335807c8a
   depends:
   - python
   - __osx >=11.0
-  - aws-c-common >=1.0.5,<1.1.0a0
-  - aws-c-event-stream >=1.0.0,<1.1.0a0
-  - s2n >=1.7.13,<1.7.14.0a0
-  - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - python_abi 3.15.* *_cp315
   - aws-c-mqtt >=1.0.0,<1.1.0a0
-  - aws-c-s3 >=1.3.1,<1.4.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
+  - python_abi 3.15.* *_cp315
+  - aws-c-s3 >=1.5.2,<1.6.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - aws-c-cal >=1.0.0,<1.1.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-event-stream >=1.0.0,<1.1.0a0
   - aws-c-io >=1.1.2,<1.2.0a0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
+  - s2n >=1.7.14,<1.7.15.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 300283
-  timestamp: 1794761782502
+  size: 300226
+  timestamp: 1795472636552
 - conda: https://prefix.dev/conda-forge/osx-64/brotli-python-1.2.1-py315h0424ce5_1.conda
   sha256: 65024c725ac56b30ce842471e5cf5fe8fa4c7c3a66311d76a62451d80cbaed55
   md5: eb0120de734d52feeb51f5832bb4cf70
@@ -4461,9 +4461,9 @@ packages:
   run_exports: {}
   size: 10480836
   timestamp: 1795173212697
-- conda: https://prefix.dev/conda-forge/osx-64/s2n-1.7.13-hb94138d_0.conda
-  sha256: a2d9029389050a19e1bcea3b8f6314eee63c5cd950773bbd1a92d5a89d3488c7
-  md5: e264d59895fb0a12652807c29440772e
+- conda: https://prefix.dev/conda-forge/osx-64/s2n-1.7.14-h23787d1_1.conda
+  sha256: 800ab2813997988c73e9c2df254baab1c5a0ec13e6a1a327cea438cc95d61c24
+  md5: 27de50c4db2fd5b24d4dae88f72ff4f1
   depends:
   - __osx >=11.0
   - openssl >=3.5.9,<4.0a0
@@ -4471,9 +4471,9 @@ packages:
   license_family: Apache
   run_exports:
     weak:
-    - s2n >=1.7.13,<1.7.14.0a0
-  size: 301455
-  timestamp: 1793152476726
+    - s2n >=1.7.14,<1.7.15.0a0
+  size: 301678
+  timestamp: 1795449579098
 - conda: https://prefix.dev/conda-forge/osx-64/shellcheck-0.11.0-h533ed45_2.conda
   sha256: 7c53100e2fe194cebc9cd9d91926b63778c7645e48b8f55a2353c9de62e19d30
   md5: 6ec398097156e198159e54fb437cbe90
@@ -4579,23 +4579,23 @@ packages:
   run_exports: {}
   size: 1855795
   timestamp: 1774975876774
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-auth-1.0.2-hea6b85e_1.conda
-  sha256: a0852b5d98292a9c24c186ac22647bccdee0707958294469e0ad7618a055345d
-  md5: e614ada7d7cf8c9c8a9317b89d1055a7
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-auth-1.0.4-h8f39930_2.conda
+  sha256: 55a5dfaaa2ca0c93bee99dce0fb2556b1e53b835718269be9a8f7632b4299f9f
+  md5: a2f953065595956ec94a92be996f99d4
   depends:
   - __osx >=11.0
   - aws-c-sdkutils >=1.0.1,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-auth >=1.0.2,<1.0.3.0a0
-  size: 116546
-  timestamp: 1793081296776
+    - aws-c-auth >=1.0.4,<1.1.0a0
+  size: 117083
+  timestamp: 1794732417603
 - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-cal-1.0.0-h50d513f_1.conda
   sha256: 0bffdce8b029bf5f0455783279a377f1c8c99c294b0e7f2b55ccf5a9ca24f62e
   md5: 9ee38ba0bbcb179dbb721da815d23059
@@ -4634,86 +4634,86 @@ packages:
     - aws-c-compression >=1.0.0,<1.1.0a0
   size: 21598
   timestamp: 1790877722735
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-event-stream-1.0.0-h2e6238c_2.conda
-  sha256: 53a2027728866549eccd1fc3fc8dbe21f18a46f05a6fee0f298920bee22e6860
-  md5: a2147689190024dc9b0447fdca2ea0d5
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-event-stream-1.0.0-h0fb89ad_3.conda
+  sha256: bf3af782fd3918444ca550821d308e519bc0acf04729a039dc4006d021f88bc0
+  md5: bd3f7b05fba2d40b815da42cf1ace175
   depends:
   - libcxx >=21
   - __osx >=11.0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-event-stream >=1.0.0,<1.1.0a0
-  size: 53874
-  timestamp: 1793046092579
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-http-1.0.0-h66a2f59_2.conda
-  sha256: 39b0e2f883e1d6e21db446dca380d4b4ecc82bfe0224f2f34f83a1dd8f491302
-  md5: d79df7739fc7701c175dbd84d8739baa
+  size: 53808
+  timestamp: 1794771140884
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-http-1.2.0-h66a2f59_0.conda
+  sha256: e38be501702d4302b0268be2390f38c293c4809df661714e3993b3243817e309
+  md5: eadf87e7f61c6af670474d9dd97620d9
   depends:
   - __osx >=11.0
   - aws-c-compression >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.0,<1.2.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-http >=1.0.0,<1.1.0a0
-  size: 189968
-  timestamp: 1793046721944
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-io-1.1.2-h0f3197d_1.conda
-  sha256: 6b39074fb287970990e0df0f00acdaeab75ec59c682ec044fb5d457457f14a21
-  md5: df2dc8a9fbbbeb5e11a74e5644c6ac78
+    - aws-c-http >=1.2.0,<1.3.0a0
+  size: 194255
+  timestamp: 1793828242122
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-io-1.1.2-h93f52e9_2.conda
+  sha256: 71ed54e3a3c9d4e3e6a1c6b20627342ba369bed8364d30d03d040ace4b069460
+  md5: 536e66b3180d3df1fa11b84f8a33d546
   depends:
   - __osx >=11.0
-  - aws-c-common >=1.0.5,<1.1.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - s2n >=1.7.13,<1.7.14.0a0
+  - s2n >=1.7.14,<1.7.15.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-io >=1.1.2,<1.2.0a0
-  size: 213687
-  timestamp: 1794683989420
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-mqtt-1.0.0-h08ad404_2.conda
-  sha256: 35f99ffc79558cf4700e534f58611a1a3ef2f66d4f80686f2e8dc79b49297bf5
-  md5: 95b53d6aaabcf670a5b1afca6b6eae1a
+  size: 213527
+  timestamp: 1795459450143
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-mqtt-1.0.0-h8a4e6d2_3.conda
+  sha256: 1470d2ecd8b75c420cdd8cfabf91751562b1332511db01c00cd6afc56425a39a
+  md5: 42d40fb5fa228e067b598b042f530b14
   depends:
   - __osx >=11.0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.1,<1.2.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
     - aws-c-mqtt >=1.0.0,<1.1.0a0
-  size: 187054
-  timestamp: 1793083831203
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-s3-1.3.1-ha811aa9_1.conda
-  sha256: 931b61b8dc6823ad6311a06690d4e894dc6ba9015033be5580218b57e6fe6008
-  md5: 81401fb7d6ba0c86756cdd42c725b743
+  size: 187086
+  timestamp: 1795448969736
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-s3-1.5.2-h34bae17_1.conda
+  sha256: 72439547e5ce6b3537e02824c6f2b051f057302e0453722f238224b7434378bf
+  md5: e39b6cef340e9f62c7820fd1a038badd
   depends:
   - __osx >=11.0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-s3 >=1.3.1,<1.4.0a0
-  size: 150594
-  timestamp: 1793103375063
+    - aws-c-s3 >=1.5.2,<1.6.0a0
+  size: 156499
+  timestamp: 1794745425153
 - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-sdkutils-1.0.1-h8339b81_0.conda
   sha256: a95eb6475f88897b07b4bf92ee596c7757ab0e12f55480447ea14a5adb0a1337
   md5: 970b62ab4b7b0271ee8a13bb0e303fec
@@ -4727,22 +4727,22 @@ packages:
     - aws-c-sdkutils >=1.0.1,<1.1.0a0
   size: 63701
   timestamp: 1792791254192
-- conda: https://prefix.dev/conda-forge/osx-arm64/aws-checksums-1.0.0-h50d513f_0.conda
-  sha256: 00b081ad4f26edae87c8b9fd884df9699787850c64419ba963c44f7f5bb1f10c
-  md5: d6e2c9135537aab25fc6df9426ad9285
+- conda: https://prefix.dev/conda-forge/osx-arm64/aws-checksums-1.0.1-h8339b81_1.conda
+  sha256: e44d0035154e24530484e2b5f0680b34bbd7e8fa123671a155da525daa5d560e
+  md5: 21d53ad97df4bf69a3abd6c57e1eccef
   depends:
   - __osx >=11.0
-  - aws-c-common >=1.0.1,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-checksums >=1.0.0,<1.0.1.0a0
-  size: 91669
-  timestamp: 1790400193286
-- conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.39.3-py315habbd475_0.conda
-  sha256: 3661c6d9a0d0007e2743aca2e389b65e74ad0ae9a9188d1fe0727dcdb565804f
-  md5: 50361d3ff7a06f3b362accf18f68ca5a
+    - aws-checksums >=1.0.1,<1.0.2.0a0
+  size: 92512
+  timestamp: 1794740703844
+- conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.39.5-py315habbd475_0.conda
+  sha256: 572794d6436a228a2165096d591cb080d5a9281aecd30f511c122bd5082520da
+  md5: 98340c2af1774c2748454d31a7d9d0cf
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -4760,30 +4760,30 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16487755
-  timestamp: 1795391853131
-- conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.0-py315h0ce350b_0.conda
-  sha256: 73ef9c7cee50560359161aada68428742fd2ca93c708981d55bdbcea27d8529c
-  md5: b1878d38f218cbc7a591d920b41b64fd
+  size: 16525363
+  timestamp: 1795453510049
+- conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.0-py315h1594f6b_1.conda
+  sha256: 220c2051ff827f36fc4b92f8a68e036c94e04bcb398ccd793919cc666a59c4a9
+  md5: 44ce822a41f069da1ecde477dbd64381
   depends:
   - python
   - __osx >=11.0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-c-s3 >=1.3.1,<1.4.0a0
-  - aws-c-io >=1.1.2,<1.2.0a0
-  - aws-c-mqtt >=1.0.0,<1.1.0a0
-  - aws-checksums >=1.0.0,<1.0.1.0a0
   - aws-c-event-stream >=1.0.0,<1.1.0a0
   - python_abi 3.15.* *_cp315
-  - aws-c-http >=1.0.0,<1.1.0a0
+  - aws-c-mqtt >=1.0.0,<1.1.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  - aws-c-s3 >=1.5.2,<1.6.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - s2n >=1.7.13,<1.7.14.0a0
-  - aws-c-common >=1.0.5,<1.1.0a0
+  - s2n >=1.7.14,<1.7.15.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 296426
-  timestamp: 1794761750651
+  size: 296570
+  timestamp: 1795472601644
 - conda: https://prefix.dev/conda-forge/osx-arm64/brotli-python-1.2.1-py315hbb42f36_1.conda
   sha256: 17c4e3eceffb6bde82ca6b3ff45b11cf7fd6d992efa26b94764343618f8dedae
   md5: 9d80c49ce7da5b2725cbbfb024467c35
@@ -6046,9 +6046,9 @@ packages:
   run_exports: {}
   size: 9355177
   timestamp: 1795173179432
-- conda: https://prefix.dev/conda-forge/osx-arm64/s2n-1.7.13-hd1ca2f0_0.conda
-  sha256: 95a2edb4e43034f0eafa4478794ba85a2e1b7f3b5296de174886880c05292dee
-  md5: f47f161ad40515a83010c2728da4449e
+- conda: https://prefix.dev/conda-forge/osx-arm64/s2n-1.7.14-he0ce667_1.conda
+  sha256: 1796caaf7d5b17e8757272d3de4069b2e53780932b794e2abc4118545a533ada
+  md5: d46d1326755c3e160976ff3d7a579425
   depends:
   - __osx >=11.0
   - openssl >=3.5.9,<4.0a0
@@ -6056,9 +6056,9 @@ packages:
   license_family: Apache
   run_exports:
     weak:
-    - s2n >=1.7.13,<1.7.14.0a0
-  size: 282630
-  timestamp: 1793152175977
+    - s2n >=1.7.14,<1.7.15.0a0
+  size: 281835
+  timestamp: 1795449201360
 - conda: https://prefix.dev/conda-forge/osx-arm64/shellcheck-0.11.0-hff6ef18_2.conda
   sha256: a50442dbab0a0d08f45bfe66c58ec212a731080cb7efda08c3d57362e3659501
   md5: 1b18e568a6f7cd96731804c1f6021aaa
@@ -6170,25 +6170,25 @@ packages:
   run_exports: {}
   size: 2152519
   timestamp: 1774975834444
-- conda: https://prefix.dev/conda-forge/win-64/aws-c-auth-1.0.2-h0e45ca3_1.conda
-  sha256: 0c39824bf61182cc9b1e980ba4d2711ec316a9ac83da5989f4818df07ec400ca
-  md5: 06263a6c7e45cfd2fdb36f14b0a92dd1
+- conda: https://prefix.dev/conda-forge/win-64/aws-c-auth-1.0.4-h6bd8025_2.conda
+  sha256: 629f074fc0e3f7820cd63c7d1ff096a7a43ab8819e714edd5decee93d281f294
+  md5: a082d4a10f4fe3f297f96245453ae82d
   depends:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-io >=1.1.1,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   - aws-c-sdkutils >=1.0.1,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-auth >=1.0.2,<1.0.3.0a0
-  size: 127808
-  timestamp: 1793081266535
+    - aws-c-auth >=1.0.4,<1.1.0a0
+  size: 128397
+  timestamp: 1794732389338
 - conda: https://prefix.dev/conda-forge/win-64/aws-c-cal-1.0.0-h83b9fca_1.conda
   sha256: 3b392d35692652d9acb952f039239eb117ce44797eb3dba63789dd341d8a8caa
   md5: d9ea5b31ecb95f391993a6623578efc6
@@ -6250,77 +6250,77 @@ packages:
     - aws-c-event-stream >=1.0.0,<1.1.0a0
   size: 58090
   timestamp: 1794771094491
-- conda: https://prefix.dev/conda-forge/win-64/aws-c-http-1.0.0-hc307142_2.conda
-  sha256: 9dea41b517fcb22a91e7d555443335b35c87fa7d5bc8695de552328d870190ab
-  md5: a4e02733ee4b59a2c292973c72752c7c
+- conda: https://prefix.dev/conda-forge/win-64/aws-c-http-1.2.0-hc307142_0.conda
+  sha256: 45ff01c46d419febd773ccc770d499773f5f836588738275a2af777f8f2b6756
+  md5: 0bce506011b07f1c0e4032947ed82231
   depends:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
-  - aws-c-io >=1.1.0,<1.2.0a0
-  - aws-c-compression >=1.0.0,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
+  - aws-c-compression >=1.0.0,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-common >=1.0.5,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-http >=1.0.0,<1.1.0a0
-  size: 213350
-  timestamp: 1793046654304
-- conda: https://prefix.dev/conda-forge/win-64/aws-c-io-1.1.2-hf08500a_1.conda
-  sha256: 4eb2840f22aae4a012c29bc06947e62e4e1a9799b9fb79aa860caec925d33a2d
-  md5: eb4ed6edcbe5e0521cfd504f9f181ac7
+    - aws-c-http >=1.2.0,<1.3.0a0
+  size: 216958
+  timestamp: 1793828210282
+- conda: https://prefix.dev/conda-forge/win-64/aws-c-io-1.1.2-h55cd884_2.conda
+  sha256: 63892f66ead8d05189a330f35c0bd1db9b1b783dbd96690bc3a5d1273731edb0
+  md5: 7234d849c356666147486fbd33d6f185
   depends:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
+  - aws-c-cal >=1.0.0,<1.1.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  license: Apache-2.0
+  license_family: APACHE
+  run_exports:
+    weak:
+    - aws-c-io >=1.1.2,<1.2.0a0
+  size: 211214
+  timestamp: 1795459403467
+- conda: https://prefix.dev/conda-forge/win-64/aws-c-mqtt-1.0.0-hf61754d_3.conda
+  sha256: 79d49056ed0f48f231b335492e7fd787b7d5ea82abc4bea5f133e6854de925a4
+  md5: 61ba82d7953c76f7ae4e2f7148261324
+  depends:
+  - vc >=14.3,<15
+  - vc14_runtime >=14.44.35208
+  - ucrt >=10.0.20348.0
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
+  license: Apache-2.0
+  license_family: APACHE
+  run_exports:
+    weak:
+    - aws-c-mqtt >=1.0.0,<1.1.0a0
+  size: 215036
+  timestamp: 1795448959760
+- conda: https://prefix.dev/conda-forge/win-64/aws-c-s3-1.5.2-h3c7e0b5_1.conda
+  sha256: 9abb74a095ec02ddfeaddbf886f84c9d2ce5742ec1f2e63f674966d8ae8647d0
+  md5: 3af31f93b15c7ea768bb36b7ab163fc8
+  depends:
+  - vc >=14.3,<15
+  - vc14_runtime >=14.44.35208
+  - ucrt >=10.0.20348.0
+  - aws-c-http >=1.2.0,<1.3.0a0
+  - aws-checksums >=1.0.1,<1.0.2.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
+  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-common >=1.0.5,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports:
     weak:
-    - aws-c-io >=1.1.2,<1.2.0a0
-  size: 211172
-  timestamp: 1794683960602
-- conda: https://prefix.dev/conda-forge/win-64/aws-c-mqtt-1.0.0-h865aa06_2.conda
-  sha256: 327224a5a6720782da21724a725f76986e2683a1a073b5f5950a97b7bbb84596
-  md5: db71531e36ca0e41fc127b2cf32a4139
-  depends:
-  - vc >=14.3,<15
-  - vc14_runtime >=14.44.35208
-  - ucrt >=10.0.20348.0
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  license: Apache-2.0
-  license_family: APACHE
-  run_exports:
-    weak:
-    - aws-c-mqtt >=1.0.0,<1.1.0a0
-  size: 214966
-  timestamp: 1793083808361
-- conda: https://prefix.dev/conda-forge/win-64/aws-c-s3-1.3.1-hb4a6a51_1.conda
-  sha256: aa6b1bb205a799fc17ae009b7438263526a5c8fe8d226dc1c160ae222f55800b
-  md5: 54ffa96c8d4cfae306194a17fdea85ff
-  depends:
-  - vc >=14.3,<15
-  - vc14_runtime >=14.44.35208
-  - ucrt >=10.0.20348.0
-  - aws-c-io >=1.1.1,<1.2.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-checksums >=1.0.1,<1.0.2.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
-  - aws-c-common >=1.0.3,<1.1.0a0
-  - aws-c-cal >=1.0.0,<1.1.0a0
-  license: Apache-2.0
-  license_family: APACHE
-  run_exports:
-    weak:
-    - aws-c-s3 >=1.3.1,<1.4.0a0
-  size: 165083
-  timestamp: 1793103281143
+    - aws-c-s3 >=1.5.2,<1.6.0a0
+  size: 172934
+  timestamp: 1794745368455
 - conda: https://prefix.dev/conda-forge/win-64/aws-c-sdkutils-1.0.1-h83b9fca_0.conda
   sha256: bb252e778d05ddc7ad354aa55f4bfdc372e851f865809e7faa1beedba7235882
   md5: 615347aaf79c3d26fc09f0a1aabb37a7
@@ -6351,9 +6351,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 117931
   timestamp: 1794740622600
-- conda: https://prefix.dev/conda-forge/win-64/awscli-2.39.3-py315h9b8d8fa_0.conda
-  sha256: 95416108c022fe14bdfb14d1c97058da1dacd21c5a21bc4b7cde72bc58aa2c64
-  md5: 29f7be7438db9c16173290ae6b9d725b
+- conda: https://prefix.dev/conda-forge/win-64/awscli-2.39.5-py315h9b8d8fa_0.conda
+  sha256: 72779f4e534c9ccfa22677f69ee31792e55cfdb052775493d39b71a8ff50bd3d
+  md5: 3e478e682b20f165ae0ca2f0d0b11416
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -6371,31 +6371,31 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16487342
-  timestamp: 1795391850886
-- conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.0-py315h4038152_0.conda
-  sha256: b928a111d33c3c64aa4074b760e028a1f02d8b4eed234779ca312263083bef2a
-  md5: 7a49cb90e5ad6ab569928d415b661aa2
+  size: 16514748
+  timestamp: 1795453508912
+- conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.0-py315h335cbb1_1.conda
+  sha256: c0eb6a144ea397cfa48deb1b232f22a7cfca6f950ec16ec4e268780daacbbe0d
+  md5: e16180f09be2306caf857d8e6b742b2f
   depends:
   - python
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
-  - aws-c-io >=1.1.2,<1.2.0a0
   - aws-c-event-stream >=1.0.0,<1.1.0a0
-  - aws-c-auth >=1.0.2,<1.0.3.0a0
-  - aws-c-s3 >=1.3.1,<1.4.0a0
+  - aws-c-s3 >=1.5.2,<1.6.0a0
+  - aws-c-http >=1.2.0,<1.3.0a0
   - python_abi 3.15.* *_cp315
+  - aws-c-io >=1.1.2,<1.2.0a0
+  - aws-c-auth >=1.0.4,<1.1.0a0
   - aws-checksums >=1.0.1,<1.0.2.0a0
-  - aws-c-common >=1.0.5,<1.1.0a0
-  - aws-c-mqtt >=1.0.0,<1.1.0a0
+  - aws-c-common >=1.0.6,<1.1.0a0
   - aws-c-cal >=1.0.0,<1.1.0a0
-  - aws-c-http >=1.0.0,<1.1.0a0
+  - aws-c-mqtt >=1.0.0,<1.1.0a0
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 3705860
-  timestamp: 1794761721776
+  size: 3706491
+  timestamp: 1795472566025
 - conda: https://prefix.dev/conda-forge/win-64/brotli-python-1.2.1-py315h2d564f3_1.conda
   sha256: 03ddf93e4a0aee0203b23ef1f7d03d1c361d746bbc2b376d42a5dd37e960bbed
   md5: c35e2d93b887ff75b13ed4446356a2a8
