@@ -5425,6 +5425,7 @@ dependencies = [
  "memmap2",
  "nom 8.0.0",
  "pathdiff",
+ "percent-encoding",
  "proptest",
  "purl",
  "rand 0.10.4",

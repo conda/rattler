@@ -1,10 +1,26 @@
 use super::{CondaArchiveType, DistArchiveType};
 use itertools::Itertools;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
+use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::path::Path;
 use std::str::FromStr;
 use url::Url;
+
+fn filename_from_url(url: &Url) -> Option<Cow<'_, str>> {
+    let filename = url.path_segments().and_then(Iterator::last)?;
+    let filename = percent_encoding::percent_decode_str(filename)
+        .decode_utf8()
+        .ok()?;
+
+    // A percent-encoded separator is part of the URL path segment, but it
+    // cannot be part of a package archive filename on every supported OS.
+    if filename.contains('/') || filename.contains('\\') {
+        return None;
+    }
+
+    Some(filename)
+}
 
 /// A package in the conda ecosystem consists of a `name`, `version`
 /// and `build_string`. This can be used to uniquely identify a package in a
@@ -91,8 +107,7 @@ impl CondaArchiveIdentifier {
     /// Since Conda archives have a format for file names (see [`Self::to_file_name`]) we can
     /// reverse engineer the information that went into it. This function tries to do just that.
     pub fn try_from_url(url: &Url) -> Option<Self> {
-        let filename = url.path_segments().and_then(Iterator::last)?;
-        Self::try_from_filename(filename)
+        Self::try_from_filename(&filename_from_url(url)?)
     }
 }
 
@@ -176,8 +191,7 @@ impl DistArchiveIdentifier {
     /// Since Conda archives have a format for file names (see [`Self::to_file_name`]) we can
     /// reverse engineer the information that went into it. This function tries to do just that.
     pub fn try_from_url(url: &Url) -> Option<Self> {
-        let filename = url.path_segments().and_then(Iterator::last)?;
-        Self::try_from_filename(filename)
+        Self::try_from_filename(&filename_from_url(url)?)
     }
 }
 
@@ -249,5 +263,62 @@ mod test {
             CondaArchiveIdentifier::try_from_filename("numpy-1.24.0-cp39-cp39-linux_x86_64.whl"),
             None
         );
+    }
+
+    #[test]
+    fn test_conda_archive_identifier_from_url_decodes_filename_once() {
+        let url = Url::parse(
+            "https://example.com/w3m-0.5.3%2Bgit20220429-hfd8a14c_1.conda?download=1#package",
+        )
+        .unwrap();
+
+        let archive = CondaArchiveIdentifier::try_from_url(&url).unwrap();
+        assert_eq!(archive.identifier.version, "0.5.3+git20220429");
+        assert_eq!(
+            archive.to_file_name(),
+            "w3m-0.5.3+git20220429-hfd8a14c_1.conda"
+        );
+
+        let url = Url::parse("https://example.com/pkg-1%252Blocal-0.conda").unwrap();
+        let archive = CondaArchiveIdentifier::try_from_url(&url).unwrap();
+        assert_eq!(archive.identifier.version, "1%2Blocal");
+    }
+
+    #[test]
+    fn test_archive_identifier_from_url_decodes_epoch_separator() {
+        let url = Url::parse("https://example.com/dagster-airbyte-1%210.26.14-pyhe01879c_0.conda")
+            .unwrap();
+
+        let archive = CondaArchiveIdentifier::try_from_url(&url).unwrap();
+        assert_eq!(archive.identifier.version, "1!0.26.14");
+    }
+
+    #[test]
+    fn test_dist_archive_identifier_from_url_decodes_filename() {
+        let url = Url::parse("https://example.com/numpy-1.0%2Blocal-py0.whl").unwrap();
+
+        let archive = DistArchiveIdentifier::try_from_url(&url).unwrap();
+        assert_eq!(archive.identifier.version, "1.0+local");
+        assert_eq!(archive.to_file_name(), "numpy-1.0+local-py0.whl");
+    }
+
+    #[test]
+    fn test_archive_identifier_from_url_rejects_invalid_filename_segments() {
+        for filename in [
+            "pkg-1%2Fbad-0.conda",
+            "pkg-1%5Cbad-0.conda",
+            "pkg-1%FF-0.conda",
+        ] {
+            let url = Url::parse(&format!("https://example.com/{filename}")).unwrap();
+            assert!(CondaArchiveIdentifier::try_from_url(&url).is_none());
+        }
+    }
+
+    #[test]
+    fn test_archive_identifier_from_url_preserves_literal_plus() {
+        let url = Url::parse("https://example.com/pkg-1+local-0.conda").unwrap();
+
+        let archive = CondaArchiveIdentifier::try_from_url(&url).unwrap();
+        assert_eq!(archive.identifier.version, "1+local");
     }
 }
