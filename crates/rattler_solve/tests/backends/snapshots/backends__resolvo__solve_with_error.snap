@@ -4,10 +4,10 @@ expression: err
 ---
 Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bors
 ├─ bors >=2 can be installed with any of the following options:
-│  └─ bors 2.1
+│  └─ bors 2.0 | 2.1
 └─ foobar >=2 cannot be installed because there are no viable options:
    └─ foobar 2.0 | 2.1 would require
       └─ bors <2.0, which cannot be installed because there are no viable options:
-         └─ bors >=1.0,<=1.2.1, which conflicts with bors 2.1 reported above.
+         └─ bors >=1.0,<=1.2.1, which conflicts with bors 2.0 | 2.1 reported above.
 The conflict comes from these requested packages:
 └─ foobar >=2 conflicts with bors >=2
