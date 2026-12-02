@@ -1173,16 +1173,16 @@ mod resolvo {
         let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
         insta::assert_snapshot!(err, @r###"
         Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of mpi
-        ├─ openmpi * can be installed with any of the following options:
-        │  └─ openmpi 5.0.8 would require
-        │     └─ mpi ==1.0 openmpi, which can be installed with any of the following options:
-        │        └─ mpi 1.0 openmpi
-        └─ mpich * cannot be installed because there are no viable options:
-           └─ mpich 4.3.0 would require
-              └─ mpi ==1.0 mpich, which cannot be installed because there are no viable options:
-                 └─ mpi 1.0 mpich, which conflicts with mpi 1.0 openmpi reported above.
+        ├─ mpich * can be installed with any of the following options:
+        │  └─ mpich 4.3.0 would require
+        │     └─ mpi ==1.0 mpich, which can be installed with any of the following options:
+        │        └─ mpi 1.0 mpich
+        └─ openmpi * cannot be installed because there are no viable options:
+           └─ openmpi 5.0.8 would require
+              └─ mpi ==1.0 openmpi, which cannot be installed because there are no viable options:
+                 └─ mpi 1.0 openmpi, which conflicts with mpi 1.0 mpich reported above.
         The conflict comes from these requested packages:
-        └─ mpich * conflicts with openmpi *
+        └─ openmpi * conflicts with mpich *
         "###);
     }
 
