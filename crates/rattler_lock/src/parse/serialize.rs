@@ -25,6 +25,8 @@ fn selector_ids_to_package_selectors(ids: Vec<SelectorId>) -> Vec<PackageSelecto
 struct SerializableLockFile<'a, V> {
     version: FileFormatVersion,
     platforms: Vec<SerializablePlatform<'a>>,
+    #[serde(rename = "build-variants", skip_serializing_if = "BTreeMap::is_empty")]
+    build_variants: BTreeMap<&'a str, Vec<PackageSelector>>,
     environments: BTreeMap<&'a String, SerializableEnvironment<'a>>,
     #[serde_as(as = "Vec<V>")]
     packages: Vec<PackageData<'a>>,
@@ -153,6 +155,7 @@ impl Serialize for LockFile {
             .iter()
             .flat_map(|env| env.packages.values())
             .flat_map(|packages| packages.handles().map(|handle| handle.index))
+            .chain(inner.build_variants.values().flatten().copied())
             .collect();
         let mut worklist: Vec<PackageIndex> = used_packages.iter().copied().collect();
         while let Some(idx) = worklist.pop() {
@@ -247,9 +250,34 @@ impl Serialize for LockFile {
             tmp
         };
 
+        // The build variant packages per platform, in their order.
+        let build_variants = inner
+            .build_variants
+            .iter()
+            .filter(|(_, packages)| !packages.is_empty())
+            .map(|(platform, packages)| {
+                let platform_name = inner
+                    .platforms
+                    .get(platform.0)
+                    .expect("Platform indices are valid")
+                    .name
+                    .as_str();
+                let selectors = packages
+                    .iter()
+                    .map(|index| {
+                        PackageSelector::from_selector_id(&SelectorId::new(
+                            &inner.packages[index.0],
+                        ))
+                    })
+                    .collect();
+                (platform_name, selectors)
+            })
+            .collect();
+
         let raw = SerializableLockFile::<V7> {
             version: FileFormatVersion::LATEST,
             platforms,
+            build_variants,
             environments,
             packages,
             _version: PhantomData::<V7>,

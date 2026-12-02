@@ -141,6 +141,10 @@ struct LockFileInner {
     environments: Vec<EnvironmentData>,
     packages: Vec<LockedPackage>,
 
+    /// Per platform, the conda packages that provide build variant
+    /// configuration, in the order the configuration is applied.
+    build_variants: ahash::HashMap<PlatformIndex, Vec<PackageIndex>>,
+
     environment_lookup: ahash::HashMap<String, EnvironmentIndex>,
 }
 
@@ -670,6 +674,35 @@ impl LockFile {
         self.inner.version
     }
 
+    /// Returns the conda packages that provide build variant configuration
+    /// (e.g. a `conda_build_config.yaml` or `variants.yaml`) for a platform, in
+    /// the order their configuration is applied.
+    pub fn build_variant_packages(
+        &self,
+        platform: Platform<'_>,
+    ) -> impl ExactSizeIterator<Item = &CondaPackageData> + '_ {
+        self.inner
+            .build_variants
+            .get(&platform.index)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|index| {
+                self.inner.packages[index.0]
+                    .as_conda()
+                    .expect("build variant packages are conda packages")
+            })
+    }
+
+    /// Returns true if any platform has build variant packages, see
+    /// [`Self::build_variant_packages`].
+    pub fn has_build_variant_packages(&self) -> bool {
+        self.inner
+            .build_variants
+            .values()
+            .any(|packages| !packages.is_empty())
+    }
+
     /// Returns the full, deduplicated list of packages stored in the
     /// lockfile's package table.
     ///
@@ -1010,6 +1043,7 @@ mod test {
     #[case::v7_partial_source_extra_depends("v7/partial-source-extra-depends-lock.yml")]
     #[case::v7_partial_source_flags("v7/partial-source-flags-lock.yml")]
     #[case::v7_partial_source_run_exports("v7/partial-source-run-exports-lock.yml")]
+    #[case::v7_build_variants("v7/build-variants-lock.yml")]
     fn test_parse(#[case] file_name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/conda-lock")
@@ -1024,6 +1058,8 @@ mod test {
     #[case::v7_missing_platform("v7/missing_platform.yml")]
     #[case::v7_missing_platform("v7/duplicate_platform_definition.yml")]
     #[case::v7_missing_platform("v7/duplicate_platform_use.yml")]
+    #[case::v7_build_variants_pypi("v7/build_variants_pypi.yml")]
+    #[case::v7_build_variants_unknown_platform("v7/build_variants_unknown_platform.yml")]
     fn test_parse_fail(#[case] file_name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/lock_parse_fails")
@@ -1058,6 +1094,74 @@ mod test {
         let rerendered_lock_file = parsed_lock_file.render_to_string().unwrap();
 
         similar_asserts::assert_eq!(rendered_lock_file, rerendered_lock_file);
+    }
+
+    #[test]
+    fn test_build_variant_packages() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/conda-lock/v7/build-variants-lock.yml");
+        let lock_file = LockFile::from_path(&path).unwrap();
+        assert!(lock_file.has_build_variant_packages());
+
+        let names = |platform: &str| {
+            lock_file
+                .build_variant_packages(lock_file.platform(platform).unwrap())
+                .map(|package| package.name().as_normalized().to_owned())
+                .collect::<Vec<_>>()
+        };
+        // The order is kept, not sorted.
+        assert_eq!(names("linux-64"), ["my-variants", "conda-forge-pinning"]);
+        assert_eq!(names("osx-arm64"), ["conda-forge-pinning"]);
+
+        // Rebuilding the lock file with the builder gives the same file.
+        let mut builder = LockFile::builder()
+            .with_platforms(
+                lock_file
+                    .platforms()
+                    .map(|platform| crate::PlatformData {
+                        name: platform.name().clone(),
+                        subdir: platform.subdir(),
+                        virtual_packages: platform.virtual_packages().to_vec(),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        for platform in lock_file.platforms() {
+            builder
+                .set_build_variant_packages(
+                    platform.name().as_str(),
+                    lock_file.build_variant_packages(platform).cloned(),
+                )
+                .unwrap();
+        }
+        let (_, environment) = lock_file.environments().next().unwrap();
+        builder.set_channels("default", environment.channels().to_vec());
+        for platform in environment.platforms() {
+            for package in environment.conda_packages(platform).unwrap() {
+                builder
+                    .add_conda_package("default", platform.name().as_str(), package.clone())
+                    .unwrap();
+            }
+        }
+        similar_asserts::assert_eq!(
+            lock_file.render_to_string().unwrap(),
+            builder.finish().render_to_string().unwrap()
+        );
+    }
+
+    /// A lock file without build variant packages doesn't mention them.
+    #[test]
+    fn test_no_build_variant_packages() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/conda-lock/v7/python-from-conda-only-lock.yml");
+        let lock_file = LockFile::from_path(&path).unwrap();
+        assert!(!lock_file.has_build_variant_packages());
+        assert!(
+            !lock_file
+                .render_to_string()
+                .unwrap()
+                .contains("build-variants")
+        );
     }
 
     /// Absolute paths on Windows are not properly parsed.

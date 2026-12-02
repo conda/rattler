@@ -99,6 +99,9 @@ pub struct LockFileBuilder {
     /// All packages stored in the lock file.
     packages: Vec<LockedPackage>,
 
+    /// Per platform, the packages that provide build variant configuration.
+    build_variants: HashMap<PlatformIndex, Vec<PackageIndex>>,
+
     /// Maps unique binary package identifiers to their index in `conda_packages`.
     /// Used for deduplication of binary packages.
     binary_package_indices: HashMap<UniqueBinaryIdentifier, PackageIndex>,
@@ -348,6 +351,39 @@ impl LockFileBuilder {
         Ok(self)
     }
 
+    /// Sets the conda packages that provide build variant configuration for a
+    /// platform, in the order their configuration is applied, replacing any
+    /// set before.
+    pub fn set_build_variant_packages(
+        &mut self,
+        platform_name: &str,
+        packages: impl IntoIterator<Item = CondaPackageData>,
+    ) -> Result<&mut Self, ParseCondaLockError> {
+        let platform_index = self.find_platform_index(platform_name).map_err(|_e| {
+            ParseCondaLockError::UnknownPlatform {
+                environment: String::from("build-variants"),
+                platform: platform_name.to_string(),
+            }
+        })?;
+        let indices = packages
+            .into_iter()
+            .map(|package| self.register_conda_package(package).index)
+            .collect();
+        self.build_variants.insert(platform_index, indices);
+        Ok(self)
+    }
+
+    /// Sets the conda packages that provide build variant configuration for a
+    /// platform, see [`Self::set_build_variant_packages`].
+    pub fn with_build_variant_packages(
+        mut self,
+        platform_name: &str,
+        packages: impl IntoIterator<Item = CondaPackageData>,
+    ) -> Result<Self, ParseCondaLockError> {
+        self.set_build_variant_packages(platform_name, packages)?;
+        Ok(self)
+    }
+
     /// Records that an environment targets a platform, even when no package is
     /// selected for it. Adding packages does this implicitly; call this to keep
     /// a platform that resolves to an empty package set.
@@ -584,6 +620,7 @@ impl LockFileBuilder {
                 version: FileFormatVersion::LATEST,
                 platforms: self.platforms,
                 packages: self.packages,
+                build_variants: self.build_variants.into_iter().collect(),
                 environments,
                 environment_lookup,
             }),

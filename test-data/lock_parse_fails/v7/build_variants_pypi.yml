@@ -1,0 +1,8 @@
+version: 7
+platforms:
+  - name: linux-64
+build-variants:
+  linux-64:
+    - pypi: https://files.pythonhosted.org/packages/foo-1.0-py3-none-any.whl
+environments: {}
+packages: []

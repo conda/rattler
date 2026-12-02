@@ -31,11 +31,35 @@ use crate::{
 struct DeserializableLockFile<P> {
     #[serde(default)]
     platforms: Vec<DeserializablePlatformData>,
+    /// Per platform, the conda packages that provide build variant
+    /// configuration, in the order their configuration is applied.
+    #[serde(default, rename = "build-variants")]
+    build_variants: BTreeMap<String, Vec<DeserializableCondaSelector>>,
     environments: BTreeMap<String, DeserializableEnvironment>,
     #[serde_as(as = "Vec<P>")]
     packages: Vec<PackageData>,
     #[serde(skip)]
     _data: PhantomData<P>,
+}
+
+/// A selector of a conda package (build variant packages are only conda
+/// packages).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DeserializableCondaSelector {
+    Conda { conda: UrlOrPath },
+    CondaSource { conda_source: SourceIdentifier },
+}
+
+impl From<DeserializableCondaSelector> for DeserializablePackageSelector {
+    fn from(selector: DeserializableCondaSelector) -> Self {
+        match selector {
+            DeserializableCondaSelector::Conda { conda } => Self::Conda { conda },
+            DeserializableCondaSelector::CondaSource { conda_source } => {
+                Self::CondaSource { conda_source }
+            }
+        }
+    }
 }
 
 /// Lock file struct for legacy (V4-V6) deserialization.
@@ -731,6 +755,7 @@ fn parse_from_lock_legacy<P>(
             environments,
             environment_lookup,
             packages,
+            build_variants: ahash::HashMap::default(),
         }),
     })
 }
@@ -972,6 +997,34 @@ fn parse_from_lock<P>(
         });
     }
 
+    // Parse the build variant packages
+    let mut build_variants: ahash::HashMap<PlatformIndex, Vec<PackageIndex>> =
+        ahash::HashMap::with_capacity(raw.build_variants.len());
+    for (platform_name, selectors) in raw.build_variants {
+        let Some((platform_index, platform_data)) = platforms
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.name.as_str() == platform_name)
+        else {
+            return Err(ParseCondaLockError::UnknownPlatform {
+                environment: String::from("build-variants"),
+                platform: platform_name,
+            });
+        };
+        let indices = selectors
+            .into_iter()
+            .map(|selector| {
+                resolve_package_selector(
+                    selector.into(),
+                    "build-variants",
+                    platform_data.subdir,
+                    &selector_index,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        build_variants.insert(PlatformIndex(platform_index), indices);
+    }
+
     Ok(LockFile {
         inner: Arc::new(LockFileInner {
             version: file_version,
@@ -979,6 +1032,7 @@ fn parse_from_lock<P>(
             environments,
             environment_lookup,
             packages,
+            build_variants,
         }),
     })
 }

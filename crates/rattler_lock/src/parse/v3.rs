@@ -298,6 +298,7 @@ pub fn parse_v3_or_lower(
             version,
             platforms,
             packages,
+            build_variants: ahash::HashMap::default(),
             environment_lookup: [(DEFAULT_ENVIRONMENT_NAME.to_string(), EnvironmentIndex(0))]
                 .into_iter()
                 .collect(),
