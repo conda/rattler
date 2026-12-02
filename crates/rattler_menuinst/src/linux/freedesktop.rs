@@ -44,7 +44,7 @@ const USER_EXPORT_DIR: &str = "menuinst/exports/share";
 /// The `environment.d` file, relative to the user config directory, that adds
 /// [`USER_EXPORT_DIR`] to `XDG_DATA_DIRS`. Systemd user sessions read it at
 /// login.
-const ENVIRONMENT_D_FILE: &str = "environment.d/60-menuinst.conf";
+const ENVIRONMENT_D_FILE: &str = "environment.d/60-rattler-menuinst.conf";
 
 /// The content of [`ENVIRONMENT_D_FILE`]. systemd expands the variables at
 /// login, so the file doesn't contain any path and is the same for everyone.
