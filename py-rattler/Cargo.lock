@@ -4823,7 +4823,7 @@ dependencies = [
 [[package]]
 name = "resolvo"
 version = "0.12.2"
-source = "git+https://github.com/prefix-dev/resolvo?branch=better-unsat-messages#00c7bc33afe5b517dca4e60f268e0102ca5837dc"
+source = "git+https://github.com/prefix-dev/resolvo?branch=better-unsat-messages#6ad194d053ebb12931a9f9bf5999f36bd2f858a9"
 dependencies = [
  "ahash",
  "elsa",
