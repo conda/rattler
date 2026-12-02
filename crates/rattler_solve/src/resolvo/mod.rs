@@ -889,16 +889,12 @@ impl Interner for CondaDependencyProvider<'_> {
         let all_versions = self
             .records
             .get(&self.solvable_name(solvables[0]))
-            .map(|candidates| {
-                candidates
-                    .candidates
-                    .iter()
-                    .filter_map(|&id| self.pool.resolve_solvable(id).record.version())
-                    .sorted()
-                    .dedup()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|candidates| candidates.candidates.iter())
+            .filter_map(|&id| self.pool.resolve_solvable(id).record.version())
+            .sorted()
+            .dedup()
+            .collect::<Vec<_>>();
         let segments = version_runs(&all_versions, &versions)
             .into_iter()
             .flat_map(|run| match run.as_slice() {
