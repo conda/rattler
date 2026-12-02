@@ -58,12 +58,10 @@ XDG_DATA_DIRS=\"${XDG_DATA_HOME:-$HOME/.local/share}/menuinst/exports/share:${XD
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     DesktopFile,
-    Icon,
     DBusService,
-    MimeInfo,
-    Metainfo,
-    SearchProvider,
-    KRunnerPlugin,
+    Icon,
+    /// MIME info, metainfo, search providers and `KRunner` plugins
+    Other,
 }
 
 impl Kind {
@@ -96,17 +94,16 @@ impl Kind {
             ["dbus-1", "services", name] => {
                 Some((Kind::DBusService, name.strip_suffix(".service")?))
             }
-            ["mime", "packages", name] => Some((Kind::MimeInfo, name.strip_suffix(".xml")?)),
+            ["mime", "packages", name] | ["metainfo", name] => {
+                Some((Kind::Other, name.strip_suffix(".xml")?))
+            }
             ["metainfo", "releases", name] => {
-                Some((Kind::Metainfo, name.strip_suffix(".releases.xml")?))
+                Some((Kind::Other, name.strip_suffix(".releases.xml")?))
             }
-            ["metainfo", name] => Some((Kind::Metainfo, name.strip_suffix(".xml")?)),
             ["gnome-shell", "search-providers", name] => {
-                Some((Kind::SearchProvider, name.strip_suffix(".ini")?))
+                Some((Kind::Other, name.strip_suffix(".ini")?))
             }
-            ["krunner", "dbusplugins", name] => {
-                Some((Kind::KRunnerPlugin, name.strip_suffix(".desktop")?))
-            }
+            ["krunner", "dbusplugins", name] => Some((Kind::Other, name.strip_suffix(".desktop")?)),
             _ => None,
         }
     }
@@ -132,9 +129,7 @@ fn select(rel: &Path, app_id: &str, icon_names: &HashSet<String>) -> Option<Kind
                     .strip_prefix(app_id)
                     .is_some_and(|rest| rest.starts_with('.'))
         }
-        Kind::MimeInfo | Kind::Metainfo | Kind::SearchProvider | Kind::KRunnerPlugin => {
-            matches_app_id(name, app_id)
-        }
+        Kind::Other => matches_app_id(name, app_id),
     };
     selected.then_some(kind)
 }
@@ -935,22 +930,22 @@ mod tests {
             Some(Kind::DBusService)
         );
         assert_eq!(s("dbus-1/services/org.example.App-foo.service"), None);
-        assert_eq!(s("mime/packages/org.example.App.xml"), Some(Kind::MimeInfo));
+        assert_eq!(s("mime/packages/org.example.App.xml"), Some(Kind::Other));
         assert_eq!(
             s("metainfo/org.example.App.metainfo.xml"),
-            Some(Kind::Metainfo)
+            Some(Kind::Other)
         );
         assert_eq!(
             s("metainfo/releases/org.example.App.releases.xml"),
-            Some(Kind::Metainfo)
+            Some(Kind::Other)
         );
         assert_eq!(
             s("gnome-shell/search-providers/org.example.App.SearchProvider.ini"),
-            Some(Kind::SearchProvider)
+            Some(Kind::Other)
         );
         assert_eq!(
             s("krunner/dbusplugins/org.example.App.desktop"),
-            Some(Kind::KRunnerPlugin)
+            Some(Kind::Other)
         );
         assert_eq!(s("doc/org.example.App.txt"), None);
     }
