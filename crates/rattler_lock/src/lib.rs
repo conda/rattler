@@ -684,8 +684,7 @@ impl LockFile {
         self.inner
             .build_variants
             .get(&platform.index)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+            .map_or(&[][..], Vec::as_slice)
             .iter()
             .map(|index| {
                 self.inner.packages[index.0]
