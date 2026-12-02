@@ -376,9 +376,7 @@ fn channel_name_for_url(url: &Url) -> Option<String> {
     {
         return None;
     }
-    Channel::try_from_name(&name, &config)
-        .is_some_and(|derived| derived.base_url.url().as_str() == url.as_str())
-        .then_some(name)
+    (Channel::from_name(&name, &config).base_url.as_str() == url.as_str()).then_some(name)
 }
 
 /// The name the legacy dialect writes this channel as, if any: the name its

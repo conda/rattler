@@ -1404,7 +1404,7 @@ mod tests {
             PathBuf::from("/path/to/your/channels")
         );
         assert_ne!(
-            config.channel_config.channel_alias,
+            *config.channel_config.channel_alias,
             Url::parse("https://friendly.conda.server").unwrap()
         );
     }

@@ -28,21 +28,23 @@ expression: "(unused, normalized(config))"
                 package_format: None,
             },
             channel_config: ChannelConfig {
-                channel_alias: Url {
-                    scheme: "https",
-                    cannot_be_a_base: false,
-                    username: "",
-                    password: None,
-                    host: Some(
-                        Domain(
-                            "conda.anaconda.org",
+                channel_alias: UrlWithTrailingSlash(
+                    Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "conda.anaconda.org",
+                            ),
                         ),
-                    ),
-                    port: None,
-                    path: "/",
-                    query: None,
-                    fragment: None,
-                },
+                        port: None,
+                        path: "/",
+                        query: None,
+                        fragment: None,
+                    },
+                ),
                 root_dir: "<normalized>",
             },
             repodata_config: RepodataConfig {
