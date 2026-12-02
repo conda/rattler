@@ -35,8 +35,9 @@
 //!
 //! System-wide files are [`SystemConfigPath`]s, which are only read through
 //! [`SystemConfigPath::read_trusted`]: on Windows, every user may create
-//! files under `ProgramData`, so a system-wide file must be owned by an
-//! administrator, `SYSTEM`, or the current user to take effect.
+//! files under `ProgramData`, so a system-wide file must be owned by, and
+//! only be writable by, an administrator, `SYSTEM`, or the current user to
+//! take effect.
 
 use std::path::{Path, PathBuf};
 
@@ -84,8 +85,9 @@ impl SystemConfigPath {
     /// Reads the file if its owner may configure every user of the machine.
     ///
     /// On Windows, the file must be owned by the `Administrators` group,
-    /// `SYSTEM`, or the current user; the owner is checked on the opened
-    /// file, so replacing the file after the check has no effect. Elsewhere
+    /// `SYSTEM`, or the current user, and no other account may be allowed to
+    /// modify it. Both are checked on the opened file, so replacing the file
+    /// after the check has no effect. Elsewhere
     /// system-wide files live in directories only `root` can write, and the
     /// file is read without further checks.
     pub fn read_trusted(&self) -> Result<String, SystemConfigError> {
@@ -114,6 +116,20 @@ pub enum SystemConfigError {
         /// The security identifier of the file's owner, such as
         /// `S-1-5-21-…-1001`.
         owner: String,
+    },
+
+    /// The file can be modified by an account that must not configure other
+    /// users.
+    #[error(
+        "{} can be modified by {account}, which is not an administrator, SYSTEM, or the current user",
+        path.display()
+    )]
+    Writable {
+        /// The path of the refused file.
+        path: PathBuf,
+        /// The security identifier of the account with write access, such as
+        /// `S-1-5-32-545` for `Users`.
+        account: String,
     },
 }
 

@@ -516,6 +516,48 @@ fn system_file_owned_by_another_account_is_skipped() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn system_file_writable_by_another_account_is_skipped() {
+    let dir = TempDir::new().unwrap();
+    let path = write_file(&dir, "config.toml", "tls-no-verify = true\n");
+    let load = || {
+        capture_warnings(|| {
+            ToolConfig::load_from_locations([ConfigLocation {
+                path: ConfigPath::System(SystemConfigPath::new(path.clone())),
+                layer: ConfigLayer::Tool,
+            }])
+        })
+    };
+
+    // Created by the current user without extra permissions: trusted.
+    let (result, warnings) = load();
+    assert_eq!(result.unwrap().tls_no_verify, Some(true));
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    // Let `Users` append to the file.
+    let status = Command::new("icacls")
+        .arg(&path)
+        .args(["/grant", "*S-1-5-32-545:(AD)"])
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success());
+
+    let (result, warnings) = load();
+    let config = result.unwrap();
+    assert_eq!(config.tls_no_verify, None);
+    assert!(config.loaded_from.is_empty());
+    assert_eq!(
+        warnings,
+        vec![format!(
+            "Ignoring system-wide configuration file: {} can be modified by S-1-5-32-545, \
+             which is not an administrator, SYSTEM, or the current user",
+            path.display()
+        )]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 5. `config_search_paths` interleaving, layer tags and RATTLER_HOME
 //    behavior. Environment-mutating assertions run in a child process (this

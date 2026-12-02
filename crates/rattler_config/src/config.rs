@@ -638,7 +638,8 @@ where
     /// `tracing` warnings; the merged configuration is validated before it
     /// is returned.
     ///
-    /// A [`ConfigPath::System`] file whose owner is not trusted (see
+    /// A [`ConfigPath::System`] file whose owner or permissions are not
+    /// trusted (see
     /// [`crate::locations::SystemConfigPath::read_trusted`]) is skipped with
     /// a `tracing` warning.
     pub fn load_from_locations<I>(locations: I) -> Result<Self, LoadError>
@@ -653,7 +654,10 @@ where
                 ConfigPath::System(path) => match path.read_trusted() {
                     Ok(content) => content,
                     Err(SystemConfigError::Io(error)) => return Err(error.into()),
-                    Err(error @ SystemConfigError::Untrusted { .. }) => {
+                    Err(
+                        error @ (SystemConfigError::Untrusted { .. }
+                        | SystemConfigError::Writable { .. }),
+                    ) => {
                         tracing::warn!("Ignoring system-wide configuration file: {error}");
                         continue;
                     }
