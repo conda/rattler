@@ -38,7 +38,7 @@ url = { workspace = true }
 [dev-dependencies]
 insta = { workspace = true }
 jiff = { workspace = true }
-rattler_index = { workspace = true }
+rattler_index = { path = "../rattler_index", default-features = false }
 rattler_package_streaming = { workspace = true, default-features = false }
 rattler_repodata_gateway = { workspace = true, default-features = false, features = ["gateway", "rustls"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
