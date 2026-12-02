@@ -67,7 +67,7 @@ pub enum ConfigLayer {
 ///
 /// Its contents are only available through [`Self::read_trusted`], which
 /// only accepts files owned by an account that may configure the machine.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemConfigPath(PathBuf);
 
 impl SystemConfigPath {
@@ -105,32 +105,41 @@ pub enum SystemConfigError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// The file is owned by a user who must not configure other users.
-    #[error(
-        "{} is owned by {owner}, not by an administrator, SYSTEM, or the current user",
-        path.display()
-    )]
+    /// The file is owned by, or can be modified by, an account that must not
+    /// configure other users.
+    #[error("{} {reason}", path.display())]
     Untrusted {
         /// The path of the refused file.
         path: PathBuf,
-        /// The security identifier of the file's owner, such as
-        /// `S-1-5-21-…-1001`.
-        owner: String,
+        /// Why the file is refused.
+        reason: UntrustedReason,
     },
+}
 
-    /// The file can be modified by an account that must not configure other
-    /// users.
-    #[error(
-        "{} can be modified by {account}, which is not an administrator, SYSTEM, or the current user",
-        path.display()
-    )]
-    Writable {
-        /// The path of the refused file.
-        path: PathBuf,
-        /// The security identifier of the account with write access, such as
-        /// `S-1-5-32-545` for `Users`.
-        account: String,
-    },
+/// Why a system-wide configuration file is not trusted. Each variant holds
+/// the security identifier of the offending account, such as
+/// `S-1-5-32-545` for `Users`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UntrustedReason {
+    /// The file is owned by this account.
+    Owner(String),
+    /// This account is allowed to modify the file.
+    Writer(String),
+}
+
+impl std::fmt::Display for UntrustedReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owner(sid) => write!(
+                f,
+                "is owned by {sid}, not by an administrator, SYSTEM, or the current user"
+            ),
+            Self::Writer(sid) => write!(
+                f,
+                "can be modified by {sid}, which is not an administrator, SYSTEM, or the current user"
+            ),
+        }
+    }
 }
 
 /// The path of a configuration file and whether it applies system-wide.

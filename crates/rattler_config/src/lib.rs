@@ -77,7 +77,9 @@ pub mod edit;
 pub mod locations;
 
 pub use config::{CommonConfig, Config, ConfigBase, LoadError, MergeError, NoExtension};
-pub use locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigPath};
+pub use locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath, UntrustedReason,
+};
 
 #[cfg(test)]
 mod tests {

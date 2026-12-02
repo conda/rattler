@@ -654,10 +654,7 @@ where
                 ConfigPath::System(path) => match path.read_trusted() {
                     Ok(content) => content,
                     Err(SystemConfigError::Io(error)) => return Err(error.into()),
-                    Err(
-                        error @ (SystemConfigError::Untrusted { .. }
-                        | SystemConfigError::Writable { .. }),
-                    ) => {
+                    Err(error @ SystemConfigError::Untrusted { .. }) => {
                         tracing::warn!("Ignoring system-wide configuration file: {error}");
                         continue;
                     }

@@ -33,7 +33,7 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use super::SystemConfigError;
+use super::{SystemConfigError, UntrustedReason};
 
 /// Access rights that let an account change what the file says: its
 /// contents, its attributes, its permissions, its owner, or whether it
@@ -68,13 +68,13 @@ pub(super) fn read_trusted(path: &Path) -> Result<String, SystemConfigError> {
     if !trusted.contains(security.owner) {
         return Err(SystemConfigError::Untrusted {
             path: path.to_path_buf(),
-            owner: sid_to_string(security.owner)?,
+            reason: UntrustedReason::Owner(sid_to_string(security.owner)?),
         });
     }
     if let Some(account) = security.untrusted_writer(&trusted)? {
-        return Err(SystemConfigError::Writable {
+        return Err(SystemConfigError::Untrusted {
             path: path.to_path_buf(),
-            account,
+            reason: UntrustedReason::Writer(account),
         });
     }
     let mut content = String::new();
