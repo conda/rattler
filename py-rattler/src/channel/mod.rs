@@ -18,7 +18,9 @@ impl PyChannelConfig {
     pub fn __init__(channel_alias: &str, root_dir: &str) -> pyo3::PyResult<Self> {
         Ok(Self {
             inner: ChannelConfig {
-                channel_alias: Url::parse(channel_alias).map_err(PyRattlerError::from)?,
+                channel_alias: Url::parse(channel_alias)
+                    .map_err(PyRattlerError::from)?
+                    .into(),
                 root_dir: root_dir.into(),
             },
         })
