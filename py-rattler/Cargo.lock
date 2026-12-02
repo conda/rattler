@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "coalesced_map"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "dashmap",
  "tokio",
@@ -3519,7 +3519,7 @@ dependencies = [
 
 [[package]]
 name = "path_resolver"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "ahash",
  "fs-err",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "rattler"
-version = "0.55.9"
+version = "0.55.10"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_boot_id"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -4096,7 +4096,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_cache"
-version = "0.12.4"
+version = "0.12.5"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -4127,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_types"
-version = "0.58.4"
+version = "0.59.0"
 dependencies = [
  "ahash",
  "core-foundation 0.10.1",
@@ -4167,7 +4167,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_version"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "itertools 0.15.0",
  "nom",
@@ -4178,7 +4178,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_config"
-version = "0.12.3"
+version = "0.13.0"
 dependencies = [
  "dirs",
  "fs-err",
@@ -4203,7 +4203,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_digest"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "blake2",
  "digest 0.11.3",
@@ -4220,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_environment_digest"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "hex",
  "rattler_conda_types",
@@ -4229,7 +4229,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.9"
+version = "0.34.10"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4267,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_lock"
-version = "0.34.15"
+version = "0.34.16"
 dependencies = [
  "ahash",
  "file_url",
@@ -4294,7 +4294,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_macros"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -4302,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_menuinst"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "configparser",
  "dirs",
@@ -4331,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_networking"
-version = "0.34.9"
+version = "0.34.10"
 dependencies = [
  "ambient-id",
  "apple-native-keyring-store",
@@ -4370,7 +4370,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_package_streaming"
-version = "0.28.6"
+version = "0.28.7"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-tokio-tar",
@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_pty"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "libc",
  "nix",
@@ -4432,7 +4432,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_redaction"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "astral-reqwest-middleware",
  "reqwest",
@@ -4441,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_repodata_gateway"
-version = "0.38.5"
+version = "0.38.6"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4507,7 +4507,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_s3"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -4526,7 +4526,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_shell"
-version = "0.29.11"
+version = "0.29.12"
 dependencies = [
  "anyhow",
  "enum_dispatch",
@@ -4547,7 +4547,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_sigstore"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "astral-reqwest-middleware",
  "futures",
@@ -4569,7 +4569,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_solve"
-version = "13.0.1"
+version = "13.0.2"
 dependencies = [
  "futures",
  "hex",
@@ -4586,7 +4586,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_package_detectors"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -4616,7 +4616,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_packages"
-version = "8.1.8"
+version = "8.1.9"
 dependencies = [
  "archspec",
  "libloading",
@@ -5675,7 +5675,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simple_spawn_blocking"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "tokio",
 ]
