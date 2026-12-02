@@ -222,6 +222,10 @@ pub enum InvalidPackageNameError {
         "'{0}' is not a valid package name. Package names can only contain 0-9, a-z, A-Z, -, _, or ."
     )]
     InvalidCharacters(String),
+
+    /// The package name is empty
+    #[error("a package name cannot be empty")]
+    Empty,
 }
 
 impl TryFrom<&String> for PackageName {
@@ -244,6 +248,10 @@ impl TryFrom<String> for PackageName {
     type Error = InvalidPackageNameError;
 
     fn try_from(source: String) -> Result<Self, Self::Error> {
+        if source.is_empty() {
+            return Err(InvalidPackageNameError::Empty);
+        }
+
         // Ensure that the string only contains valid characters
         if !source
             .bytes()
@@ -469,6 +477,10 @@ mod test {
         assert_eq!(name1, name2);
 
         assert!(PackageName::try_from("invalid$").is_err());
+        assert_eq!(
+            PackageName::try_from(""),
+            Err(InvalidPackageNameError::Empty)
+        );
     }
 
     #[rstest]
@@ -518,6 +530,10 @@ mod test {
         // Invalid package name characters should fail
         let result = PackageName::from_matchspec_str("invalid$package >=1.0");
         assert!(result.is_err());
+
+        // A spec without a name should fail
+        let result = PackageName::from_matchspec_str(">=1.0");
+        assert_eq!(result, Err(InvalidPackageNameError::Empty));
     }
 
     #[rstest]
