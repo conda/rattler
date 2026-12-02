@@ -1110,7 +1110,7 @@ TryExec=untouched
             add("share/doc/org.example.App.txt", "");
 
             let menu = r#"{
-                "$schema": "https://schemas.conda.org/menuinst-1-1-4.schema.json",
+                "$schema": "https://schemas.conda.org/menuinst/menuinst-1-1-4.schema.json",
                 "menu_name": "Example",
                 "menu_items": [{
                     "name": "App",
