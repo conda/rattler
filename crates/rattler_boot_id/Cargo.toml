@@ -1,6 +1,6 @@
 [package]
 name = "rattler_boot_id"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 authors = [
     "Julian Hofer <julian@prefix.dev>",

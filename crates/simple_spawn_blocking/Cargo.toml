@@ -1,6 +1,6 @@
 [package]
 name = "simple_spawn_blocking"
-version = "1.1.1"
+version = "1.1.2"
 description = "A simple crate to make spawning blocking tasks more ergonomic"
 categories.workspace = true
 repository.workspace = true

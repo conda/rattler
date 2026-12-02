@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.7](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.6...rattler_package_streaming-v0.28.7) - 2026-12-02
+
+### Other
+
+- *(ci)* Lock file maintenance ([#3216](https://github.com/conda/rattler/pull/3216))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
 ## [0.28.6](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.5...rattler_package_streaming-v0.28.6) - 2026-11-12
 
 ### Other

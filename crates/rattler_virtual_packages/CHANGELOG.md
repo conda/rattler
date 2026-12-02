@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.1.9](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.8...rattler_virtual_packages-v8.1.9) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
 ## [8.1.8](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.7...rattler_virtual_packages-v8.1.8) - 2026-11-12
 
 ### Other
