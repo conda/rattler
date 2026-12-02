@@ -2149,6 +2149,7 @@ dependencies = [
  "lazy-regex",
  "memmap2",
  "nom",
+ "percent-encoding",
  "purl",
  "rattler_conda_version",
  "rattler_digest",
