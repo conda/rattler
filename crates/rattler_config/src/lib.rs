@@ -77,7 +77,9 @@ pub mod edit;
 pub mod locations;
 
 pub use config::{CommonConfig, Config, ConfigBase, LoadError, MergeError, NoExtension};
-pub use locations::{ConfigLayer, ConfigLocation};
+pub use locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath, UntrustedReason,
+};
 
 #[cfg(test)]
 mod tests {
@@ -500,7 +502,7 @@ mod tests {
 
     #[test]
     fn test_load_from_locations_layers_shared_and_tool_files() {
-        use crate::locations::{ConfigLayer, ConfigLocation};
+        use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath};
 
         let temp_dir = TempDir::new().unwrap();
         let shared_path = temp_dir.path().join("shared.toml");
@@ -524,11 +526,11 @@ mod tests {
 
         let config = TestConfig::load_from_locations([
             ConfigLocation {
-                path: shared_path.clone(),
+                path: ConfigPath::User(shared_path.clone()),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: tool_path.clone(),
+                path: ConfigPath::User(tool_path.clone()),
                 layer: ConfigLayer::Tool,
             },
         ])

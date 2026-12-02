@@ -4186,6 +4186,7 @@ dependencies = [
  "humantime",
  "indexmap 2.14.2",
  "jiff 0.2.46",
+ "known-folders",
  "rattler_conda_types",
  "rattler_digest",
  "rattler_solve",
@@ -4197,6 +4198,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
