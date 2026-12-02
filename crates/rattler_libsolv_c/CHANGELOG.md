@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.6.0...rattler_libsolv_c-v1.6.1) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
 ## [1.6.0](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.5.0...rattler_libsolv_c-v1.6.0) - 2026-10-05
 
 ### Added
