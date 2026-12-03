@@ -13,6 +13,7 @@ use rattler_redaction::Redact;
 
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 pub mod archive;
+mod conda;
 pub mod read;
 pub mod seek;
 
@@ -54,6 +55,9 @@ pub enum ExtractError {
 
     #[error("a component is missing from the Conda archive")]
     MissingComponent,
+
+    #[error("invalid conda archive: {0}")]
+    InvalidCondaArchive(String),
 
     #[error("invalid package-relative archive path: {0}")]
     InvalidArchivePath(PathBuf),
@@ -309,6 +313,12 @@ mod tests {
     #[test]
     fn test_should_not_retry_missing_component() {
         let err = ExtractError::MissingComponent;
+        assert!(!err.should_retry());
+    }
+
+    #[test]
+    fn test_should_not_retry_invalid_conda_archive() {
+        let err = ExtractError::InvalidCondaArchive(String::from("unexpected member"));
         assert!(!err.should_retry());
     }
 
