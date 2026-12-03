@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/rattler_config/src/config.rs`."><title>config.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-0c87338a.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="rattler_config" data-themes="" data-resource-suffix="" data-rustdoc-version="1.99.0 (b940084d7 2026-09-28)" data-channel="1.99.0" data-search-js="search-cf4fc35e.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-417ebf0a.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"><meta name="robots" content="noindex">
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `crates/rattler_config/src/config.rs`."><title>config.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="rattler_config" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0 (0ef1bc386 2026-11-09)" data-channel="1.100.0" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"><meta name="robots" content="noindex">
 
 </head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">rattler_config/</div>config.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! The shared configuration model for rattler-based tools.
 <a href=#2 id=2 data-nosnippet>2</a>//!
@@ -29,7 +29,7 @@
 <a href=#27 id=27 data-nosnippet>27</a>    run_post_link_scripts::RunPostLinkScripts,
 <a href=#28 id=28 data-nosnippet>28</a>    virtual_package_detectors::VirtualPackageDetectorsConfig,
 <a href=#29 id=29 data-nosnippet>29</a>};
-<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span><span class="kw">crate</span>::locations::{ConfigLayer, ConfigLocation};
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">use </span><span class="kw">crate</span>::locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError};
 <a href=#31 id=31 data-nosnippet>31</a>
 <a href=#32 id=32 data-nosnippet>32</a><span class="kw">pub mod </span>build;
 <a href=#33 id=33 data-nosnippet>33</a><span class="kw">pub mod </span>channel_config;
@@ -585,81 +585,101 @@
 <a href=#583 id=583 data-nosnippet>583</a>
 <a href=#584 id=584 data-nosnippet>584</a>    <span class="doccomment">/// Parse the file at `path` according to its `layer` and merge it into
 <a href=#585 id=585 data-nosnippet>585</a>    /// `self`, warning about ignored keys.
-<a href=#586 id=586 data-nosnippet>586</a>    </span><span class="kw">fn </span>merge_from_path(<span class="self">self</span>, path: <span class="kw-2">&amp;</span>Path, layer: ConfigLayer) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt; {
-<a href=#587 id=587 data-nosnippet>587</a>        <span class="kw">let </span>content = fs_err::read_to_string(path)<span class="question-mark">?</span>;
-<a href=#588 id=588 data-nosnippet>588</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>other, unused) = <span class="kw">match </span>layer {
-<a href=#589 id=589 data-nosnippet>589</a>            ConfigLayer::Shared =&gt; <span class="self">Self</span>::from_toml_str_shared(<span class="kw-2">&amp;</span>content)<span class="question-mark">?</span>,
-<a href=#590 id=590 data-nosnippet>590</a>            ConfigLayer::Tool =&gt; <span class="self">Self</span>::from_toml_str(<span class="kw-2">&amp;</span>content)<span class="question-mark">?</span>,
-<a href=#591 id=591 data-nosnippet>591</a>        };
-<a href=#592 id=592 data-nosnippet>592</a>        <span class="kw">for </span>key <span class="kw">in </span><span class="kw-2">&amp;</span>unused {
-<a href=#593 id=593 data-nosnippet>593</a>            <span class="kw">match </span>layer {
-<a href=#594 id=594 data-nosnippet>594</a>                ConfigLayer::Shared =&gt; <span class="macro">tracing::warn!</span>(
-<a href=#595 id=595 data-nosnippet>595</a>                    <span class="string">"Ignoring configuration key `{key}` in {}: not a key shared by all rattler-based tools"</span>,
-<a href=#596 id=596 data-nosnippet>596</a>                    path.display()
-<a href=#597 id=597 data-nosnippet>597</a>                ),
-<a href=#598 id=598 data-nosnippet>598</a>                ConfigLayer::Tool =&gt; <span class="macro">tracing::warn!</span>(
-<a href=#599 id=599 data-nosnippet>599</a>                    <span class="string">"Ignoring unknown configuration key `{key}` in {}"</span>,
+<a href=#586 id=586 data-nosnippet>586</a>    </span><span class="kw">fn </span>merge_from_str(
+<a href=#587 id=587 data-nosnippet>587</a>        <span class="self">self</span>,
+<a href=#588 id=588 data-nosnippet>588</a>        content: <span class="kw-2">&amp;</span>str,
+<a href=#589 id=589 data-nosnippet>589</a>        path: <span class="kw-2">&amp;</span>Path,
+<a href=#590 id=590 data-nosnippet>590</a>        layer: ConfigLayer,
+<a href=#591 id=591 data-nosnippet>591</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt; {
+<a href=#592 id=592 data-nosnippet>592</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>other, unused) = <span class="kw">match </span>layer {
+<a href=#593 id=593 data-nosnippet>593</a>            ConfigLayer::Shared =&gt; <span class="self">Self</span>::from_toml_str_shared(content)<span class="question-mark">?</span>,
+<a href=#594 id=594 data-nosnippet>594</a>            ConfigLayer::Tool =&gt; <span class="self">Self</span>::from_toml_str(content)<span class="question-mark">?</span>,
+<a href=#595 id=595 data-nosnippet>595</a>        };
+<a href=#596 id=596 data-nosnippet>596</a>        <span class="kw">for </span>key <span class="kw">in </span><span class="kw-2">&amp;</span>unused {
+<a href=#597 id=597 data-nosnippet>597</a>            <span class="kw">match </span>layer {
+<a href=#598 id=598 data-nosnippet>598</a>                ConfigLayer::Shared =&gt; <span class="macro">tracing::warn!</span>(
+<a href=#599 id=599 data-nosnippet>599</a>                    <span class="string">"Ignoring configuration key `{key}` in {}: not a key shared by all rattler-based tools"</span>,
 <a href=#600 id=600 data-nosnippet>600</a>                    path.display()
 <a href=#601 id=601 data-nosnippet>601</a>                ),
-<a href=#602 id=602 data-nosnippet>602</a>            }
-<a href=#603 id=603 data-nosnippet>603</a>        }
-<a href=#604 id=604 data-nosnippet>604</a>        other.loaded_from.push(path.to_path_buf());
-<a href=#605 id=605 data-nosnippet>605</a>        <span class="self">self</span>.merge_config(<span class="kw-2">&amp;</span>other)
-<a href=#606 id=606 data-nosnippet>606</a>            .map_err(|e| LoadError::MergeError(e, path.to_path_buf()))
-<a href=#607 id=607 data-nosnippet>607</a>    }
-<a href=#608 id=608 data-nosnippet>608</a>
-<a href=#609 id=609 data-nosnippet>609</a>    <span class="doccomment">/// Load the configuration by merging all the given files, in order:
-<a href=#610 id=610 data-nosnippet>610</a>    /// later files take precedence over earlier ones. Every file is parsed
-<a href=#611 id=611 data-nosnippet>611</a>    /// as a tool file (common keys plus extension keys); unrecognized keys
-<a href=#612 id=612 data-nosnippet>612</a>    /// are reported as `tracing` warnings. The merged configuration is
-<a href=#613 id=613 data-nosnippet>613</a>    /// validated before it is returned.
-<a href=#614 id=614 data-nosnippet>614</a>    ///
-<a href=#615 id=615 data-nosnippet>615</a>    /// Missing files result in an error; callers that search default
-<a href=#616 id=616 data-nosnippet>616</a>    /// locations should filter for existing files first (see
-<a href=#617 id=617 data-nosnippet>617</a>    /// [`ConfigBase::load_from_default_locations`]).
-<a href=#618 id=618 data-nosnippet>618</a>    </span><span class="kw">pub fn </span>load_from_files&lt;I, P&gt;(paths: I) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt;
-<a href=#619 id=619 data-nosnippet>619</a>    <span class="kw">where
-<a href=#620 id=620 data-nosnippet>620</a>        </span>I: IntoIterator&lt;Item = P&gt;,
-<a href=#621 id=621 data-nosnippet>621</a>        P: AsRef&lt;Path&gt;,
-<a href=#622 id=622 data-nosnippet>622</a>    {
-<a href=#623 id=623 data-nosnippet>623</a>        <span class="self">Self</span>::load_from_locations(paths.into_iter().map(|path| ConfigLocation {
-<a href=#624 id=624 data-nosnippet>624</a>            path: path.as_ref().to_path_buf(),
-<a href=#625 id=625 data-nosnippet>625</a>            layer: ConfigLayer::Tool,
-<a href=#626 id=626 data-nosnippet>626</a>        }))
-<a href=#627 id=627 data-nosnippet>627</a>    }
-<a href=#628 id=628 data-nosnippet>628</a>
-<a href=#629 id=629 data-nosnippet>629</a>    <span class="doccomment">/// Load the configuration by merging all the given locations, in order:
-<a href=#630 id=630 data-nosnippet>630</a>    /// later locations take precedence over earlier ones. Each file is
-<a href=#631 id=631 data-nosnippet>631</a>    /// parsed according to its layer: shared files accept only the common
-<a href=#632 id=632 data-nosnippet>632</a>    /// keys (see [`ConfigBase::from_toml_str_shared`]), tool files also
-<a href=#633 id=633 data-nosnippet>633</a>    /// accept the extension keys. Unrecognized keys are reported as
-<a href=#634 id=634 data-nosnippet>634</a>    /// `tracing` warnings; the merged configuration is validated before it
-<a href=#635 id=635 data-nosnippet>635</a>    /// is returned.
-<a href=#636 id=636 data-nosnippet>636</a>    </span><span class="kw">pub fn </span>load_from_locations&lt;I&gt;(locations: I) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt;
-<a href=#637 id=637 data-nosnippet>637</a>    <span class="kw">where
-<a href=#638 id=638 data-nosnippet>638</a>        </span>I: IntoIterator&lt;Item = ConfigLocation&gt;,
-<a href=#639 id=639 data-nosnippet>639</a>    {
-<a href=#640 id=640 data-nosnippet>640</a>        <span class="kw">let </span><span class="kw-2">mut </span>config = <span class="self">Self</span>::default();
-<a href=#641 id=641 data-nosnippet>641</a>
-<a href=#642 id=642 data-nosnippet>642</a>        <span class="kw">for </span>location <span class="kw">in </span>locations {
-<a href=#643 id=643 data-nosnippet>643</a>            config = config.merge_from_path(<span class="kw-2">&amp;</span>location.path, location.layer)<span class="question-mark">?</span>;
-<a href=#644 id=644 data-nosnippet>644</a>        }
-<a href=#645 id=645 data-nosnippet>645</a>
-<a href=#646 id=646 data-nosnippet>646</a>        config.validate()<span class="question-mark">?</span>;
-<a href=#647 id=647 data-nosnippet>647</a>        <span class="prelude-val">Ok</span>(config)
-<a href=#648 id=648 data-nosnippet>648</a>    }
-<a href=#649 id=649 data-nosnippet>649</a>
-<a href=#650 id=650 data-nosnippet>650</a>    <span class="doccomment">/// Load the configuration from the default locations of the given tool
-<a href=#651 id=651 data-nosnippet>651</a>    /// (e.g. `"rattler-build"`), skipping files that do not exist: the
-<a href=#652 id=652 data-nosnippet>652</a>    /// shared `rattler` configuration layered with the tool's own files.
-<a href=#653 id=653 data-nosnippet>653</a>    /// See [`crate::locations::config_search_paths`] for the exact search
-<a href=#654 id=654 data-nosnippet>654</a>    /// order.
-<a href=#655 id=655 data-nosnippet>655</a>    </span><span class="kw">pub fn </span>load_from_default_locations(tool: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt; {
-<a href=#656 id=656 data-nosnippet>656</a>        <span class="self">Self</span>::load_from_locations(
-<a href=#657 id=657 data-nosnippet>657</a>            <span class="kw">crate</span>::locations::config_search_paths(tool)
-<a href=#658 id=658 data-nosnippet>658</a>                .into_iter()
-<a href=#659 id=659 data-nosnippet>659</a>                .filter(|location| location.path.is_file()),
-<a href=#660 id=660 data-nosnippet>660</a>        )
-<a href=#661 id=661 data-nosnippet>661</a>    }
-<a href=#662 id=662 data-nosnippet>662</a>}
+<a href=#602 id=602 data-nosnippet>602</a>                ConfigLayer::Tool =&gt; <span class="macro">tracing::warn!</span>(
+<a href=#603 id=603 data-nosnippet>603</a>                    <span class="string">"Ignoring unknown configuration key `{key}` in {}"</span>,
+<a href=#604 id=604 data-nosnippet>604</a>                    path.display()
+<a href=#605 id=605 data-nosnippet>605</a>                ),
+<a href=#606 id=606 data-nosnippet>606</a>            }
+<a href=#607 id=607 data-nosnippet>607</a>        }
+<a href=#608 id=608 data-nosnippet>608</a>        other.loaded_from.push(path.to_path_buf());
+<a href=#609 id=609 data-nosnippet>609</a>        <span class="self">self</span>.merge_config(<span class="kw-2">&amp;</span>other)
+<a href=#610 id=610 data-nosnippet>610</a>            .map_err(|e| LoadError::MergeError(e, path.to_path_buf()))
+<a href=#611 id=611 data-nosnippet>611</a>    }
+<a href=#612 id=612 data-nosnippet>612</a>
+<a href=#613 id=613 data-nosnippet>613</a>    <span class="doccomment">/// Load the configuration by merging all the given files, in order:
+<a href=#614 id=614 data-nosnippet>614</a>    /// later files take precedence over earlier ones. Every file is parsed
+<a href=#615 id=615 data-nosnippet>615</a>    /// as a tool file (common keys plus extension keys); unrecognized keys
+<a href=#616 id=616 data-nosnippet>616</a>    /// are reported as `tracing` warnings. The merged configuration is
+<a href=#617 id=617 data-nosnippet>617</a>    /// validated before it is returned.
+<a href=#618 id=618 data-nosnippet>618</a>    ///
+<a href=#619 id=619 data-nosnippet>619</a>    /// Missing files result in an error; callers that search default
+<a href=#620 id=620 data-nosnippet>620</a>    /// locations should filter for existing files first (see
+<a href=#621 id=621 data-nosnippet>621</a>    /// [`ConfigBase::load_from_default_locations`]).
+<a href=#622 id=622 data-nosnippet>622</a>    </span><span class="kw">pub fn </span>load_from_files&lt;I, P&gt;(paths: I) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt;
+<a href=#623 id=623 data-nosnippet>623</a>    <span class="kw">where
+<a href=#624 id=624 data-nosnippet>624</a>        </span>I: IntoIterator&lt;Item = P&gt;,
+<a href=#625 id=625 data-nosnippet>625</a>        P: AsRef&lt;Path&gt;,
+<a href=#626 id=626 data-nosnippet>626</a>    {
+<a href=#627 id=627 data-nosnippet>627</a>        <span class="self">Self</span>::load_from_locations(paths.into_iter().map(|path| ConfigLocation {
+<a href=#628 id=628 data-nosnippet>628</a>            path: ConfigPath::User(path.as_ref().to_path_buf()),
+<a href=#629 id=629 data-nosnippet>629</a>            layer: ConfigLayer::Tool,
+<a href=#630 id=630 data-nosnippet>630</a>        }))
+<a href=#631 id=631 data-nosnippet>631</a>    }
+<a href=#632 id=632 data-nosnippet>632</a>
+<a href=#633 id=633 data-nosnippet>633</a>    <span class="doccomment">/// Load the configuration by merging all the given locations, in order:
+<a href=#634 id=634 data-nosnippet>634</a>    /// later locations take precedence over earlier ones. Each file is
+<a href=#635 id=635 data-nosnippet>635</a>    /// parsed according to its layer: shared files accept only the common
+<a href=#636 id=636 data-nosnippet>636</a>    /// keys (see [`ConfigBase::from_toml_str_shared`]), tool files also
+<a href=#637 id=637 data-nosnippet>637</a>    /// accept the extension keys. Unrecognized keys are reported as
+<a href=#638 id=638 data-nosnippet>638</a>    /// `tracing` warnings; the merged configuration is validated before it
+<a href=#639 id=639 data-nosnippet>639</a>    /// is returned.
+<a href=#640 id=640 data-nosnippet>640</a>    ///
+<a href=#641 id=641 data-nosnippet>641</a>    /// A [`ConfigPath::System`] file whose owner or permissions are not
+<a href=#642 id=642 data-nosnippet>642</a>    /// trusted (see
+<a href=#643 id=643 data-nosnippet>643</a>    /// [`crate::locations::SystemConfigPath::read_trusted`]) is skipped with
+<a href=#644 id=644 data-nosnippet>644</a>    /// a `tracing` warning.
+<a href=#645 id=645 data-nosnippet>645</a>    </span><span class="kw">pub fn </span>load_from_locations&lt;I&gt;(locations: I) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt;
+<a href=#646 id=646 data-nosnippet>646</a>    <span class="kw">where
+<a href=#647 id=647 data-nosnippet>647</a>        </span>I: IntoIterator&lt;Item = ConfigLocation&gt;,
+<a href=#648 id=648 data-nosnippet>648</a>    {
+<a href=#649 id=649 data-nosnippet>649</a>        <span class="kw">let </span><span class="kw-2">mut </span>config = <span class="self">Self</span>::default();
+<a href=#650 id=650 data-nosnippet>650</a>
+<a href=#651 id=651 data-nosnippet>651</a>        <span class="kw">for </span>location <span class="kw">in </span>locations {
+<a href=#652 id=652 data-nosnippet>652</a>            <span class="kw">let </span>content = <span class="kw">match </span><span class="kw-2">&amp;</span>location.path {
+<a href=#653 id=653 data-nosnippet>653</a>                ConfigPath::User(path) =&gt; fs_err::read_to_string(path)<span class="question-mark">?</span>,
+<a href=#654 id=654 data-nosnippet>654</a>                ConfigPath::System(path) =&gt; <span class="kw">match </span>path.read_trusted() {
+<a href=#655 id=655 data-nosnippet>655</a>                    <span class="prelude-val">Ok</span>(content) =&gt; content,
+<a href=#656 id=656 data-nosnippet>656</a>                    <span class="prelude-val">Err</span>(SystemConfigError::Io(error)) =&gt; <span class="kw">return </span><span class="prelude-val">Err</span>(error.into()),
+<a href=#657 id=657 data-nosnippet>657</a>                    <span class="prelude-val">Err</span>(error @ SystemConfigError::Untrusted { .. }) =&gt; {
+<a href=#658 id=658 data-nosnippet>658</a>                        <span class="macro">tracing::warn!</span>(<span class="string">"Ignoring system-wide configuration file: {error}"</span>);
+<a href=#659 id=659 data-nosnippet>659</a>                        <span class="kw">continue</span>;
+<a href=#660 id=660 data-nosnippet>660</a>                    }
+<a href=#661 id=661 data-nosnippet>661</a>                },
+<a href=#662 id=662 data-nosnippet>662</a>            };
+<a href=#663 id=663 data-nosnippet>663</a>            config = config.merge_from_str(<span class="kw-2">&amp;</span>content, location.path.as_path(), location.layer)<span class="question-mark">?</span>;
+<a href=#664 id=664 data-nosnippet>664</a>        }
+<a href=#665 id=665 data-nosnippet>665</a>
+<a href=#666 id=666 data-nosnippet>666</a>        config.validate()<span class="question-mark">?</span>;
+<a href=#667 id=667 data-nosnippet>667</a>        <span class="prelude-val">Ok</span>(config)
+<a href=#668 id=668 data-nosnippet>668</a>    }
+<a href=#669 id=669 data-nosnippet>669</a>
+<a href=#670 id=670 data-nosnippet>670</a>    <span class="doccomment">/// Load the configuration from the default locations of the given tool
+<a href=#671 id=671 data-nosnippet>671</a>    /// (e.g. `"rattler-build"`), skipping files that do not exist: the
+<a href=#672 id=672 data-nosnippet>672</a>    /// shared `rattler` configuration layered with the tool's own files.
+<a href=#673 id=673 data-nosnippet>673</a>    /// See [`crate::locations::config_search_paths`] for the exact search
+<a href=#674 id=674 data-nosnippet>674</a>    /// order.
+<a href=#675 id=675 data-nosnippet>675</a>    </span><span class="kw">pub fn </span>load_from_default_locations(tool: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, LoadError&gt; {
+<a href=#676 id=676 data-nosnippet>676</a>        <span class="self">Self</span>::load_from_locations(
+<a href=#677 id=677 data-nosnippet>677</a>            <span class="kw">crate</span>::locations::config_search_paths(tool)
+<a href=#678 id=678 data-nosnippet>678</a>                .into_iter()
+<a href=#679 id=679 data-nosnippet>679</a>                .filter(|location| location.path.as_path().is_file()),
+<a href=#680 id=680 data-nosnippet>680</a>        )
+<a href=#681 id=681 data-nosnippet>681</a>    }
+<a href=#682 id=682 data-nosnippet>682</a>}
 </code></pre></div></section></main></body></html>
