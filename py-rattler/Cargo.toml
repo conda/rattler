@@ -27,7 +27,7 @@ pty = ["rattler_pty", "nix"]
 
 [dependencies]
 anyhow = "1"
-jiff = { version = "0.2" }
+jiff = { version = "1.0" }
 futures = "0.3"
 parking_lot = { version = "0.13", features = ["arc_lock", "send_guard"] }
 
