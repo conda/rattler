@@ -151,7 +151,7 @@ jobs:
   # did not change count as passing; failed or cancelled jobs do not.
   status:
     name: status
-    if: always()
+    if: always() && !cancelled()
     needs: [changes, lint, security, rust, python, js, e2e-s3, e2e-vfs, docs]
     runs-on: ubuntu-latest
     steps:
