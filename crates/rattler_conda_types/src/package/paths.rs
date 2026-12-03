@@ -324,7 +324,7 @@ pub struct PathsEntry {
     // ['_path', 'no_link', 'path_type', 'prefix_placeholder', 'sha256', 'size_in_bytes']
     // rename can't be sorted by the macro yet.
     /// The relative path from the root of the package. Deserializing or serializing an entry
-    /// whose path is absolute or contains a `..` component fails.
+    /// whose path is empty, absolute or contains a `.` or `..` component fails.
     #[serde(rename = "_path")]
     #[serde_as(as = "crate::utils::serde::NormalizedPackagePath")]
     pub relative_path: PathBuf,
@@ -1411,29 +1411,32 @@ mod test {
     }
 
     #[test]
-    pub fn test_deserialize_rejects_parent_dir_in_path() {
+    pub fn test_deserialize_rejects_unsafe_path() {
         for path in [
+            // Leaves the directory it is joined to.
             "../escaped.txt",
             "lib/../../escaped.txt",
             "lib\\..\\..\\escaped.txt",
             "..",
-        ] {
-            let err = paths_json_with_path(path).unwrap_err();
-            assert!(err.to_string().contains("contains '..'"), "{path}: {err}");
-        }
-    }
-
-    #[test]
-    pub fn test_deserialize_rejects_absolute_path() {
-        for path in [
+            // Absolute.
             "/etc/passwd",
             "\\Windows\\x",
             "\\\\server\\share\\x",
             "C:\\x",
             "C:x",
+            // Names a file differently than other packages do.
+            "./bin/tool",
+            "bin/./tool",
+            ".\\bin\\tool",
+            ".",
+            "",
         ] {
             let err = paths_json_with_path(path).unwrap_err();
-            assert!(err.to_string().contains("is absolute"), "{path}: {err}");
+            assert!(
+                err.to_string()
+                    .contains("not allowed for a path inside a package"),
+                "{path}: {err}"
+            );
         }
     }
 
@@ -1442,7 +1445,8 @@ mod test {
         for path in [
             "lib/python3.12/site-packages/pkg/__init__.py",
             "share/..data/x",
-            "./bin/tool",
+            "share/.hidden/...",
+            "bin/tool.",
         ] {
             let paths_json = paths_json_with_path(path).unwrap();
             assert_eq!(paths_json.paths[0].relative_path, Path::new(path));
@@ -1451,7 +1455,7 @@ mod test {
 
     #[test]
     pub fn test_serialize_rejects_path_outside_package() {
-        for path in ["../escaped.txt", "/etc/passwd"] {
+        for path in ["../escaped.txt", "/etc/passwd", "./bin/tool"] {
             let paths_json = PathsJson {
                 paths: vec![PathsEntry {
                     relative_path: PathBuf::from(path),

@@ -669,6 +669,12 @@ fn copy_to_destination(
     source_path: &Path,
     destination_path: &Path,
 ) -> Result<LinkMethod, LinkFileError> {
+    // `fs::copy` writes through a symlink at the destination, to wherever it points. Replace the
+    // symlink instead, as linking does, so that the file ends up in the prefix.
+    if fs::symlink_metadata(destination_path).is_ok_and(|metadata| metadata.is_symlink()) {
+        remove_existing_destination(destination_path)?;
+    }
+
     // `fs::copy` overwrites an existing file in place and then sets its permissions, which
     // requires owning (or being able to write) that file. If that is denied, replace the file
     // instead (see `remove_existing_destination`).

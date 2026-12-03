@@ -11,7 +11,7 @@ use std::{
 };
 use url::Url;
 
-use super::path::escapes_package_root;
+use super::path::is_unsafe_package_path;
 
 /// A helper struct that serializes Paths in a normalized way.
 /// - Path separators of the current platform are written as forward-slashes.
@@ -47,14 +47,14 @@ impl<'de> DeserializeAs<'de, PathBuf> for NormalizedPath {
 }
 
 /// Like [`NormalizedPath`], for a path inside a package such as the `_path` of
-/// a `paths.json` entry. A path that is absolute or has a `..` component (see
-/// [`escapes_package_root`]) is refused when deserializing and when
-/// serializing, because it would be linked outside of the prefix.
+/// a `paths.json` entry. A path that is not a plain relative path (see
+/// [`is_unsafe_package_path`]) is refused when deserializing and when
+/// serializing, because it could be linked outside of the prefix.
 pub(crate) struct NormalizedPackagePath;
 
 fn package_path_error(path: &Path) -> String {
     format!(
-        "path '{}' is absolute or contains '..', which is not allowed for a path inside a package",
+        "path '{}' is empty, absolute or contains a '.' or '..' component, which is not allowed for a path inside a package",
         path.display()
     )
 }
@@ -65,7 +65,7 @@ impl<P: AsRef<Path>> SerializeAs<P> for NormalizedPackagePath {
         S: Serializer,
     {
         let path = source.as_ref();
-        if escapes_package_root(&path.to_string_lossy()) {
+        if is_unsafe_package_path(&path.to_string_lossy()) {
             return Err(S::Error::custom(package_path_error(path)));
         }
         NormalizedPath::serialize_as(source, serializer)
@@ -78,7 +78,7 @@ impl<'de> DeserializeAs<'de, PathBuf> for NormalizedPackagePath {
         D: Deserializer<'de>,
     {
         let path = PathBuf::deserialize(deserializer)?;
-        if escapes_package_root(&path.to_string_lossy()) {
+        if is_unsafe_package_path(&path.to_string_lossy()) {
             return Err(D::Error::custom(package_path_error(&path)));
         }
         Ok(path)
