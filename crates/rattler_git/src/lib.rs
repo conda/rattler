@@ -180,6 +180,7 @@ pub trait Reporter: Send + Sync {
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum GitError {
     #[error(transparent)]
     GitBinary(#[from] GitBinaryError),

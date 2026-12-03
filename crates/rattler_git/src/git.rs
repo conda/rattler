@@ -14,7 +14,10 @@ use std::{
 };
 
 use crate::LazyClient;
-use reqwest::StatusCode;
+use reqwest::{
+    StatusCode,
+    header::{HeaderValue, USER_AGENT},
+};
 use url::Url;
 
 use crate::{
@@ -322,7 +325,7 @@ impl GitRemote {
             // object hides it from the fetch entirely, and the checkout is left
             // to notice. Either way fetching cannot restore the object, so a
             // database that fails the fetch is rebuilt below.
-            match fetch(&mut db.repo, self.url.as_str(), reference, client) {
+            match fetch(&mut db.repo, self.url.as_str(), reference, client, options) {
                 Ok(()) => {
                     let resolved_commit_hash = match locked_rev {
                         Some(rev) => db.contains(rev).then_some(rev),
@@ -363,7 +366,7 @@ impl GitRemote {
 
         // A failed rebuild drops the staging directory, so the cache is only
         // replaced by a database that actually resolves the reference.
-        let rev = self.populate(staging.path(), reference, locked_rev, client)?;
+        let rev = self.populate(staging.path(), reference, locked_rev, client, options)?;
 
         if into.exists() {
             fs_err::remove_dir_all(into)?;
@@ -393,9 +396,10 @@ impl GitRemote {
         reference: &GitReference,
         locked_rev: Option<GitOid>,
         client: &LazyClient,
+        options: &CheckoutOptions,
     ) -> Result<GitOid, GitError> {
         let mut repo = GitRepository::init(path)?;
-        fetch(&mut repo, self.url.as_str(), reference, client)?;
+        fetch(&mut repo, self.url.as_str(), reference, client, options)?;
 
         match locked_rev {
             Some(rev) => Ok(rev),
@@ -462,7 +466,11 @@ impl LfsFilter {
 }
 
 /// Options controlling checkout behavior (submodules, LFS, etc.).
+///
+/// New fields may be added, so construct it with [`CheckoutOptions::default`]
+/// and assign the fields you need.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CheckoutOptions {
     /// Whether to recursively initialize and update submodules.
     pub update_submodules: bool,
@@ -481,6 +489,10 @@ pub struct CheckoutOptions {
     /// Optional path filters limiting which LFS objects are fetched and
     /// materialized. Filters have no effect unless `lfs == Some(true)`.
     pub lfs_filter: LfsFilter,
+
+    /// `User-Agent` sent to the GitHub API when checking whether a fetch is
+    /// needed. Defaults to `rattler` when `None`.
+    pub user_agent: Option<HeaderValue>,
 }
 
 impl Default for CheckoutOptions {
@@ -492,6 +504,7 @@ impl Default for CheckoutOptions {
             // unless `lfs == Some(true)` fetched them.
             lfs: Some(false),
             lfs_filter: LfsFilter::default(),
+            user_agent: None,
         }
     }
 }
@@ -896,8 +909,10 @@ pub(crate) fn fetch(
     remote_url: &str,
     reference: &GitReference,
     client: &LazyClient,
+    options: &CheckoutOptions,
 ) -> Result<(), GitError> {
-    let oid_to_fetch = match github_fast_path(repo, remote_url, reference, client) {
+    let user_agent = options.user_agent.as_ref();
+    let oid_to_fetch = match github_fast_path(repo, remote_url, reference, client, user_agent) {
         Ok(FastPathRev::UpToDate) => return Ok(()),
         Ok(FastPathRev::NeedsFetch(rev)) => Some(rev),
         Ok(FastPathRev::Indeterminate) => None,
@@ -1172,6 +1187,7 @@ fn github_fast_path(
     url: &str,
     reference: &GitReference,
     client: &LazyClient,
+    user_agent: Option<&HeaderValue>,
 ) -> Result<FastPathRev, GitError> {
     let url = Url::parse(url)?;
     if !is_github(&url) {
@@ -1262,12 +1278,12 @@ fn github_fast_path(
         if let Some(local_object) = local_object {
             request = request.header("If-None-Match", local_object.to_string());
         }
-        let mut request = request.build()?;
-        if !request.headers().contains_key("User-Agent") {
-            request
-                .headers_mut()
-                .insert("User-Agent", "rattler".parse().unwrap());
-        }
+        // Set explicitly: reqwest only fills in the client's default headers
+        // at execute time, and GitHub rejects API requests without one.
+        let user_agent = user_agent
+            .cloned()
+            .unwrap_or_else(|| HeaderValue::from_static("rattler"));
+        let request = request.header(USER_AGENT, user_agent).build()?;
 
         let response = client.client().execute(request).await?;
         let response_code = response.status();

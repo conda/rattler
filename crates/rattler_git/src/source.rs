@@ -4,13 +4,15 @@
 /// can be checked out locally.
 use std::{
     borrow::Cow,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use crate::LazyClient;
+use reqwest::header::HeaderValue;
 use tracing::instrument;
+use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
     GitError, GitUrl, Reporter,
@@ -108,6 +110,14 @@ impl GitSource {
     #[must_use]
     pub fn with_lfs_filter(mut self, filter: LfsFilter) -> Self {
         self.checkout_options.lfs_filter = filter;
+        self
+    }
+
+    /// Set the `User-Agent` sent to the GitHub API. See
+    /// [`CheckoutOptions::user_agent`].
+    #[must_use]
+    pub fn with_user_agent(mut self, user_agent: HeaderValue) -> Self {
+        self.checkout_options.user_agent = Some(user_agent);
         self
     }
 
@@ -277,7 +287,7 @@ fn checkout_path_for(
         if options.lfs_filter.is_empty() {
             format!("{short_id}-lfs")
         } else {
-            let mut hasher = DefaultHasher::new();
+            let mut hasher = Xxh3::new();
             options.lfs_filter.hash(&mut hasher);
             format!("{short_id}-lfs-{:x}", hasher.finish())
         }
@@ -328,8 +338,12 @@ impl Fetch {
     }
 }
 
+/// Directory name for `url` within the cache.
+///
+/// Hashed with xxh3 rather than [`std::hash::DefaultHasher`], whose output may
+/// change between Rust releases, so cache directory names stay stable.
 pub fn cache_digest(url: &RepositoryUrl) -> String {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = Xxh3::new();
     url.hash(&mut hasher);
     let hash = hasher.finish();
     format!("{hash:x}")
@@ -360,6 +374,14 @@ mod tests {
             None => unsafe { std::env::remove_var(TEST_LFS_ENV) },
         }
         out
+    }
+
+    /// Pins the digest so cache directories stay stable across toolchains and
+    /// match the ones pixi's `pixi_git` already created.
+    #[test]
+    fn cache_digest_is_stable() {
+        let url = RepositoryUrl::new(&"https://github.com/prefix-dev/pixi".parse().unwrap());
+        assert_eq!(cache_digest(&url), "218bc8dbef9a0fe8");
     }
 
     #[test]
