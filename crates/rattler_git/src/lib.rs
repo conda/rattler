@@ -197,6 +197,16 @@ pub enum GitError {
     #[error("failed to fetch {0}: {1}")]
     Fetch(String, String),
 
+    #[error(
+        "fetching git repository `{repository}` requires network access, but offline mode is enabled and the requested revision is not available in the local cache"
+    )]
+    Offline { repository: String },
+
+    #[error(
+        "updating the git submodules of the checkout at `{repository}` requires network access, but offline mode is enabled and they are not available in the local cache"
+    )]
+    OfflineSubmodule { repository: String },
+
     #[error("`git {0}` failed: {1}")]
     Command(String, String),
 

@@ -121,6 +121,13 @@ impl GitSource {
         self
     }
 
+    /// Forbid network access. See [`CheckoutOptions::offline`].
+    #[must_use]
+    pub fn with_offline(mut self, offline: bool) -> Self {
+        self.checkout_options.offline = offline;
+        self
+    }
+
     /// Fetch the underlying Git repository at the given revision.
     #[instrument(skip(self), fields(repository = %self.git.repository, rev = self.git.precise.map(tracing::field::display)))]
     pub fn fetch(self) -> Result<Fetch, GitError> {

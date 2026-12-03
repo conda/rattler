@@ -29,8 +29,10 @@ use crate::{
 /// checkout is ready to go. See [`GitCheckout::reset`] for why we need this.
 const CHECKOUT_READY_LOCK: &str = ".ok";
 /// Content of [`CHECKOUT_READY_LOCK`] indicating that LFS was requested but
-/// `git-lfs` was unavailable. Such a checkout is reusable while `git-lfs`
-/// remains unavailable, but must be recreated once it becomes available.
+/// the checkout may hold pointer files instead of the real content, because
+/// `git-lfs` was unavailable or the smudge filter was skipped in offline mode.
+/// Such a checkout is only reused while offline or while `git-lfs` remains
+/// unavailable; see [`GitCheckout::is_fresh`].
 const CHECKOUT_LFS_DEGRADED: &str = "lfs-degraded";
 /// Git configuration that keeps a fetch's housekeeping in the foreground.
 ///
@@ -55,6 +57,21 @@ const FOREGROUND_MAINTENANCE_ARGS: [&str; 4] = [
 pub const GIT_DIR: &str = "GIT_DIR";
 pub const GIT_TERMINAL_PROMPT: &str = "GIT_TERMINAL_PROMPT";
 pub const GIT_LFS_SKIP_SMUDGE: &str = "GIT_LFS_SKIP_SMUDGE";
+pub const GIT_ALLOW_PROTOCOL: &str = "GIT_ALLOW_PROTOCOL";
+
+/// Restricts `command` to git's local `file` transport, so git itself refuses
+/// any network access while local repositories keep working. The locale is
+/// pinned so the refusal can be recognised with [`is_transport_refused`].
+/// `GIT_ALLOW_PROTOCOL` takes precedence over `protocol.<name>.allow`.
+fn restrict_to_local_transport(command: &mut Command) {
+    command.env(GIT_ALLOW_PROTOCOL, "file").env("LC_ALL", "C");
+}
+
+/// Whether git's `stderr` reports a transport refused by
+/// [`restrict_to_local_transport`].
+fn is_transport_refused(stderr: &str) -> bool {
+    stderr.contains("transport '") && stderr.contains("' not allowed")
+}
 
 #[derive(Debug, thiserror::Error, Clone)]
 pub enum GitBinaryError {
@@ -334,14 +351,7 @@ impl GitRemote {
 
                     if let Some(rev) = resolved_commit_hash {
                         let ready = (options.lfs == Some(true))
-                            .then(|| {
-                                maybe_fetch_lfs(
-                                    &mut db.repo,
-                                    self.url.as_str(),
-                                    rev,
-                                    &options.lfs_filter,
-                                )
-                            })
+                            .then(|| maybe_fetch_lfs(&mut db.repo, self.url.as_str(), rev, options))
                             .flatten();
                         return Ok((db.with_lfs_ready(ready), rev));
                     }
@@ -365,7 +375,9 @@ impl GitRemote {
             .tempdir_in(parent)?;
 
         // A failed rebuild drops the staging directory, so the cache is only
-        // replaced by a database that actually resolves the reference.
+        // replaced by a database that actually resolves the reference. Offline,
+        // a rebuild from a network remote therefore fails with
+        // `GitError::Offline` and keeps the existing database.
         let rev = self.populate(staging.path(), reference, locked_rev, client, options)?;
 
         if into.exists() {
@@ -375,7 +387,7 @@ impl GitRemote {
 
         let mut repo = GitRepository::open(into)?;
         let ready = (options.lfs == Some(true))
-            .then(|| maybe_fetch_lfs(&mut repo, self.url.as_str(), rev, &options.lfs_filter))
+            .then(|| maybe_fetch_lfs(&mut repo, self.url.as_str(), rev, options))
             .flatten();
 
         Ok((
@@ -493,6 +505,20 @@ pub struct CheckoutOptions {
     /// `User-Agent` sent to the GitHub API when checking whether a fetch is
     /// needed. Defaults to `rattler` when `None`.
     pub user_agent: Option<HeaderValue>,
+
+    /// Forbid network access. Git may then only fetch from local `file://`
+    /// remotes, so a revision that is neither cached nor available locally
+    /// fails with [`GitError::Offline`], and submodules that would have to be
+    /// cloned over the network fail with [`GitError::OfflineSubmodule`].
+    ///
+    /// LFS objects are never fetched offline. When LFS is requested and the
+    /// cached database holds no validated LFS objects for the revision, the
+    /// checkout keeps pointer files and is re-created once online. Filtered
+    /// LFS objects are never validated (`git lfs fsck` cannot apply an
+    /// [`LfsFilter`]), so offline a request with a filter only gets the real
+    /// content from a checkout that already exists, and pointer files
+    /// otherwise.
+    pub offline: bool,
 }
 
 impl Default for CheckoutOptions {
@@ -505,6 +531,7 @@ impl Default for CheckoutOptions {
             lfs: Some(false),
             lfs_filter: LfsFilter::default(),
             user_agent: None,
+            offline: false,
         }
     }
 }
@@ -553,11 +580,12 @@ impl GitDatabase {
         // If the existing checkout exists, and it is fresh, use it.
         // A non-fresh checkout can happen if the checkout operation was
         // interrupted. In that case, the checkout gets deleted and a new
-        // clone is created.
+        // clone is created. An LFS-degraded checkout is only fresh while it
+        // cannot be improved on: offline, or without a usable `git-lfs`.
         let checkout = match GitRepository::open(destination)
             .ok()
             .map(|repo| GitCheckout::new(rev, repo))
-            .filter(|checkout| checkout.is_fresh(GIT_LFS.is_err()))
+            .filter(|checkout| checkout.is_fresh(options.offline || GIT_LFS.is_err()))
         {
             Some(co) => co,
             None => GitCheckout::clone_into(destination, self, rev, source_url, options)?,
@@ -702,6 +730,26 @@ impl GitRepository {
         result.parse().map_err(GitError::OidParse)
     }
 
+    /// Whether the checked-out revision tracks any LFS files (`git lfs
+    /// ls-files` lists entries). Local-only, and `true` when the listing
+    /// itself fails.
+    fn has_lfs_files(&self) -> bool {
+        let Ok(lfs) = GIT_LFS.as_ref() else {
+            return false;
+        };
+        let output = lfs
+            .cmd()
+            .arg("ls-files")
+            .arg("--name-only")
+            .env_remove(GIT_DIR)
+            .current_dir(&self.path)
+            .output();
+        match output {
+            Ok(out) if out.status.success() => !out.stdout.trim_ascii().is_empty(),
+            _ => true,
+        }
+    }
+
     /// `git lfs fsck --objects <revision>`. Returns `true` iff fsck passes;
     /// any failure (missing git-lfs, non-zero exit) is warned and returns
     /// `false`. Informational — see [`GitDatabase::lfs_ready`].
@@ -779,6 +827,47 @@ impl GitCheckout {
         // requested we skip it, because the database the clone originates
         // from has no LFS objects. When LFS was requested, the objects were
         // fetched into the database beforehand, so smudging can succeed.
+        //
+        // Offline, git-lfs must not get a chance to download objects through
+        // the smudge filter. It only runs when the database holds validated
+        // LFS objects, and then pinned to the database: git-lfs resolves its
+        // endpoint from config, including a committed `.lfsconfig` that could
+        // point at a server, and only an explicit `lfs.url` overrides that.
+        // Otherwise the smudge filter is skipped and the checkout degraded.
+        let offline_lfs_url = (options.offline && options.lfs == Some(true))
+            .then(|| {
+                if database.lfs_ready != Some(true) {
+                    tracing::warn!(
+                        "skipping the git-lfs smudge filter for `{source_url}` because offline mode \
+                         is enabled and no validated LFS objects are cached locally; LFS-tracked \
+                         files may be checked out as pointer files"
+                    );
+                    return None;
+                }
+                let url = Url::from_directory_path(&database.repo.path).ok();
+                if url.is_none() {
+                    tracing::warn!(
+                        "cannot pin the git-lfs endpoint to the local database at `{}`; \
+                         skipping the LFS smudge filter",
+                        database.repo.path.display()
+                    );
+                }
+                url
+            })
+            .flatten();
+        let lfs_forced_skip =
+            options.offline && options.lfs == Some(true) && offline_lfs_url.is_none();
+        let degraded_options;
+        let options = if lfs_forced_skip {
+            degraded_options = CheckoutOptions {
+                lfs: Some(false),
+                ..options.clone()
+            };
+            &degraded_options
+        } else {
+            options
+        };
+
         let mut clone_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
         if options.lfs == Some(true) {
             options.lfs_filter.configure_git(&mut clone_cmd);
@@ -798,13 +887,19 @@ impl GitCheckout {
 
         let repo = GitRepository::open(into)?;
         let checkout = GitCheckout::new(revision, repo);
-        checkout.reset(source_url, options)?;
+        checkout.reset(
+            source_url,
+            options,
+            lfs_forced_skip,
+            offline_lfs_url.as_ref(),
+        )?;
         Ok(checkout)
     }
 
     /// Checks if the `HEAD` points to the expected revision and its ready
-    /// marker is usable. An LFS-degraded checkout is only reusable while the
-    /// current process still has no usable `git-lfs`.
+    /// marker is usable. An LFS-degraded checkout is only reusable when
+    /// `accept_lfs_degraded` is set; otherwise it is re-created so the LFS
+    /// content can materialize.
     fn is_fresh(&self, accept_lfs_degraded: bool) -> bool {
         match self.repo.rev_parse("HEAD") {
             Ok(id) if id == self.revision => {
@@ -830,8 +925,18 @@ impl GitCheckout {
     /// ready to go. Hence if we start to do a reset, we make sure this file
     /// *doesn't* exist, and then once we're done we create the file.
     ///
+    /// `lfs_forced_skip` records that LFS was requested but offline mode
+    /// skipped the smudge filter, and `offline_lfs_url` pins the smudge filter
+    /// to the local database when it runs offline.
+    ///
     /// [`.ok`]: CHECKOUT_READY_LOCK
-    fn reset(&self, source_url: &Url, options: &CheckoutOptions) -> Result<(), GitError> {
+    fn reset(
+        &self,
+        source_url: &Url,
+        options: &CheckoutOptions,
+        lfs_forced_skip: bool,
+        offline_lfs_url: Option<&Url>,
+    ) -> Result<(), GitError> {
         let ok_file = self.repo.path.join(CHECKOUT_READY_LOCK);
         let _ = fs_err::remove_file(&ok_file);
 
@@ -843,6 +948,9 @@ impl GitCheckout {
         // enabled so materialization does not depend on a prior global
         // `git lfs install`.
         let mut reset_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+        if let Some(url) = offline_lfs_url {
+            reset_cmd.arg("-c").arg(format!("lfs.url={url}"));
+        }
         if options.lfs == Some(true) && GIT_LFS.is_ok() {
             options.lfs_filter.configure_git(&mut reset_cmd);
             reset_cmd
@@ -872,6 +980,13 @@ impl GitCheckout {
             // Submodules may contain LFS files too, so apply the same smudge
             // policy. Allow file:// protocol so local clones and file-based
             // submodule URLs work on modern Git (>= 2.38.1).
+            //
+            // Submodules are never part of the database, so this clones them
+            // from their remotes. Offline, only the local `file` transport is
+            // allowed, which `GIT_ALLOW_PROTOCOL` enforces over the
+            // `protocol.file.allow` setting below. The database holds no LFS
+            // objects for submodules and git-lfs ignores `GIT_ALLOW_PROTOCOL`,
+            // so the smudge filter is always skipped offline.
             let mut submodule_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
             if options.lfs == Some(true) {
                 options.lfs_filter.configure_git(&mut submodule_cmd);
@@ -883,11 +998,37 @@ impl GitCheckout {
                 .arg("--recursive")
                 .arg("--init")
                 .current_dir(&self.repo.path);
-            submodule_cmd.env(GIT_LFS_SKIP_SMUDGE, skip_smudge);
-            git_output(&mut submodule_cmd)?;
+            if options.offline {
+                submodule_cmd.env(GIT_LFS_SKIP_SMUDGE, "1");
+                restrict_to_local_transport(&mut submodule_cmd);
+            } else {
+                submodule_cmd.env(GIT_LFS_SKIP_SMUDGE, skip_smudge);
+            }
+            git_output(&mut submodule_cmd).map_err(|err| match err {
+                GitError::Command(_, ref stderr)
+                    if options.offline && is_transport_refused(stderr) =>
+                {
+                    GitError::OfflineSubmodule {
+                        repository: self.repo.path.display().to_string(),
+                    }
+                }
+                other => other,
+            })?;
         }
 
-        if options.lfs == Some(true) && GIT_LFS.is_err() {
+        // A checkout of a revision that requested LFS is degraded when its LFS
+        // files may be pointer files: git-lfs is missing, or offline mode
+        // skipped the smudge filter for files this revision actually tracks
+        // with LFS, or for submodules. A clean marker would let such a
+        // checkout be reused once the real content could be materialized.
+        let lfs_requested = options.lfs == Some(true) || lfs_forced_skip;
+        let lfs_degraded = lfs_requested
+            && (GIT_LFS.is_err()
+                || (lfs_forced_skip && self.repo.has_lfs_files())
+                || (options.offline
+                    && options.update_submodules
+                    && self.repo.path.join(".gitmodules").exists()));
+        if lfs_degraded {
             fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED)?;
         } else {
             fs_err::File::create(ok_file)?;
@@ -911,8 +1052,20 @@ pub(crate) fn fetch(
     client: &LazyClient,
     options: &CheckoutOptions,
 ) -> Result<(), GitError> {
-    let user_agent = options.user_agent.as_ref();
-    let oid_to_fetch = match github_fast_path(repo, remote_url, reference, client, user_agent) {
+    // The GitHub fast path queries the GitHub API, so offline it is skipped
+    // entirely instead of relying on the client to refuse the request.
+    let fast_path = if options.offline {
+        Ok(FastPathRev::Indeterminate)
+    } else {
+        github_fast_path(
+            repo,
+            remote_url,
+            reference,
+            client,
+            options.user_agent.as_ref(),
+        )
+    };
+    let oid_to_fetch = match fast_path {
         Ok(FastPathRev::UpToDate) => return Ok(()),
         Ok(FastPathRev::NeedsFetch(rev)) => Some(rev),
         Ok(FastPathRev::Indeterminate) => None,
@@ -1000,14 +1153,21 @@ pub(crate) fn fetch(
         repo.path.display()
     );
     let result = match refspec_strategy {
-        RefspecStrategy::All => fetch_with_cli(repo, remote_url, refspecs.as_slice(), tags),
+        RefspecStrategy::All => {
+            fetch_with_cli(repo, remote_url, refspecs.as_slice(), tags, options.offline)
+        }
         RefspecStrategy::First => {
             // Try each refspec
             let mut errors = refspecs
                 .iter()
                 .map_while(|refspec| {
-                    let fetch_result =
-                        fetch_with_cli(repo, remote_url, std::slice::from_ref(refspec), tags);
+                    let fetch_result = fetch_with_cli(
+                        repo,
+                        remote_url,
+                        std::slice::from_ref(refspec),
+                        tags,
+                        options.offline,
+                    );
 
                     // Stop after the first success and log failures
                     match fetch_result {
@@ -1043,8 +1203,17 @@ fn maybe_fetch_lfs(
     repo: &mut GitRepository,
     url: &str,
     revision: GitOid,
-    filter: &LfsFilter,
+    options: &CheckoutOptions,
 ) -> Option<bool> {
+    // git-lfs has its own HTTP client that ignores `GIT_ALLOW_PROTOCOL`, so
+    // the only way to guarantee no network access offline is not to run it.
+    if options.offline {
+        tracing::warn!(
+            "skipping LFS fetch for {url} because offline mode is enabled; \
+             LFS-tracked files may be missing from the checkout"
+        );
+        return Some(false);
+    }
     let lfs = if let Ok(lfs) = GIT_LFS.as_ref() {
         lfs
     } else {
@@ -1054,7 +1223,7 @@ fn maybe_fetch_lfs(
         );
         return Some(false);
     };
-    match fetch_lfs(lfs, repo, url, revision, filter) {
+    match fetch_lfs(lfs, repo, url, revision, &options.lfs_filter) {
         Ok(fsck_ok) => Some(fsck_ok),
         Err(err) => {
             tracing::warn!("failed to fetch LFS objects for {url} at {revision}: {err}");
@@ -1123,6 +1292,7 @@ fn fetch_with_cli(
     url: &str,
     refspecs: &[String],
     tags: bool,
+    offline: bool,
 ) -> Result<(), GitError> {
     let mut cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
     cmd.args(FOREGROUND_MAINTENANCE_ARGS).arg("fetch");
@@ -1143,6 +1313,9 @@ fn fetch_with_cli(
         // input on the controlling TTY.
         .env(GIT_TERMINAL_PROMPT, "0")
         .current_dir(&repo.path);
+    if offline {
+        restrict_to_local_transport(&mut cmd);
+    }
 
     // // We capture the output to avoid streaming it to the user's console during clones.
     // // The required `on...line` callbacks currently do nothing.
@@ -1150,6 +1323,11 @@ fn fetch_with_cli(
     let output = cmd.output()?;
     if !output.status.success() {
         let stderr = String::from_utf8(output.stderr)?;
+        if offline && is_transport_refused(&stderr) {
+            return Err(GitError::Offline {
+                repository: url.to_string(),
+            });
+        }
         return Err(GitError::Fetch(url.to_string(), stderr));
     }
     tracing::debug!("git fetch output: {:?}", output);
