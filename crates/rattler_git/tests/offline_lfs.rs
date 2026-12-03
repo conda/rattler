@@ -348,3 +348,79 @@ fn offline_cached_network_revision_works_with_any_lfs_request() {
         assert!(is_lfs_pointer(&fetch.path().join("data.bin")), "{name}");
     }
 }
+
+/// Offline, a checkout whose parent is complete but whose submodules skipped
+/// the smudge filter is reused: re-creating it cannot improve the submodules
+/// and would have to clone them again, which may no longer be possible.
+#[test]
+fn offline_checkout_with_submodules_is_reused() {
+    if !require_git_lfs("offline_checkout_with_submodules_is_reused") {
+        return;
+    }
+    let tempdir = tempfile::tempdir().unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "`git {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let init = |dir: &Path| {
+        fs_err::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.email", "test@test.com"]);
+        git(dir, &["config", "user.name", "Test"]);
+        git(dir, &["config", "commit.gpgsign", "false"]);
+    };
+    let sub = tempdir.path().join("sub");
+    init(&sub);
+    fs_err::write(sub.join("sub.txt"), "submodule").unwrap();
+    git(&sub, &["add", "."]);
+    git(&sub, &["commit", "-m", "submodule"]);
+    let main = tempdir.path().join("main");
+    init(&main);
+    git(
+        &main,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &sub.to_string_lossy(),
+            "sub",
+        ],
+    );
+    git(&main, &["commit", "-m", "add submodule"]);
+    let head: GitSha = git(&main, &["rev-parse", "HEAD"]).parse().unwrap();
+
+    let cache = tempfile::tempdir().unwrap();
+    let source = || {
+        let url = GitUrl::try_from(Url::from_directory_path(&main).unwrap())
+            .unwrap()
+            .with_precise(head);
+        GitSource::new(url, panic_client(), cache.path())
+            .with_lfs(Some(true))
+            .with_offline(true)
+    };
+
+    let first = source().fetch().expect("offline fetch works");
+    assert!(first.lfs_ready());
+    assert_eq!(ready_marker(first.path()), "lfs-degraded-submodules");
+    let sub_file = first.path().join("sub/sub.txt");
+    assert_eq!(fs_err::read_to_string(&sub_file).unwrap(), "submodule");
+
+    // The submodule's remote is gone, so only the existing checkout has it.
+    std::fs::rename(&sub, tempdir.path().join("sub-moved")).unwrap();
+    let second = source()
+        .fetch()
+        .expect("the existing checkout is reused offline");
+    assert_eq!(second.path(), first.path());
+    assert_eq!(fs_err::read_to_string(&sub_file).unwrap(), "submodule");
+}

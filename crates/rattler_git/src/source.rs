@@ -20,8 +20,15 @@ use crate::{
     git::{CheckoutOptions, GitRemote, LfsFilter},
     resolver::RepositoryReference,
     sha::{GitOid, GitSha},
-    url::RepositoryUrl,
+    url::{RepositoryUrl, redact_credentials},
 };
+
+/// `url` without credentials, for diagnostics.
+fn redacted(url: &::url::Url) -> ::url::Url {
+    let mut url = url.clone();
+    redact_credentials(&mut url);
+    url
+}
 
 /// Parses a tri-state LFS preference from the environment variable named
 /// `var_name`. Accepts `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`
@@ -129,7 +136,7 @@ impl GitSource {
     }
 
     /// Fetch the underlying Git repository at the given revision.
-    #[instrument(skip(self), fields(repository = %self.git.repository, rev = self.git.precise.map(tracing::field::display)))]
+    #[instrument(skip(self), fields(repository = %redacted(&self.git.repository), rev = self.git.precise.map(tracing::field::display)))]
     pub fn fetch(self) -> Result<Fetch, GitError> {
         // Compute the canonical URL for the repository.
         let canonical = RepositoryUrl::new(&self.git.repository);

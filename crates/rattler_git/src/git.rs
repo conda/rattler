@@ -30,11 +30,16 @@ use crate::{
 /// checkout is ready to go. See [`GitCheckout::reset`] for why we need this.
 const CHECKOUT_READY_LOCK: &str = ".ok";
 /// Content of [`CHECKOUT_READY_LOCK`] indicating that LFS was requested but
-/// the checkout may hold pointer files instead of the real content, because
+/// the parent checkout may hold pointer files instead of the real content, because
 /// `git-lfs` was unavailable or the smudge filter was skipped in offline mode.
 /// Such a checkout is only reused while offline or while `git-lfs` remains
 /// unavailable; see [`GitCheckout::is_fresh`].
 const CHECKOUT_LFS_DEGRADED: &str = "lfs-degraded";
+/// Content of [`CHECKOUT_READY_LOCK`] indicating that offline mode skipped the
+/// smudge filter for submodules, whatever the state of the parent. Offline,
+/// re-creating such a checkout cannot improve its submodules and would have
+/// to clone them again, so it is reused until online.
+const CHECKOUT_LFS_DEGRADED_SUBMODULES: &str = "lfs-degraded-submodules";
 /// Git configuration that keeps a fetch's housekeeping in the foreground.
 ///
 /// `git fetch` ends by running `git maintenance run --auto`, which detaches by
@@ -753,14 +758,17 @@ impl GitDatabase {
         // interrupted. In that case, the checkout gets deleted and a new
         // clone is created. An LFS-degraded checkout is only fresh while it
         // cannot be improved on: without a usable `git-lfs`, or offline while
-        // the smudge filter cannot run against the local database.
+        // the smudge filter cannot run against the local database. Offline,
+        // degraded submodules can never be improved on.
         let lfs = LfsCheckout::new(options, self, source_url);
-        let accept_lfs_degraded = GIT_LFS.is_err() || (options.offline && !lfs.smudges());
+        let accept_degraded_parent = GIT_LFS.is_err() || (options.offline && !lfs.smudges());
+        let accept_degraded_submodules = GIT_LFS.is_err() || options.offline;
         let checkout = match GitRepository::open(destination)
             .ok()
             .map(|repo| GitCheckout::new(rev, repo))
-            .filter(|checkout| checkout.is_fresh(accept_lfs_degraded))
-        {
+            .filter(|checkout| {
+                checkout.is_fresh(accept_degraded_parent, accept_degraded_submodules)
+            }) {
             Some(co) => co,
             None => GitCheckout::clone_into(destination, self, rev, source_url, options, &lfs)?,
         };
@@ -1078,15 +1086,20 @@ impl GitCheckout {
     }
 
     /// Checks if the `HEAD` points to the expected revision and its ready
-    /// marker is usable. An LFS-degraded checkout is only reusable when
-    /// `accept_lfs_degraded` is set; otherwise it is re-created so the LFS
-    /// content can materialize.
-    fn is_fresh(&self, accept_lfs_degraded: bool) -> bool {
+    /// marker is usable. A checkout whose parent is LFS-degraded is only
+    /// reusable when `accept_degraded_parent` is set, and one with degraded
+    /// submodules when `accept_degraded_submodules` is set; otherwise it is
+    /// re-created so the LFS content can materialize.
+    fn is_fresh(&self, accept_degraded_parent: bool, accept_degraded_submodules: bool) -> bool {
         match self.repo.rev_parse("HEAD") {
             Ok(id) if id == self.revision => {
                 // See comments in reset() for why we check this
                 match fs_err::read_to_string(self.repo.path.join(CHECKOUT_READY_LOCK)) {
-                    Ok(contents) => contents != CHECKOUT_LFS_DEGRADED || accept_lfs_degraded,
+                    Ok(contents) if contents == CHECKOUT_LFS_DEGRADED => accept_degraded_parent,
+                    Ok(contents) if contents == CHECKOUT_LFS_DEGRADED_SUBMODULES => {
+                        accept_degraded_submodules
+                    }
+                    Ok(_) => true,
                     Err(_) => false,
                 }
             }
@@ -1192,13 +1205,19 @@ impl GitCheckout {
         // skipped the smudge filter for files this revision actually tracks
         // with LFS, or for submodules. A clean marker would let such a
         // checkout be reused once the real content could be materialized.
-        let lfs_degraded = lfs.requested()
+        // Degraded submodules are recorded separately: offline they cannot be
+        // improved on, so they must not make a later offline request discard
+        // the checkout to heal its parent.
+        let submodules_degraded = lfs.requested()
+            && options.offline
+            && options.update_submodules
+            && self.repo.path.join(".gitmodules").exists();
+        let parent_degraded = lfs.requested()
             && (GIT_LFS.is_err()
-                || (*lfs == LfsCheckout::OfflineSkipped && self.repo.has_lfs_files())
-                || (options.offline
-                    && options.update_submodules
-                    && self.repo.path.join(".gitmodules").exists()));
-        if lfs_degraded {
+                || (*lfs == LfsCheckout::OfflineSkipped && self.repo.has_lfs_files()));
+        if submodules_degraded {
+            fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED_SUBMODULES)?;
+        } else if parent_degraded {
             fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED)?;
         } else {
             fs_err::File::create(ok_file)?;
@@ -1236,7 +1255,6 @@ impl GitRemote {
         client: &LazyClient,
         options: &CheckoutOptions,
     ) -> Result<(), GitError> {
-        let remote_url = self.url.as_str();
         // The GitHub fast path queries the GitHub API, so offline it is skipped
         // entirely instead of relying on the client to refuse the request.
         let fast_path = if options.offline {
@@ -1328,7 +1346,8 @@ impl GitRemote {
         }
 
         tracing::debug!(
-            "Performing a Git fetch for: {remote_url} with repo path {}",
+            "Performing a Git fetch for: {} with repo path {}",
+            self.redacted_url(),
             repo.path.display()
         );
         let result = match refspec_strategy {
