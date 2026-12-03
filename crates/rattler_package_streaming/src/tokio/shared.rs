@@ -6,7 +6,7 @@ use async_compression::tokio::bufread::ZstdDecoder;
 use futures_util::stream::StreamExt;
 
 use crate::ExtractError;
-use crate::conda::{CondaZipSection, SectionPathTracker, sanitized_relative_path};
+use crate::conda::{CondaZipSection, SectionPathTracker};
 
 /// Buffer size for async I/O operations (128KB).
 pub(super) const DEFAULT_BUF_SIZE: usize = 128 * 1024;
@@ -51,9 +51,7 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
                 .ends_with(b"/");
         let is_dir = entry_type.is_dir() || is_old_dir;
 
-        if let Some(rel_path) = sanitized_relative_path(&entry_path) {
-            section_tracker.check_and_record(section, &rel_path, is_dir)?;
-        }
+        section_tracker.check_and_record(section, &entry_path, is_dir)?;
 
         // On Windows, skip symlink entries as they require special privileges
         if cfg!(windows) && entry_type.is_symlink() {
