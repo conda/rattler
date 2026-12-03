@@ -1,20 +1,14 @@
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      # When we change pyproject.toml, we want to ensure that the maturin builds still work
-      - test-data/**
-      - crates/**
-      - Cargo.*
-
-      # And when we change this workflow itself...
-      - .github/workflows/rust-compile.yml
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 name: Rust
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: rust-${{ github.ref }}
   cancel-in-progress: true
 
 env:

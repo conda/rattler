@@ -1,20 +1,14 @@
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - crates/rattler-bin/**
-      - crates/rattler_index/**
-      - crates/rattler_upload/**
-      - crates/rattler_networking/**
-      - pixi.toml
-      - pixi.lock
-      - .github/workflows/e2e-s3-tests.yml
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 name: E2E S3 Tests
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: e2e-s3-tests-${{ github.ref }}
   cancel-in-progress: false
 
 env:
