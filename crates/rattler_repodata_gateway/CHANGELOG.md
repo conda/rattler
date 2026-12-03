@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.6...rattler_repodata_gateway-v0.38.7) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
 ## [0.38.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.5...rattler_repodata_gateway-v0.38.6) - 2026-12-02
 
 ### Fixed

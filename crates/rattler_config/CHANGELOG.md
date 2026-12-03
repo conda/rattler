@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0](https://github.com/conda/rattler/compare/rattler_config-v0.13.0...rattler_config-v0.14.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
 ## [0.13.0](https://github.com/conda/rattler/compare/rattler_config-v0.12.3...rattler_config-v0.13.0) - 2026-12-02
 
 ### Added
