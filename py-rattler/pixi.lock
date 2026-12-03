@@ -700,7 +700,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/ruff-0.17.6-hf19af3b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/rust-1.100.0-h4b5dc2e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h1df4ec4_4.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/ty-0.0.104-h39d0f39_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/ty-0.0.105-h39d0f39_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/_python_abi3_support-1.0-hd8ed1ab_3.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/annotated-doc-0.0.7-pyh5ded981_0.conda
@@ -825,7 +825,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/ruff-0.17.6-h3047c83_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/rust-1.100.0-h20632b0_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/tk-8.6.13-ha6c374e_4.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-64/ty-0.0.104-h20c45bb_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/ty-0.0.105-h20c45bb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-hbc1a06c_7.conda
       - conda_source: py-rattler[2a810192] @ .
       osx-arm64:
@@ -904,7 +904,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ruff-0.17.6-ha19a7bb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/rust-1.100.0-hfca65a3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/tk-8.6.13-hbeba79b_4.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ty-0.0.104-h05808a5_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ty-0.0.105-h05808a5_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-hf451053_7.conda
       - conda_source: py-rattler[4e8e479f] @ .
       win-64:
@@ -980,7 +980,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/tbb-2023.2.0-hdd624b6_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/tcm-1.6.0-hdd624b6_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/tk-8.6.13-h967ab96_4.conda
-      - conda: https://conda.anaconda.org/conda-forge/win-64/ty-0.0.104-h2852063_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/ty-0.0.105-h9aa7881_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/ucrt-10.0.26100.0-h57928b3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc-14.5-hda273ae_44.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.51.36247-hb06f545_44.conda
@@ -2000,19 +2000,19 @@ packages:
     - tk >=8.6.13,<8.7.0a0
   size: 3566806
   timestamp: 1787272857910
-- conda: https://conda.anaconda.org/conda-forge/linux-64/ty-0.0.104-h39d0f39_0.conda
-  sha256: 586d1220193d9714a129027c8a1156a8fb5a25f9fcdbf95c4c82b423e92a068d
-  md5: 21271dc46358d0bb96fd6ff005c943c8
+- conda: https://conda.anaconda.org/conda-forge/linux-64/ty-0.0.105-h39d0f39_0.conda
+  sha256: 933094aad4acf86f83692e6fb7825977c92962509606ab12e219bbc48fa46800
+  md5: 3e8e4a478bcf8cd63a1409603a117279
   depends:
-  - libgcc >=15
   - __glibc >=2.17,<3.0.a0
+  - libgcc >=15
   constrains:
   - __glibc >=2.17
   license: MIT
   license_family: MIT
   run_exports: {}
-  size: 13657051
-  timestamp: 1794620569020
+  size: 13653387
+  timestamp: 1794976788675
 - conda: https://conda.anaconda.org/conda-forge/linux-64/uv-0.13.9-h779873d_0.conda
   sha256: f241f055533168af3445edece0a9de68498830b26a9efc7784ab015e24758640
   md5: 29f42ed4b59daa19d0d894dcc0a21f6e
@@ -4944,9 +4944,9 @@ packages:
     - tk >=8.6.13,<8.7.0a0
   size: 3512384
   timestamp: 1787272935349
-- conda: https://conda.anaconda.org/conda-forge/osx-64/ty-0.0.104-h20c45bb_0.conda
-  sha256: d8c3d1bad39dfb04ab1af3ad93b37a2d16c70f7a2cc4e9c20aaf170e3fe39518
-  md5: 99489ff052cce462a023f72889af1bb9
+- conda: https://conda.anaconda.org/conda-forge/osx-64/ty-0.0.105-h20c45bb_0.conda
+  sha256: 45719aeb8f464642d0921762ebf3d953b5ea67a07fcbc5c1c758c48559ad99ad
+  md5: 952f510d7b7c845b5f57965121f246fc
   depends:
   - __osx >=11.0
   constrains:
@@ -4954,8 +4954,8 @@ packages:
   license: MIT
   license_family: MIT
   run_exports: {}
-  size: 13226997
-  timestamp: 1794620632401
+  size: 13237542
+  timestamp: 1794976906228
 - conda: https://conda.anaconda.org/conda-forge/osx-64/uv-0.13.9-h1933bab_0.conda
   sha256: 8e5658605b4d90ef50df84bfeb5deb5be8e94044898844ef08531287084e755d
   md5: 8e39171b9d5a4f66882295edfe9a884a
@@ -6202,9 +6202,9 @@ packages:
     - tk >=8.6.13,<8.7.0a0
   size: 3342183
   timestamp: 1787272852357
-- conda: https://conda.anaconda.org/conda-forge/osx-arm64/ty-0.0.104-h05808a5_0.conda
-  sha256: 14175e5d2cefebdfc9167d09b54d9d14260b19f0f31dfbd65cbe6953e2627de5
-  md5: b9f6c97c23443b331824a990fbd79824
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/ty-0.0.105-h05808a5_0.conda
+  sha256: e20682b94ed6c140c1c5ad38842bd4914272b3259a0bbf8104f3e046823e9493
+  md5: 7dc39fcb6dbbaa032568f190440557b4
   depends:
   - __osx >=11.0
   constrains:
@@ -6212,8 +6212,8 @@ packages:
   license: MIT
   license_family: MIT
   run_exports: {}
-  size: 12255310
-  timestamp: 1794620619183
+  size: 12271706
+  timestamp: 1794976821642
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/uv-0.13.9-h4dbbf58_0.conda
   sha256: 1e5655934174dde908aa54347ed3b4a2d83ff590e3327da28b0f6e58cee52d4b
   md5: 3d0e6fa0dc9d92c658c42ddb7ab059d1
@@ -7164,9 +7164,9 @@ packages:
     - tk >=8.6.13,<8.7.0a0
   size: 3782376
   timestamp: 1787272860855
-- conda: https://conda.anaconda.org/conda-forge/win-64/ty-0.0.104-h2852063_0.conda
-  sha256: 154fecd05c957ae4b470755928f47906e670f8c39cc9d44c099b183fc457b7f5
-  md5: cff6af4be73c377197a2ffa6881a5826
+- conda: https://conda.anaconda.org/conda-forge/win-64/ty-0.0.105-h9aa7881_0.conda
+  sha256: e03248c70fb8efe4c247fa323ba726162ad440f3e216786092bd82ef70aa4b71
+  md5: ddff95c19b9b5c6ac9659aa873855d7a
   depends:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
@@ -7174,8 +7174,8 @@ packages:
   license: MIT
   license_family: MIT
   run_exports: {}
-  size: 13157764
-  timestamp: 1794620582570
+  size: 13196549
+  timestamp: 1794976786705
 - conda: https://conda.anaconda.org/conda-forge/win-64/ucrt-10.0.26100.0-h57928b3_0.conda
   sha256: 3005729dce6f3d3f5ec91dfc49fc75a0095f9cd23bab49efb899657297ac91a5
   md5: 71b24316859acd00bdb8b38f5e2ce328
