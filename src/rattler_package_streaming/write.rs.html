@@ -259,7 +259,7 @@
 <a href=#257 id=257 data-nosnippet>257</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>outer_archive = zip::ZipWriter::new(writer);
 <a href=#258 id=258 data-nosnippet>258</a>
 <a href=#259 id=259 data-nosnippet>259</a>    <span class="kw">let </span>last_modified_time = <span class="kw">if let </span><span class="prelude-val">Some</span>(time) = timestamp {
-<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">let </span>dt = time.to_zoned(TimeZone::UTC).datetime();
+<a href=#260 id=260 data-nosnippet>260</a>        <span class="kw">let </span>dt = time.to_zoned_datetime(TimeZone::UTC).datetime();
 <a href=#261 id=261 data-nosnippet>261</a>        DateTime::from_date_and_time(
 <a href=#262 id=262 data-nosnippet>262</a>            dt.year() <span class="kw">as </span>u16,
 <a href=#263 id=263 data-nosnippet>263</a>            dt.month() <span class="kw">as </span>u8,

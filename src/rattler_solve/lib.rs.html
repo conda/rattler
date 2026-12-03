@@ -175,7 +175,7 @@
 <a href=#173 id=173 data-nosnippet>173</a>    </span><span class="attr">#[error(<span class="string">"the package has no timestamp"</span>)]
 <a href=#174 id=174 data-nosnippet>174</a>    </span>MissingTimestamp,
 <a href=#175 id=175 data-nosnippet>175</a>    <span class="doccomment">/// The selected timestamp is strictly later than the effective cutoff.
-<a href=#176 id=176 data-nosnippet>176</a>    </span><span class="attr">#[error(<span class="string">"the package is uploaded after the cutoff date of {}"</span>, cutoff.to_zoned(jiff::tz::TimeZone::system()).strftime(<span class="string">"%Y-%m-%d %H:%M:%S"</span>))]
+<a href=#176 id=176 data-nosnippet>176</a>    </span><span class="attr">#[error(<span class="string">"the package is uploaded after the cutoff date of {}"</span>, cutoff.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime(<span class="string">"%Y-%m-%d %H:%M:%S"</span>))]
 <a href=#177 id=177 data-nosnippet>177</a>    </span>NewerThanCutoff {
 <a href=#178 id=178 data-nosnippet>178</a>        <span class="doccomment">/// The effective package/channel cutoff.
 <a href=#179 id=179 data-nosnippet>179</a>        </span>cutoff: Timestamp,

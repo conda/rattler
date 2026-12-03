@@ -399,7 +399,7 @@
 <a href=#397 id=397 data-nosnippet>397</a>    </span>Date::strptime(<span class="string">"%Y-%m-%d"</span>, cutoff)
 <a href=#398 id=398 data-nosnippet>398</a>        .ok()
 <a href=#399 id=399 data-nosnippet>399</a>        .and_then(|date| date.tomorrow().ok())
-<a href=#400 id=400 data-nosnippet>400</a>        .and_then(|next_day| next_day.to_zoned(TimeZone::UTC).ok())
+<a href=#400 id=400 data-nosnippet>400</a>        .and_then(|next_day| next_day.to_zoned_datetime(TimeZone::UTC).ok())
 <a href=#401 id=401 data-nosnippet>401</a>        .map(|next_day| next_day.timestamp())
 <a href=#402 id=402 data-nosnippet>402</a>}
 <a href=#403 id=403 data-nosnippet>403</a>
