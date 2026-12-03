@@ -333,7 +333,7 @@ async fn verify_rejects_wrong_package_digest() {
     assert!(
         result.rejected[0]
             .reason
-            .contains("does not match any subject"),
+            .contains("does not match the bundle's attestation subjects"),
         "{}",
         result.rejected[0].reason
     );
