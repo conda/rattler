@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.11](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.3.10...rattler_virtual_package_detectors-v0.3.11) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_config, rattler_package_streaming, rattler, rattler_repodata_gateway, rattler_networking, rattler_cache, rattler_shell, rattler_environment_digest
+
 ## [0.3.10](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.3.9...rattler_virtual_package_detectors-v0.3.10) - 2026-12-02
 
 ### Other
