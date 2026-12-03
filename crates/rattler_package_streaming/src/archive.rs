@@ -66,6 +66,7 @@ use tracing::debug;
 use url::Url;
 
 use crate::ExtractError;
+use crate::conda::{CondaZipSection, CondaZipValidator};
 
 /// Bytes fetched from the end of a remote archive on open: enough for the
 /// ZIP central directory, with the surplus acting as a cache that often
@@ -104,11 +105,11 @@ impl Section {
         }
     }
 
-    /// The file name prefix of the ZIP member holding this section.
-    pub(crate) fn zip_prefix(self) -> &'static str {
+    /// The corresponding `.conda` ZIP tar section.
+    pub(crate) fn conda_zip_section(self) -> CondaZipSection {
         match self {
-            Section::Info => "info-",
-            Section::Content => "pkg-",
+            Section::Info => CondaZipSection::Info,
+            Section::Content => CondaZipSection::Pkg,
         }
     }
 }
@@ -179,6 +180,7 @@ pub enum ArchiveAccess {
 #[derive(Debug, Clone)]
 struct MemberSpan {
     name: String,
+    section: Option<CondaZipSection>,
     /// Offset of the member's local file header.
     header_offset: u64,
     /// Size of the stored (uncompressed) member data.
@@ -892,6 +894,7 @@ fn collect_members(
     archive_size: u64,
 ) -> Result<Vec<MemberSpan>, ExtractError> {
     let entries = zip.entries();
+    let mut validator = CondaZipValidator::default();
     let mut members = Vec::with_capacity(entries.len());
     for entry in entries {
         let name = entry
@@ -901,18 +904,26 @@ fn collect_members(
                 ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             })?
             .to_owned();
-        if name.ends_with(".tar.zst") && entry.compression() != Compression::Stored {
+        let section = validator.visit(&name)?.section();
+        if section.is_some() && entry.compression() != Compression::Stored {
             return Err(ExtractError::UnsupportedCompressionMethod);
         }
         members.push(MemberSpan {
             name,
+            section,
             header_offset: entry.header_offset(),
             size: entry.compressed_size(),
             end: archive_size,
         });
     }
+    validator.ensure_has_component()?;
     // Bound each member by the next member's local header offset.
     members.sort_unstable_by_key(|m| m.header_offset);
+    if members.first().is_some_and(|m| m.header_offset != 0) {
+        return Err(ExtractError::InvalidCondaArchive(
+            "unexpected leading bytes before first zip entry".to_owned(),
+        ));
+    }
     for i in 1..members.len() {
         members[i - 1].end = members[i].header_offset;
     }
@@ -923,10 +934,10 @@ fn find_section_member(
     members: &[MemberSpan],
     section: Section,
 ) -> Result<&MemberSpan, ExtractError> {
-    let prefix = section.zip_prefix();
+    let target = section.conda_zip_section();
     members
         .iter()
-        .find(|m| m.name.starts_with(prefix) && m.name.ends_with(".tar.zst"))
+        .find(|m| m.section == Some(target))
         .ok_or(ExtractError::MissingComponent)
 }
 
