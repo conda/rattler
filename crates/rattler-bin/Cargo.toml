@@ -111,4 +111,4 @@ regex = { workspace = true }
 insta = { workspace = true }
 shlex = { workspace = true }
 rattler_digest = { workspace = true }
-rattler_index = { workspace = true, default-features = false }
+rattler_index = { path = "../rattler_index", default-features = false }
