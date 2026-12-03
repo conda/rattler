@@ -4,15 +4,14 @@
 use super::{ExtractError, ExtractResult};
 use crate::conda::{
     CondaZipSection, CondaZipValidator, SectionPathTracker, StreamedZipEntry, TrackingReader,
-    compression_method_to_u16, sanitized_relative_path, validate_seekable_conda_zip,
-    verify_streamed_central_directory,
+    compression_method_to_u16, validate_seekable_conda_zip, verify_streamed_central_directory,
 };
 use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 use tempfile::SpooledTempFile;
 use zip::read::{ZipArchive, ZipFile, read_zipfile_from_stream};
@@ -262,13 +261,12 @@ fn unpack_tar_archive_sync<R: Read>(
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
-        let Some(rel_path) = sanitized_relative_path(&entry_path) else {
+        let Some(file_dst) = unpacked_destination_path(&destination, &entry_path) else {
             continue;
         };
         if let Some((section, tracker)) = section_guard.as_mut() {
-            tracker.check_and_record(*section, &rel_path, is_dir)?;
+            tracker.check_and_record(*section, &entry_path, is_dir)?;
         }
-        let file_dst = destination.join(&rel_path);
         let Some(parent) = file_dst.parent() else {
             continue;
         };
@@ -466,7 +464,20 @@ fn unpack_hard_link<R: Read>(
 /// `destination`, so callers never set metadata on a path that could resolve
 /// outside the extraction directory.
 fn unpacked_destination_path(destination: &Path, entry_path: &Path) -> Option<PathBuf> {
-    sanitized_relative_path(entry_path).map(|rel| destination.join(rel))
+    let mut full_path = destination.to_path_buf();
+    for component in entry_path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => return None,
+            Component::Normal(part) => full_path.push(part),
+        }
+    }
+
+    if full_path == destination {
+        return None;
+    }
+
+    Some(full_path)
 }
 
 /// Sets the modification time of `path` itself, without following a symlink,

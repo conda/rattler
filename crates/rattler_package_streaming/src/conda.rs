@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use crate::ExtractError;
 
@@ -166,78 +166,106 @@ const CORE_INFO_METADATA_FILES: &[&str] = &[
     "repodata_record.json",
 ];
 
-/// Resolves the sanitized package-relative path for a tar entry, stripping
-/// absolute-path roots and `.` components, and returning `None` if the path
-/// contains `..` or resolves to the archive root itself.
-pub(crate) fn sanitized_relative_path(entry_path: &Path) -> Option<PathBuf> {
-    let mut rel_path = PathBuf::new();
+/// Produces a flat normalized key for cross-section collision detection, or
+/// `None` if `entry_path` contains `..` (which tar unpackers skip).
+///
+/// Components are ASCII-lowercased and separated by `\0` (which cannot appear
+/// in a path component on Unix or Windows), using a single allocation per
+/// tracked `info/` entry.
+fn collision_key(entry_path: &Path) -> Option<Vec<u8>> {
+    let mut key = Vec::with_capacity(entry_path.as_os_str().len());
     for component in entry_path.components() {
         match component {
             Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
             Component::ParentDir => return None,
-            Component::Normal(part) => rel_path.push(part),
+            Component::Normal(part) => {
+                if !key.is_empty() {
+                    key.push(0);
+                }
+                let start = key.len();
+                key.extend_from_slice(part.as_encoded_bytes());
+                key[start..].make_ascii_lowercase();
+            }
         }
     }
-
-    if rel_path.as_os_str().is_empty() {
-        return None;
-    }
-
-    Some(rel_path)
+    if key.is_empty() { None } else { Some(key) }
 }
 
-/// Produces a normalized key for cross-section collision detection.
+/// Tracks extracted non-directory paths under `info/` across the `info-` and
+/// `pkg-` sections of a `.conda` archive and enforces section isolation.
 ///
-/// ASCII characters are lowercased so collisions are also caught on
-/// case-insensitive filesystems (macOS, Windows).
-fn collision_key(rel_path: &Path) -> Vec<Vec<u8>> {
-    rel_path
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(part) => {
-                let mut bytes = part.as_encoded_bytes().to_vec();
-                bytes.make_ascii_lowercase();
-                Some(bytes)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// Tracks extracted non-directory paths across the `info-` and `pkg-` sections
-/// of a `.conda` archive and enforces section isolation.
+/// Because `info-*.tar.zst` is forbidden from containing any path outside
+/// `info/`, cross-section collisions can only occur for paths whose first
+/// component is `info` (ASCII case-insensitively). Non-`info/` payload paths
+/// in `pkg-*.tar.zst` return immediately with zero allocations and zero
+/// `HashSet` operations.
 #[derive(Debug, Default)]
 pub(crate) struct SectionPathTracker {
-    info_paths: HashSet<Vec<Vec<u8>>>,
-    pkg_paths: HashSet<Vec<Vec<u8>>>,
+    info_paths: HashSet<Vec<u8>>,
+    pkg_info_paths: HashSet<Vec<u8>>,
 }
 
 impl SectionPathTracker {
-    /// Validates that `rel_path` is allowed in `section` and does not collide
+    /// Validates that `entry_path` is allowed in `section` and does not collide
     /// with a non-directory entry extracted by the other section, then records
-    /// non-directory entries for subsequent collision checks.
+    /// non-directory `info/` entries for subsequent collision checks.
     pub(crate) fn check_and_record(
         &mut self,
         section: CondaZipSection,
-        rel_path: &Path,
+        entry_path: &Path,
         is_dir: bool,
     ) -> Result<(), ExtractError> {
-        let mut comps = rel_path.components().filter_map(|c| match c {
-            Component::Normal(part) => Some(part),
-            _ => None,
-        });
-        let first = comps.next();
-        let second = comps.next();
-        let third = comps.next();
+        let mut comps = entry_path.components();
+        let mut first = None;
+        for c in comps.by_ref() {
+            match c {
+                Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+                Component::ParentDir => return Ok(()),
+                Component::Normal(part) => {
+                    first = Some(part);
+                    break;
+                }
+            }
+        }
+        let Some(first) = first else {
+            return Ok(());
+        };
+
+        // Fast path for `pkg-*.tar.zst`: 99.99% of payload files are outside
+        // `info/`, where `info-*.tar.zst` is never permitted to write. Skip
+        // remaining component parsing, allocation, and hashing altogether.
+        if section == CondaZipSection::Pkg
+            && first
+                .to_str()
+                .is_none_or(|s| !s.eq_ignore_ascii_case("info"))
+        {
+            return Ok(());
+        }
+
+        let mut second = None;
+        let mut has_third = false;
+        for c in comps {
+            match c {
+                Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+                Component::ParentDir => return Ok(()),
+                Component::Normal(part) => {
+                    if second.is_none() {
+                        second = Some(part);
+                    } else {
+                        has_third = true;
+                    }
+                }
+            }
+        }
 
         match section {
             CondaZipSection::Info => {
                 // Every entry inside `info-*.tar.zst` must live under `info/`,
                 // and `info` itself must be a directory (never a symlink/file).
-                if first.and_then(|s| s.to_str()) != Some("info") {
+                if first.to_str() != Some("info") {
                     return Err(ExtractError::InvalidCondaArchive(format!(
                         "`info` component contains path outside `info/`: `{}`",
-                        rel_path.display()
+                        entry_path.display()
                     )));
                 }
                 if second.is_none() && !is_dir {
@@ -247,42 +275,36 @@ impl SectionPathTracker {
                 }
             }
             CondaZipSection::Pkg => {
-                // `pkg-*.tar.zst` must never replace `info` with a non-directory
-                // (e.g. a symlink redirecting subsequent `info/` extraction).
-                if let Some(c0) = first.and_then(|s| s.to_str())
-                    && c0.eq_ignore_ascii_case("info")
+                // We already know `first` is `info` (ASCII case-insensitively).
+                if second.is_none() && !is_dir {
+                    return Err(ExtractError::InvalidCondaArchive(format!(
+                        "`pkg` component contains a non-directory `{}` entry",
+                        entry_path.display()
+                    )));
+                }
+                // `pkg-*.tar.zst` must never supply core `info/` metadata files.
+                if let (Some(c1), false) = (second.and_then(|s| s.to_str()), has_third)
+                    && CORE_INFO_METADATA_FILES
+                        .iter()
+                        .any(|meta| c1.eq_ignore_ascii_case(meta))
                 {
-                    if second.is_none() && !is_dir {
-                        return Err(ExtractError::InvalidCondaArchive(format!(
-                            "`pkg` component contains a non-directory `{}` entry",
-                            rel_path.display()
-                        )));
-                    }
-                    // `pkg-*.tar.zst` must never supply core `info/` metadata files.
-                    if let (Some(c1), None) = (second.and_then(|s| s.to_str()), third)
-                        && CORE_INFO_METADATA_FILES
-                            .iter()
-                            .any(|meta| c1.eq_ignore_ascii_case(meta))
-                    {
-                        return Err(ExtractError::InvalidCondaArchive(format!(
-                            "`pkg` component contains metadata path `{}`",
-                            rel_path.display()
-                        )));
-                    }
+                    return Err(ExtractError::InvalidCondaArchive(format!(
+                        "`pkg` component contains metadata path `{}`",
+                        entry_path.display()
+                    )));
                 }
             }
         }
 
-        if !is_dir {
-            let key = collision_key(rel_path);
+        if !is_dir && let Some(key) = collision_key(entry_path) {
             let (own, other) = match section {
-                CondaZipSection::Info => (&mut self.info_paths, &self.pkg_paths),
-                CondaZipSection::Pkg => (&mut self.pkg_paths, &self.info_paths),
+                CondaZipSection::Info => (&mut self.info_paths, &self.pkg_info_paths),
+                CondaZipSection::Pkg => (&mut self.pkg_info_paths, &self.info_paths),
             };
             if other.contains(&key) {
                 return Err(ExtractError::InvalidCondaArchive(format!(
                     "path `{}` appears in both `info` and `pkg` components",
-                    rel_path.display()
+                    entry_path.display()
                 )));
             }
             own.insert(key);
@@ -598,46 +620,65 @@ pub(crate) fn validate_seekable_conda_zip<R: Read + Seek>(
         return Ok(());
     }
 
-    // Read the EOCD search window (max comment 65535 + EOCD 22 + Zip64 locator 20).
-    let tail_len = usize::try_from(file_len.min(65535 + 22 + 20)).unwrap_or(65535 + 22 + 20);
-    let tail_start = file_len - tail_len as u64;
-    reader.seek(SeekFrom::Start(tail_start))?;
-    let mut tail = vec![0u8; tail_len];
-    reader.read_exact(&mut tail)?;
+    // Fast path for comment-free ZIPs (almost all `.conda` packages): read just
+    // the last 42 bytes (20-byte optional Zip64 locator + 22-byte EOCD) on the
+    // stack without allocating a 64 KiB search buffer.
+    let mut small_buf = [0u8; 42];
+    let small_len = usize::try_from(file_len.min(42)).unwrap_or(42);
+    let small_start = file_len - small_len as u64;
+    reader.seek(SeekFrom::Start(small_start))?;
+    reader.read_exact(&mut small_buf[..small_len])?;
 
-    // Locate the EOCD whose comment reaches the exact end of the file.
-    let mut eocd_pos = None;
-    let mut found_any_eocd_sig = false;
-    for candidate in (0..=tail.len() - 22).rev() {
-        if tail[candidate..candidate + 4] == EOCD_SIG {
-            found_any_eocd_sig = true;
-            let comment_len = usize::from(read_u16_le(&tail, candidate + 20)?);
-            if candidate + 22 + comment_len == tail.len() {
-                eocd_pos = Some(candidate);
-                break;
+    let fast_eocd_pos = small_len - 22;
+    let fast_match = small_buf[fast_eocd_pos..fast_eocd_pos + 4] == EOCD_SIG
+        && read_u16_le(&small_buf[..small_len], fast_eocd_pos + 20)? == 0;
+
+    let mut fallback_tail;
+    let (tail, tail_start, eocd_pos): (&[u8], u64, usize) = if fast_match {
+        (&small_buf[..small_len], small_start, fast_eocd_pos)
+    } else {
+        // Fallback: full EOCD search window (max comment 65535 + EOCD 22 + Zip64 locator 20).
+        let tail_len = usize::try_from(file_len.min(65535 + 22 + 20)).unwrap_or(65535 + 22 + 20);
+        let tail_start = file_len - tail_len as u64;
+        reader.seek(SeekFrom::Start(tail_start))?;
+        fallback_tail = vec![0u8; tail_len];
+        reader.read_exact(&mut fallback_tail)?;
+
+        // Locate the EOCD whose comment reaches the exact end of the file.
+        let mut eocd_pos = None;
+        let mut found_any_eocd_sig = false;
+        for candidate in (0..=fallback_tail.len() - 22).rev() {
+            if fallback_tail[candidate..candidate + 4] == EOCD_SIG {
+                found_any_eocd_sig = true;
+                let comment_len = usize::from(read_u16_le(&fallback_tail, candidate + 20)?);
+                if candidate + 22 + comment_len == fallback_tail.len() {
+                    eocd_pos = Some(candidate);
+                    break;
+                }
             }
         }
-    }
-    let Some(eocd_pos) = eocd_pos else {
-        if found_any_eocd_sig {
-            return Err(ExtractError::InvalidCondaArchive(
-                "unexpected trailing bytes after zip end of central directory".to_owned(),
-            ));
-        }
-        // Not a ZIP archive; let `ZipArchive::new` return its standard `ZipError`.
-        reader.seek(SeekFrom::Start(0))?;
-        return Ok(());
+        let Some(eocd_pos) = eocd_pos else {
+            if found_any_eocd_sig {
+                return Err(ExtractError::InvalidCondaArchive(
+                    "unexpected trailing bytes after zip end of central directory".to_owned(),
+                ));
+            }
+            // Not a ZIP archive; let `ZipArchive::new` return its standard `ZipError`.
+            reader.seek(SeekFrom::Start(0))?;
+            return Ok(());
+        };
+        (&fallback_tail, tail_start, eocd_pos)
     };
 
     let eocd_abs_offset = tail_start + eocd_pos as u64;
-    let raw_entries_on_disk = read_u16_le(&tail, eocd_pos + 8)?;
-    let raw_total_entries = read_u16_le(&tail, eocd_pos + 10)?;
-    let raw_cd_size = read_u32_le(&tail, eocd_pos + 12)?;
-    let raw_cd_offset = read_u32_le(&tail, eocd_pos + 16)?;
+    let raw_entries_on_disk = read_u16_le(tail, eocd_pos + 8)?;
+    let raw_total_entries = read_u16_le(tail, eocd_pos + 10)?;
+    let raw_cd_size = read_u32_le(tail, eocd_pos + 12)?;
+    let raw_cd_offset = read_u32_le(tail, eocd_pos + 16)?;
 
     let (total_entries, cd_size, cd_offset, expected_cd_end) =
         if eocd_pos >= 20 && tail[eocd_pos - 20..eocd_pos - 16] == ZIP64_LOCATOR_SIG {
-            let zip64_eocd_offset = read_u64_le(&tail, eocd_pos - 12)?;
+            let zip64_eocd_offset = read_u64_le(tail, eocd_pos - 12)?;
             if zip64_eocd_offset
                 .checked_add(56)
                 .is_none_or(|end| end > file_len)
@@ -747,8 +788,16 @@ pub(crate) fn validate_seekable_conda_zip<R: Read + Seek>(
                 entry.name
             )));
         }
-        let mut lfh_name = vec![0u8; lfh_name_len];
-        reader.read_exact(&mut lfh_name)?;
+        let mut name_stack = [0u8; 256];
+        let mut name_heap;
+        let lfh_name: &[u8] = if lfh_name_len <= name_stack.len() {
+            reader.read_exact(&mut name_stack[..lfh_name_len])?;
+            &name_stack[..lfh_name_len]
+        } else {
+            name_heap = vec![0u8; lfh_name_len];
+            reader.read_exact(&mut name_heap)?;
+            &name_heap
+        };
         if lfh_name != entry.name.as_bytes() {
             return Err(ExtractError::InvalidCondaArchive(format!(
                 "zip local file header name does not match central directory for `{}`",
