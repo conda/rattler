@@ -220,6 +220,23 @@ fn offline_fetch_from_network_remote_errors() {
     );
 }
 
+/// Offline errors name the repository without its credentials.
+#[test]
+fn offline_error_redacts_credentials() {
+    let cache = tempfile::tempdir().unwrap();
+    let url = Url::parse("https://user:hunter2@example.invalid/repo.git").unwrap();
+
+    let err = source(&url, "main", cache.path())
+        .with_offline(true)
+        .fetch()
+        .expect_err("fetching over https must fail offline");
+
+    assert!(matches!(err, GitError::Offline { .. }), "got {err:?}");
+    let message = err.to_string();
+    assert!(!message.contains("hunter2"), "{message}");
+    assert!(message.contains("example.invalid/repo.git"), "{message}");
+}
+
 /// The GitHub fast path queries the GitHub API, so offline it must be skipped
 /// entirely. `panic_client` panics if HTTP is touched, so reaching
 /// `GitError::Offline` proves the fast path never consulted the client.
@@ -305,6 +322,8 @@ fn offline_rebuild_from_file_remote_works() {
         .expect("a local rebuild works offline");
 
     assert_eq!(fetch.commit().to_string(), history.head);
+    let database = database_path(cache.path(), &history.url);
+    git(&database, &["cat-file", "-e", &history.ancestor]);
     assert_eq!(
         std::fs::read_to_string(fetch.path().join("file.txt")).unwrap(),
         "second"

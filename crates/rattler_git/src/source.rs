@@ -160,24 +160,31 @@ impl GitSource {
             Err(_) => None,
         };
 
-        let lfs_requested = self.checkout_options.lfs == Some(true);
-        let (db, actual_rev, task) = match (self.git.precise, existing_db) {
-            // Cache hit: the DB has the locked revision and, if LFS was
-            // requested, its LFS objects validate. Skip the regular fetch.
-            (Some(rev), Some(db))
-                if db.contains(rev.into())
-                    && (!lfs_requested
-                        || db.contains_lfs_artifacts(
-                            rev.into(),
-                            &self.checkout_options.lfs_filter,
-                        )) =>
-            {
+        let options = &self.checkout_options;
+        let lfs_requested = options.lfs == Some(true);
+        // Cache hit: the DB has the locked revision and, if LFS was requested,
+        // its LFS objects validate. Offline the revision alone is enough: a
+        // fetch could not add LFS objects, so the checkout keeps pointer files
+        // instead (see `CheckoutOptions::offline`).
+        let cached = match (self.git.precise, existing_db) {
+            (Some(rev), Some(db)) if db.contains(rev.into()) => {
+                let lfs_ready = lfs_requested
+                    .then(|| db.contains_lfs_artifacts(rev.into(), &options.lfs_filter));
+                if lfs_ready == Some(false) && !options.offline {
+                    Err((Some(rev), Some(db)))
+                } else {
+                    Ok((db.with_lfs_ready(lfs_ready), rev))
+                }
+            }
+            other => Err(other),
+        };
+        let (db, actual_rev, task) = match cached {
+            Ok((db, rev)) => {
                 tracing::debug!(
                     "Using existing Git source `{}` pointed at `{}`",
                     self.git.repository,
                     rev
                 );
-                let db = db.with_lfs_ready(lfs_requested.then_some(true));
                 (db, rev, None)
             }
 
@@ -185,7 +192,7 @@ impl GitSource {
             // that we still check for being offline here, for example in the
             // situation that we have a locked revision but the database
             // doesn't have it.
-            (locked_rev, db) => {
+            Err((locked_rev, db)) => {
                 tracing::debug!("Updating Git source `{}`", self.git.repository);
 
                 // Report the checkout operation to the reporter.

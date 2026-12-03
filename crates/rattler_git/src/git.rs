@@ -23,6 +23,7 @@ use url::Url;
 use crate::{
     GitError,
     sha::{GitOid, GitSha},
+    url::redact_credentials,
 };
 
 /// A file indicates that if present, `git reset` has been done and a repo
@@ -375,7 +376,7 @@ impl GitRemote {
             // object hides it from the fetch entirely, and the checkout is left
             // to notice. Either way fetching cannot restore the object, so a
             // database that fails the fetch is rebuilt below.
-            match fetch(&mut db.repo, self.url.as_str(), reference, client, options) {
+            match self.fetch(&mut db.repo, reference, client, options) {
                 Ok(()) => {
                     let resolved_commit_hash = match locked_rev {
                         Some(rev) => db.contains(rev).then_some(rev),
@@ -383,7 +384,7 @@ impl GitRemote {
                     };
 
                     if let Some(rev) = resolved_commit_hash {
-                        return Ok((db.fetch_lfs(self.url.as_str(), rev, options), rev));
+                        return Ok((db.fetch_lfs(self, rev, options), rev));
                     }
                 }
                 Err(err) if db.is_connected() => return Err(err),
@@ -419,7 +420,7 @@ impl GitRemote {
             repo: GitRepository::open(into)?,
             lfs_ready: None,
         };
-        Ok((db.fetch_lfs(self.url.as_str(), rev, options), rev))
+        Ok((db.fetch_lfs(self, rev, options), rev))
     }
 
     /// Initializes a database at `path` and fetches `reference` into it,
@@ -433,7 +434,7 @@ impl GitRemote {
         options: &CheckoutOptions,
     ) -> Result<GitOid, GitError> {
         let mut repo = GitRepository::init(path)?;
-        fetch(&mut repo, self.url.as_str(), reference, client, options)?;
+        self.fetch(&mut repo, reference, client, options)?;
 
         match locked_rev {
             Some(rev) => Ok(rev),
@@ -462,6 +463,13 @@ impl GitRemote {
 
     pub fn url(&self) -> &Url {
         &self.url
+    }
+
+    /// The URL of this remote without credentials, for diagnostics.
+    fn redacted_url(&self) -> Url {
+        let mut url = self.url.clone();
+        redact_credentials(&mut url);
+        url
     }
 }
 
@@ -614,6 +622,8 @@ impl LfsCheckout {
             return Self::Smudge { pin: None };
         }
         if database.lfs_ready != Some(true) {
+            let mut source_url = source_url.clone();
+            redact_credentials(&mut source_url);
             tracing::warn!(
                 "skipping the git-lfs smudge filter for `{source_url}` because offline mode \
                  is enabled and no validated LFS objects are cached locally; LFS-tracked \
@@ -675,18 +685,28 @@ impl GitDatabase {
     /// `url` and records whether they validated in [`Self::lfs_ready`].
     /// Best-effort: warns and continues on missing git-lfs or fetch failure.
     #[must_use]
-    pub(crate) fn fetch_lfs(self, url: &str, revision: GitOid, options: &CheckoutOptions) -> Self {
+    pub(crate) fn fetch_lfs(
+        self,
+        remote: &GitRemote,
+        revision: GitOid,
+        options: &CheckoutOptions,
+    ) -> Self {
         if options.lfs != Some(true) {
             return self.with_lfs_ready(None);
         }
+        let url = remote.redacted_url();
         // git-lfs has its own HTTP client that ignores `GIT_ALLOW_PROTOCOL`, so
-        // the only way to guarantee no network access offline is not to run it.
+        // the only way to guarantee no network access offline is not to run
+        // it. The objects already cached locally may still cover `revision`.
         if options.offline {
-            tracing::warn!(
-                "skipping LFS fetch for {url} because offline mode is enabled; \
-                 LFS-tracked files may be missing from the checkout"
-            );
-            return self.with_lfs_ready(Some(false));
+            let ready = self.contains_lfs_artifacts(revision, &options.lfs_filter);
+            if !ready {
+                tracing::warn!(
+                    "skipping LFS fetch for {url} because offline mode is enabled; \
+                     LFS-tracked files may be missing from the checkout"
+                );
+            }
+            return self.with_lfs_ready(Some(ready));
         }
         let Ok(lfs) = GIT_LFS.as_ref() else {
             tracing::warn!(
@@ -695,7 +715,12 @@ impl GitDatabase {
             );
             return self.with_lfs_ready(Some(false));
         };
-        let ready = match lfs.fetch(&self.repo, url, revision, &options.lfs_filter) {
+        let ready = match lfs.fetch(
+            &self.repo,
+            remote.url().as_str(),
+            revision,
+            &options.lfs_filter,
+        ) {
             Ok(fsck_ok) => fsck_ok,
             Err(err) => {
                 tracing::warn!("failed to fetch LFS objects for {url} at {revision}: {err}");
@@ -727,14 +752,17 @@ impl GitDatabase {
         // A non-fresh checkout can happen if the checkout operation was
         // interrupted. In that case, the checkout gets deleted and a new
         // clone is created. An LFS-degraded checkout is only fresh while it
-        // cannot be improved on: offline, or without a usable `git-lfs`.
+        // cannot be improved on: without a usable `git-lfs`, or offline while
+        // the smudge filter cannot run against the local database.
+        let lfs = LfsCheckout::new(options, self, source_url);
+        let accept_lfs_degraded = GIT_LFS.is_err() || (options.offline && !lfs.smudges());
         let checkout = match GitRepository::open(destination)
             .ok()
             .map(|repo| GitCheckout::new(rev, repo))
-            .filter(|checkout| checkout.is_fresh(options.offline || GIT_LFS.is_err()))
+            .filter(|checkout| checkout.is_fresh(accept_lfs_degraded))
         {
             Some(co) => co,
-            None => GitCheckout::clone_into(destination, self, rev, source_url, options)?,
+            None => GitCheckout::clone_into(destination, self, rev, source_url, options, &lfs)?,
         };
         Ok(checkout)
     }
@@ -1015,6 +1043,7 @@ impl GitCheckout {
         revision: GitOid,
         source_url: &Url,
         options: &CheckoutOptions,
+        lfs: &LfsCheckout,
     ) -> Result<Self, GitError> {
         tracing::debug!("cloning into {:?} from {:?}", database.repo.path, into);
         let dirname = into.parent().expect("into path must have a parent");
@@ -1026,36 +1055,25 @@ impl GitCheckout {
         // Perform a local clone of the repository, which will attempt to use
         // hardlinks to set up the repository. This should speed up the clone operation
         // quite a bit if it works.
-        //
-        // The smudge filter is controlled by `options.lfs`: when LFS was not
-        // requested we skip it, because the database the clone originates
-        // from has no LFS objects. When LFS was requested, the objects were
-        // fetched into the database beforehand, so smudging can succeed.
-        //
-        // Offline, the smudge filter only runs pinned to validated objects in
-        // the database; see [`LfsCheckout::new`].
-        let lfs = LfsCheckout::new(options, database, source_url);
-
         let mut clone_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
-        if lfs.smudges() {
-            options.lfs_filter.configure_git(&mut clone_cmd);
-        }
         clone_cmd
             .arg("clone")
             .arg("--local")
+            // The working tree is only written by the configured reset below,
+            // so no smudge filter runs before the LFS endpoint is pinned.
+            .arg("--no-checkout")
             // Make sure to pass the local file path and not a file://... url. If given a url,
             // Git treats the repository as a remote origin and gets confused because we don't
             // have a HEAD checked out.
             .arg(dunce::simplified(&database.repo.path).display().to_string())
             .arg(dunce::simplified(into).display().to_string());
-        clone_cmd.env(GIT_LFS_SKIP_SMUDGE, lfs.skip_smudge_env());
         let output = git_output(&mut clone_cmd)?;
 
         tracing::debug!("output after cloning {:?}", output);
 
         let repo = GitRepository::open(into)?;
         let checkout = GitCheckout::new(revision, repo);
-        checkout.reset(source_url, options, &lfs)?;
+        checkout.reset(source_url, options, lfs)?;
         Ok(checkout)
     }
 
@@ -1189,212 +1207,6 @@ impl GitCheckout {
     }
 }
 
-/// Attempts to fetch the given git `reference` for a Git repository.
-///
-/// This is the main entry for git clone/fetch. It does the following:
-///
-/// * Turns [`GitReference`] into refspecs accordingly.
-/// * Dispatches `git fetch` using the git CLI.
-///
-/// The `remote_url` argument is the git remote URL where we want to fetch from.
-pub(crate) fn fetch(
-    repo: &mut GitRepository,
-    remote_url: &str,
-    reference: &GitReference,
-    client: &LazyClient,
-    options: &CheckoutOptions,
-) -> Result<(), GitError> {
-    // The GitHub fast path queries the GitHub API, so offline it is skipped
-    // entirely instead of relying on the client to refuse the request.
-    let fast_path = if options.offline {
-        Ok(FastPathRev::Indeterminate)
-    } else {
-        github_fast_path(
-            repo,
-            remote_url,
-            reference,
-            client,
-            options.github_user_agent(),
-        )
-    };
-    let oid_to_fetch = match fast_path {
-        Ok(FastPathRev::UpToDate) => return Ok(()),
-        Ok(FastPathRev::NeedsFetch(rev)) => Some(rev),
-        Ok(FastPathRev::Indeterminate) => None,
-        Err(e) => {
-            tracing::debug!("failed to check github fast path {:?}", e);
-            None
-        }
-    };
-
-    // Translate the reference desired here into an actual list of refspecs
-    // which need to get fetched. Additionally record if we're fetching tags.
-    let mut refspecs = Vec::new();
-    let mut tags = false;
-    let mut refspec_strategy = RefspecStrategy::All;
-    // The `+` symbol on the refspec means to allow a forced (fast-forward)
-    // update which is needed if there is ever a force push that requires a
-    // fast-forward.
-    match reference {
-        // For branches and tags we can fetch simply one reference and copy it
-        // locally, no need to fetch other branches/tags.
-        GitReference::Branch(branch) => {
-            refspecs.push(format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"));
-        }
-
-        GitReference::Tag(tag) => {
-            refspecs.push(format!("+refs/tags/{tag}:refs/remotes/origin/tags/{tag}"));
-        }
-
-        GitReference::BranchOrTag(branch_or_tag) => {
-            refspecs.push(format!(
-                "+refs/heads/{branch_or_tag}:refs/remotes/origin/{branch_or_tag}"
-            ));
-            refspecs.push(format!(
-                "+refs/tags/{branch_or_tag}:refs/remotes/origin/tags/{branch_or_tag}"
-            ));
-            refspec_strategy = RefspecStrategy::First;
-        }
-
-        // For ambiguous references, we can fetch the exact commit (if known); otherwise,
-        // we fetch all branches and tags.
-        GitReference::ShortCommit(branch_or_tag_or_commit)
-        | GitReference::BranchOrTagOrCommit(branch_or_tag_or_commit) => {
-            // The `oid_to_fetch` is the exact commit we want to fetch. But it could be the exact
-            // commit of a branch or tag. We should only fetch it directly if it's the exact commit
-            // of a short commit hash.
-            if let Some(oid_to_fetch) =
-                oid_to_fetch.filter(|oid| is_short_hash_of(branch_or_tag_or_commit, *oid))
-            {
-                refspecs.push(format!("+{oid_to_fetch}:refs/commit/{oid_to_fetch}"));
-            } else {
-                // We don't know what the rev will point to. To handle this
-                // situation we fetch all branches and tags, and then we pray
-                // it's somewhere in there.
-                refspecs.push(String::from("+refs/heads/*:refs/remotes/origin/*"));
-                refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
-                tags = true;
-            }
-        }
-
-        GitReference::DefaultBranch => {
-            refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
-        }
-
-        GitReference::NamedRef(rev) => {
-            refspecs.push(format!("+{rev}:{rev}"));
-        }
-
-        GitReference::FullCommit(rev) => {
-            if let Some(oid_to_fetch) = oid_to_fetch {
-                refspecs.push(format!("+{oid_to_fetch}:refs/commit/{oid_to_fetch}"));
-            } else {
-                // There is a specific commit to fetch and we will do so in shallow-mode only
-                // to not disturb the previous logic.
-                // Note that with typical settings for shallowing, we will just fetch a single `rev`
-                // as single commit.
-                // The reason we write to `refs/remotes/origin/HEAD` is that it's of special significance
-                // when during `GitReference::resolve()`, but otherwise it shouldn't matter.
-                refspecs.push(format!("+{rev}:refs/remotes/origin/HEAD"));
-            }
-        }
-    }
-
-    tracing::debug!(
-        "Performing a Git fetch for: {remote_url} with repo path {}",
-        repo.path.display()
-    );
-    let result = match refspec_strategy {
-        RefspecStrategy::All => {
-            fetch_with_cli(repo, remote_url, refspecs.as_slice(), tags, options)
-        }
-        RefspecStrategy::First => {
-            // Try each refspec
-            let mut errors = refspecs
-                .iter()
-                .map_while(|refspec| {
-                    let fetch_result = fetch_with_cli(
-                        repo,
-                        remote_url,
-                        std::slice::from_ref(refspec),
-                        tags,
-                        options,
-                    );
-
-                    // Stop after the first success and log failures
-                    match fetch_result {
-                        Err(ref err) => {
-                            tracing::debug!("failed to fetch refspec `{refspec}`: {err}");
-                            Some(fetch_result)
-                        }
-                        Ok(()) => None,
-                    }
-                })
-                .collect::<Vec<_>>();
-
-            if errors.len() == refspecs.len() {
-                if let Some(result) = errors.pop() {
-                    // Use the last error for the message
-                    result
-                } else {
-                    // Can only occur if there were no refspecs to fetch
-                    Ok(())
-                }
-            } else {
-                Ok(())
-            }
-        }
-    };
-    tracing::debug!("fetched with cli {:?}", result);
-    result
-}
-
-/// Attempts to use `git` CLI installed on the system to fetch a repository.
-fn fetch_with_cli(
-    repo: &mut GitRepository,
-    url: &str,
-    refspecs: &[String],
-    tags: bool,
-    options: &CheckoutOptions,
-) -> Result<(), GitError> {
-    let mut cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
-    cmd.args(FOREGROUND_MAINTENANCE_ARGS).arg("fetch");
-    if tags {
-        cmd.arg("--tags");
-    }
-    cmd.arg("--force") // handle force pushes
-        .arg("--update-head-ok") // see discussion in #2078
-        .arg(url)
-        .args(refspecs)
-        //     // If cargo is run by git (for example, the `exec` command in `git
-        //     // rebase`), the GIT_DIR is set by git and will point to the wrong
-        //     // location (this takes precedence over the cwd). Make sure this is
-        //     // unset so git will look at cwd for the repo.
-        .env_remove(GIT_DIR)
-        // Disable interactive credential prompts so an unreachable or
-        // non-existent remote fails fast instead of hanging waiting for
-        // input on the controlling TTY.
-        .env(GIT_TERMINAL_PROMPT, "0")
-        .current_dir(&repo.path);
-    options.restrict_network(&mut cmd);
-
-    // // We capture the output to avoid streaming it to the user's console during clones.
-    // // The required `on...line` callbacks currently do nothing.
-    // // The output appears to be included in error messages by default.
-    let output = cmd.output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8(output.stderr)?;
-        if options.is_network_refusal(&stderr) {
-            return Err(GitError::Offline {
-                repository: url.to_string(),
-            });
-        }
-        return Err(GitError::Fetch(url.to_string(), stderr));
-    }
-    tracing::debug!("git fetch output: {:?}", output);
-    Ok(())
-}
-
 /// The result of GitHub fast path check. See [`github_fast_path`] for more.
 enum FastPathRev {
     /// The local rev (determined by `reference.resolve(repo)`) is already up to
@@ -1408,140 +1220,339 @@ enum FastPathRev {
     Indeterminate,
 }
 
-/// Attempts GitHub's special fast path for testing if we've already got an
-/// up-to-date copy of the repository.
-///
-/// Updating the index is done pretty regularly so we want it to be as fast as
-/// possible. For registries hosted on GitHub (like the crates.io index) there's
-/// a fast path available to use[^1] to tell us that there's no updates to be
-/// made.
-///
-/// Note that this function should never cause an actual failure because it's
-/// just a fast path. As a result, a caller should ignore `Err` returned from
-/// this function and move forward on the normal path.
-///
-/// [^1]: <https://developer.github.com/v3/repos/commits/#get-the-sha-1-of-a-commit-reference>
-fn github_fast_path(
-    repo: &mut GitRepository,
-    url: &str,
-    reference: &GitReference,
-    client: &LazyClient,
-    user_agent: HeaderValue,
-) -> Result<FastPathRev, GitError> {
-    let url = Url::parse(url)?;
-    if !is_github(&url) {
-        return Ok(FastPathRev::Indeterminate);
-    }
-
-    let local_object = reference.resolve(repo).ok();
-    let github_branch_name = match reference {
-        GitReference::Branch(branch) => branch,
-        GitReference::Tag(tag) => tag,
-        GitReference::BranchOrTag(branch_or_tag) => branch_or_tag,
-        GitReference::DefaultBranch => "HEAD",
-        GitReference::NamedRef(rev) => rev,
-        GitReference::FullCommit(rev)
-        | GitReference::ShortCommit(rev)
-        | GitReference::BranchOrTagOrCommit(rev) => {
-            // `revparse_single` (used by `resolve`) is the only way to turn
-            // short hash -> long hash, but it also parses other things,
-            // like branch and tag names, which might coincidentally be
-            // valid hex.
-            //
-            // We only return early if `rev` is a prefix of the object found
-            // by `revparse_single`. Don't bother talking to GitHub in that
-            // case, since commit hashes are permanent. If a commit with the
-            // requested hash is already present in the local clone, its
-            // contents must be the same as what is on the server for that
-            // hash.
-            //
-            // If `rev` is not found locally by `revparse_single`, we'll
-            // need GitHub to resolve it and get a hash. If `rev` is found
-            // but is not a short hash of the found object, it's probably a
-            // branch and we also need to get a hash from GitHub, in case
-            // the branch has moved.
-            if let Some(ref local_object) = local_object
-                && is_short_hash_of(rev, *local_object)
-            {
-                return Ok(FastPathRev::UpToDate);
-            }
-            rev
-        }
-    };
-
-    // This expects GitHub urls in the form `github.com/user/repo` and nothing
-    // else
-    let mut pieces = url.path_segments().ok_or_else(|| {
-        GitError::GitUrlFormat(
-            url.as_str().to_string(),
-            "no path segments on url".to_string(),
-        )
-    })?;
-    let username = pieces.next().ok_or_else(|| {
-        GitError::GitUrlFormat(
-            url.as_str().to_string(),
-            "couldn't find username or organisation name".to_string(),
-        )
-    })?;
-    let repository = pieces.next().ok_or_else(|| {
-        GitError::GitUrlFormat(
-            url.as_str().to_string(),
-            "couldn't find repository name".to_string(),
-        )
-    })?;
-    if pieces.next().is_some() {
-        return Err(GitError::GitUrlFormat(
-            url.as_str().to_string(),
-            "too many segments in the url".to_string(),
-        ));
-    }
-
-    // Trim off the `.git` from the repository, if present, since that's
-    // optional for GitHub and won't work when we try to use the API as well.
-    let repository = repository.strip_suffix(".git").unwrap_or(repository);
-
-    let url = format!(
-        "https://api.github.com/repos/{username}/{repository}/commits/{github_branch_name}"
-    );
-
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-
-    runtime.block_on(async move {
-        tracing::debug!("Attempting GitHub fast path for: {url}");
-        let mut request = client
-            .client()
-            .get(&url)
-            .header("Accept", "application/vnd.github.3.sha");
-        if let Some(local_object) = local_object {
-            request = request.header("If-None-Match", local_object.to_string());
-        }
-        // Set explicitly: reqwest only fills in the client's default headers
-        // at execute time, and GitHub rejects API requests without one.
-        let request = request.header(USER_AGENT, user_agent).build()?;
-
-        let response = client.client().execute(request).await?;
-        let response_code = response.status();
-        if response_code == StatusCode::NOT_MODIFIED {
-            Ok(FastPathRev::UpToDate)
-        } else if response_code == StatusCode::OK {
-            let oid_to_fetch = response.text().await?.parse()?;
-            Ok(FastPathRev::NeedsFetch(oid_to_fetch))
-        } else {
-            // The fast path is only an optimization; any non-success status
-            // (404 for a missing repo, 422 when the rev cannot be resolved,
-            // 403 when rate-limited, 5xx, etc.) just falls back to a normal
-            // git fetch.
-            tracing::debug!("GitHub fast path returned {response_code}, falling back to git fetch");
+impl GitRemote {
+    /// Attempts to fetch the given git `reference` for a Git repository.
+    ///
+    /// This is the main entry for git clone/fetch. It does the following:
+    ///
+    /// * Turns [`GitReference`] into refspecs accordingly.
+    /// * Dispatches `git fetch` using the git CLI.
+    ///
+    /// Fetches from this remote into `repo`.
+    fn fetch(
+        &self,
+        repo: &mut GitRepository,
+        reference: &GitReference,
+        client: &LazyClient,
+        options: &CheckoutOptions,
+    ) -> Result<(), GitError> {
+        let remote_url = self.url.as_str();
+        // The GitHub fast path queries the GitHub API, so offline it is skipped
+        // entirely instead of relying on the client to refuse the request.
+        let fast_path = if options.offline {
             Ok(FastPathRev::Indeterminate)
-        }
-    })
-}
+        } else {
+            self.github_fast_path(repo, reference, client, options.github_user_agent())
+        };
+        let oid_to_fetch = match fast_path {
+            Ok(FastPathRev::UpToDate) => return Ok(()),
+            Ok(FastPathRev::NeedsFetch(rev)) => Some(rev),
+            Ok(FastPathRev::Indeterminate) => None,
+            Err(e) => {
+                tracing::debug!("failed to check github fast path {:?}", e);
+                None
+            }
+        };
 
-/// Whether a `url` is one from GitHub.
-fn is_github(url: &Url) -> bool {
-    url.host_str() == Some("github.com")
+        // Translate the reference desired here into an actual list of refspecs
+        // which need to get fetched. Additionally record if we're fetching tags.
+        let mut refspecs = Vec::new();
+        let mut tags = false;
+        let mut refspec_strategy = RefspecStrategy::All;
+        // The `+` symbol on the refspec means to allow a forced (fast-forward)
+        // update which is needed if there is ever a force push that requires a
+        // fast-forward.
+        match reference {
+            // For branches and tags we can fetch simply one reference and copy it
+            // locally, no need to fetch other branches/tags.
+            GitReference::Branch(branch) => {
+                refspecs.push(format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"));
+            }
+
+            GitReference::Tag(tag) => {
+                refspecs.push(format!("+refs/tags/{tag}:refs/remotes/origin/tags/{tag}"));
+            }
+
+            GitReference::BranchOrTag(branch_or_tag) => {
+                refspecs.push(format!(
+                    "+refs/heads/{branch_or_tag}:refs/remotes/origin/{branch_or_tag}"
+                ));
+                refspecs.push(format!(
+                    "+refs/tags/{branch_or_tag}:refs/remotes/origin/tags/{branch_or_tag}"
+                ));
+                refspec_strategy = RefspecStrategy::First;
+            }
+
+            // For ambiguous references, we can fetch the exact commit (if known); otherwise,
+            // we fetch all branches and tags.
+            GitReference::ShortCommit(branch_or_tag_or_commit)
+            | GitReference::BranchOrTagOrCommit(branch_or_tag_or_commit) => {
+                // The `oid_to_fetch` is the exact commit we want to fetch. But it could be the exact
+                // commit of a branch or tag. We should only fetch it directly if it's the exact commit
+                // of a short commit hash.
+                if let Some(oid_to_fetch) =
+                    oid_to_fetch.filter(|oid| is_short_hash_of(branch_or_tag_or_commit, *oid))
+                {
+                    refspecs.push(format!("+{oid_to_fetch}:refs/commit/{oid_to_fetch}"));
+                } else {
+                    // We don't know what the rev will point to. To handle this
+                    // situation we fetch all branches and tags, and then we pray
+                    // it's somewhere in there.
+                    refspecs.push(String::from("+refs/heads/*:refs/remotes/origin/*"));
+                    refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
+                    tags = true;
+                }
+            }
+
+            GitReference::DefaultBranch => {
+                refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
+            }
+
+            GitReference::NamedRef(rev) => {
+                refspecs.push(format!("+{rev}:{rev}"));
+            }
+
+            GitReference::FullCommit(rev) => {
+                if let Some(oid_to_fetch) = oid_to_fetch {
+                    refspecs.push(format!("+{oid_to_fetch}:refs/commit/{oid_to_fetch}"));
+                } else {
+                    // There is a specific commit to fetch and we will do so in shallow-mode only
+                    // to not disturb the previous logic.
+                    // Note that with typical settings for shallowing, we will just fetch a single `rev`
+                    // as single commit.
+                    // The reason we write to `refs/remotes/origin/HEAD` is that it's of special significance
+                    // when during `GitReference::resolve()`, but otherwise it shouldn't matter.
+                    refspecs.push(format!("+{rev}:refs/remotes/origin/HEAD"));
+                }
+            }
+        }
+
+        tracing::debug!(
+            "Performing a Git fetch for: {remote_url} with repo path {}",
+            repo.path.display()
+        );
+        let result = match refspec_strategy {
+            RefspecStrategy::All => self.fetch_with_cli(repo, refspecs.as_slice(), tags, options),
+            RefspecStrategy::First => {
+                // Try each refspec
+                let mut errors = refspecs
+                    .iter()
+                    .map_while(|refspec| {
+                        let fetch_result =
+                            self.fetch_with_cli(repo, std::slice::from_ref(refspec), tags, options);
+
+                        // Stop after the first success and log failures
+                        match fetch_result {
+                            Err(ref err) => {
+                                tracing::debug!("failed to fetch refspec `{refspec}`: {err}");
+                                Some(fetch_result)
+                            }
+                            Ok(()) => None,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+
+                if errors.len() == refspecs.len() {
+                    if let Some(result) = errors.pop() {
+                        // Use the last error for the message
+                        result
+                    } else {
+                        // Can only occur if there were no refspecs to fetch
+                        Ok(())
+                    }
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        tracing::debug!("fetched with cli {:?}", result);
+        result
+    }
+
+    /// Attempts to use `git` CLI installed on the system to fetch a repository.
+    fn fetch_with_cli(
+        &self,
+        repo: &mut GitRepository,
+        refspecs: &[String],
+        tags: bool,
+        options: &CheckoutOptions,
+    ) -> Result<(), GitError> {
+        let url = self.url.as_str();
+        let mut cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+        cmd.args(FOREGROUND_MAINTENANCE_ARGS).arg("fetch");
+        if tags {
+            cmd.arg("--tags");
+        }
+        cmd.arg("--force") // handle force pushes
+            .arg("--update-head-ok") // see discussion in #2078
+            .arg(url)
+            .args(refspecs)
+            //     // If cargo is run by git (for example, the `exec` command in `git
+            //     // rebase`), the GIT_DIR is set by git and will point to the wrong
+            //     // location (this takes precedence over the cwd). Make sure this is
+            //     // unset so git will look at cwd for the repo.
+            .env_remove(GIT_DIR)
+            // Disable interactive credential prompts so an unreachable or
+            // non-existent remote fails fast instead of hanging waiting for
+            // input on the controlling TTY.
+            .env(GIT_TERMINAL_PROMPT, "0")
+            .current_dir(&repo.path);
+        options.restrict_network(&mut cmd);
+
+        // // We capture the output to avoid streaming it to the user's console during clones.
+        // // The required `on...line` callbacks currently do nothing.
+        // // The output appears to be included in error messages by default.
+        let output = cmd.output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8(output.stderr)?;
+            if options.is_network_refusal(&stderr) {
+                return Err(GitError::Offline {
+                    repository: self.redacted_url().to_string(),
+                });
+            }
+            return Err(GitError::Fetch(url.to_string(), stderr));
+        }
+        tracing::debug!("git fetch output: {:?}", output);
+        Ok(())
+    }
+
+    /// Attempts GitHub's special fast path for testing if we've already got an
+    /// up-to-date copy of the repository.
+    ///
+    /// Updating the index is done pretty regularly so we want it to be as fast as
+    /// possible. For registries hosted on GitHub (like the crates.io index) there's
+    /// a fast path available to use[^1] to tell us that there's no updates to be
+    /// made.
+    ///
+    /// Note that this function should never cause an actual failure because it's
+    /// just a fast path. As a result, a caller should ignore `Err` returned from
+    /// this function and move forward on the normal path.
+    ///
+    /// [^1]: <https://developer.github.com/v3/repos/commits/#get-the-sha-1-of-a-commit-reference>
+    fn github_fast_path(
+        &self,
+        repo: &mut GitRepository,
+        reference: &GitReference,
+        client: &LazyClient,
+        user_agent: HeaderValue,
+    ) -> Result<FastPathRev, GitError> {
+        let url = &self.url;
+        if !self.is_github() {
+            return Ok(FastPathRev::Indeterminate);
+        }
+
+        let local_object = reference.resolve(repo).ok();
+        let github_branch_name = match reference {
+            GitReference::Branch(branch) => branch,
+            GitReference::Tag(tag) => tag,
+            GitReference::BranchOrTag(branch_or_tag) => branch_or_tag,
+            GitReference::DefaultBranch => "HEAD",
+            GitReference::NamedRef(rev) => rev,
+            GitReference::FullCommit(rev)
+            | GitReference::ShortCommit(rev)
+            | GitReference::BranchOrTagOrCommit(rev) => {
+                // `revparse_single` (used by `resolve`) is the only way to turn
+                // short hash -> long hash, but it also parses other things,
+                // like branch and tag names, which might coincidentally be
+                // valid hex.
+                //
+                // We only return early if `rev` is a prefix of the object found
+                // by `revparse_single`. Don't bother talking to GitHub in that
+                // case, since commit hashes are permanent. If a commit with the
+                // requested hash is already present in the local clone, its
+                // contents must be the same as what is on the server for that
+                // hash.
+                //
+                // If `rev` is not found locally by `revparse_single`, we'll
+                // need GitHub to resolve it and get a hash. If `rev` is found
+                // but is not a short hash of the found object, it's probably a
+                // branch and we also need to get a hash from GitHub, in case
+                // the branch has moved.
+                if let Some(ref local_object) = local_object
+                    && is_short_hash_of(rev, *local_object)
+                {
+                    return Ok(FastPathRev::UpToDate);
+                }
+                rev
+            }
+        };
+
+        // This expects GitHub urls in the form `github.com/user/repo` and nothing
+        // else
+        let mut pieces = url.path_segments().ok_or_else(|| {
+            GitError::GitUrlFormat(
+                url.as_str().to_string(),
+                "no path segments on url".to_string(),
+            )
+        })?;
+        let username = pieces.next().ok_or_else(|| {
+            GitError::GitUrlFormat(
+                url.as_str().to_string(),
+                "couldn't find username or organisation name".to_string(),
+            )
+        })?;
+        let repository = pieces.next().ok_or_else(|| {
+            GitError::GitUrlFormat(
+                url.as_str().to_string(),
+                "couldn't find repository name".to_string(),
+            )
+        })?;
+        if pieces.next().is_some() {
+            return Err(GitError::GitUrlFormat(
+                url.as_str().to_string(),
+                "too many segments in the url".to_string(),
+            ));
+        }
+
+        // Trim off the `.git` from the repository, if present, since that's
+        // optional for GitHub and won't work when we try to use the API as well.
+        let repository = repository.strip_suffix(".git").unwrap_or(repository);
+
+        let url = format!(
+            "https://api.github.com/repos/{username}/{repository}/commits/{github_branch_name}"
+        );
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+
+        runtime.block_on(async move {
+            tracing::debug!("Attempting GitHub fast path for: {url}");
+            let mut request = client
+                .client()
+                .get(&url)
+                .header("Accept", "application/vnd.github.3.sha");
+            if let Some(local_object) = local_object {
+                request = request.header("If-None-Match", local_object.to_string());
+            }
+            // Set explicitly: reqwest only fills in the client's default headers
+            // at execute time, and GitHub rejects API requests without one.
+            let request = request.header(USER_AGENT, user_agent).build()?;
+
+            let response = client.client().execute(request).await?;
+            let response_code = response.status();
+            if response_code == StatusCode::NOT_MODIFIED {
+                Ok(FastPathRev::UpToDate)
+            } else if response_code == StatusCode::OK {
+                let oid_to_fetch = response.text().await?.parse()?;
+                Ok(FastPathRev::NeedsFetch(oid_to_fetch))
+            } else {
+                // The fast path is only an optimization; any non-success status
+                // (404 for a missing repo, 422 when the rev cannot be resolved,
+                // 403 when rate-limited, 5xx, etc.) just falls back to a normal
+                // git fetch.
+                tracing::debug!(
+                    "GitHub fast path returned {response_code}, falling back to git fetch"
+                );
+                Ok(FastPathRev::Indeterminate)
+            }
+        })
+    }
+
+    /// Whether this remote is hosted on GitHub.
+    fn is_github(&self) -> bool {
+        self.url.host_str() == Some("github.com")
+    }
 }
 
 /// Whether `rev` is a shorter hash of `oid`.

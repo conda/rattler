@@ -8,7 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rattler_git::{GitUrl, LazyClient, LfsFilter, sha::GitSha, source::GitSource};
+use rattler_git::{
+    GitUrl, LazyClient, LfsFilter,
+    sha::GitSha,
+    source::{GitSource, cache_digest},
+    url::RepositoryUrl,
+};
 use reqwest_middleware::ClientWithMiddleware;
 use url::Url;
 
@@ -161,8 +166,9 @@ fn offline_lfs_checkout_degrades_and_heals_online() {
     assert_eq!(ready_marker(healed.path()), "");
 }
 
-/// A revision that tracks no LFS files is complete without the smudge filter,
-/// so an offline LFS checkout of it is not marked degraded.
+/// A revision that tracks no LFS files is complete without the smudge filter:
+/// its (empty) set of LFS objects validates locally, and the checkout is not
+/// marked degraded.
 #[test]
 fn offline_lfs_checkout_without_lfs_files_is_not_degraded() {
     if !require_git_lfs("offline_lfs_checkout_without_lfs_files_is_not_degraded") {
@@ -176,7 +182,7 @@ fn offline_lfs_checkout_without_lfs_files_is_not_degraded() {
         .fetch()
         .expect("offline fetch works");
 
-    assert!(!fetch.lfs_ready());
+    assert!(fetch.lfs_ready());
     assert_eq!(ready_marker(fetch.path()), "");
 }
 
@@ -210,29 +216,27 @@ fn offline_smudge_ignores_committed_lfsconfig() {
     let head = repo.head();
 
     // Fetching the new revision offline updates the database from the local
-    // remote but skips the LFS fetch, so this checkout is degraded. The LFS
-    // objects of the new revision are still the validated ones from above.
-    let degraded = repo
-        .source(head, cache.path(), true)
-        .fetch()
-        .expect("offline fetch works");
-    assert_eq!(ready_marker(degraded.path()), "lfs-degraded");
-
-    // Without the checkouts, the next offline fetch is a cache hit, so the
-    // smudge filter runs, pinned to the local database.
-    fs_err::remove_dir_all(cache.path().join("checkouts")).unwrap();
-    let offline_fetch = repo
-        .source(head, cache.path(), true)
-        .fetch()
-        .expect("offline checkout from a warm cache works despite .lfsconfig");
-    assert!(offline_fetch.lfs_ready());
-    let data = offline_fetch.path().join("data.bin");
-    assert!(
-        !is_lfs_pointer(&data),
-        "content should materialize from the local database"
-    );
-    assert_eq!(fs_err::read(&data).unwrap(), original);
-    assert_eq!(ready_marker(offline_fetch.path()), "");
+    // remote and skips the LFS fetch, but the new revision's LFS objects are
+    // the ones already cached, so they validate locally and the smudge filter
+    // runs pinned to the local database. Then, without the checkouts, the
+    // same holds for the locked cache hit.
+    let mut paths = Vec::new();
+    for step in ["update", "cache hit"] {
+        let offline_fetch = repo
+            .source(head, cache.path(), true)
+            .fetch()
+            .unwrap_or_else(|err| panic!("offline {step} despite .lfsconfig: {err}"));
+        assert!(offline_fetch.lfs_ready(), "{step}");
+        assert_eq!(
+            fs_err::read(offline_fetch.path().join("data.bin")).unwrap(),
+            original,
+            "{step}: content should materialize from the local database"
+        );
+        assert_eq!(ready_marker(offline_fetch.path()), "", "{step}");
+        paths.push(offline_fetch.path().to_path_buf());
+        fs_err::remove_dir_all(cache.path().join("checkouts")).unwrap();
+    }
+    assert_eq!(paths[0], paths[1], "both steps use the same LFS checkout");
 }
 
 /// Filtered LFS objects are never validated, so the database's copy is not
@@ -253,13 +257,16 @@ fn offline_lfs_filter_gives_a_degraded_checkout() {
         exclude: None,
     };
 
+    let data = fs_err::read(repo.repo_path.join("data.bin")).unwrap();
+
     let online = repo
         .source(head, cache.path(), false)
         .with_lfs_filter(filter.clone())
         .fetch()
         .expect("online filtered fetch works");
     assert!(online.lfs_ready());
-    assert!(!is_lfs_pointer(&online.path().join("data.bin")));
+    assert_eq!(fs_err::read(online.path().join("data.bin")).unwrap(), data);
+    assert!(is_lfs_pointer(&online.path().join("other.bin")));
 
     let reused = repo
         .source(head, cache.path(), true)
@@ -267,7 +274,7 @@ fn offline_lfs_filter_gives_a_degraded_checkout() {
         .fetch()
         .expect("offline filtered fetch works");
     assert_eq!(reused.path(), online.path());
-    assert!(!is_lfs_pointer(&reused.path().join("data.bin")));
+    assert_eq!(fs_err::read(reused.path().join("data.bin")).unwrap(), data);
 
     fs_err::remove_dir_all(cache.path().join("checkouts")).unwrap();
     let offline = repo
@@ -276,6 +283,68 @@ fn offline_lfs_filter_gives_a_degraded_checkout() {
         .fetch()
         .expect("offline filtered fetch works");
     assert!(!offline.lfs_ready());
+    assert_eq!(offline.path(), online.path(), "the filtered path is kept");
     assert!(is_lfs_pointer(&offline.path().join("data.bin")));
+    assert!(is_lfs_pointer(&offline.path().join("other.bin")));
     assert_eq!(ready_marker(offline.path()), "lfs-degraded");
+}
+
+/// A locked revision cached for a network remote is checked out offline
+/// whatever the LFS request: plain, LFS, or LFS with a filter. Unvalidated LFS
+/// objects degrade the checkout instead of forcing a fetch that would fail.
+#[test]
+fn offline_cached_network_revision_works_with_any_lfs_request() {
+    if !require_git_lfs("offline_cached_network_revision_works_with_any_lfs_request") {
+        return;
+    }
+    let repo = Fixture::new(true);
+    let cache = tempfile::tempdir().unwrap();
+    let head = repo.head();
+
+    // Seed a database for an https remote from the local fixture, without its
+    // LFS objects.
+    GitSource::new(
+        GitUrl::try_from(repo.base_url.clone())
+            .unwrap()
+            .with_precise(head),
+        panic_client(),
+        cache.path(),
+    )
+    .fetch()
+    .unwrap();
+    let network = Url::parse("https://example.invalid/lfs-sample.git").unwrap();
+    let db = |url: &Url| {
+        cache
+            .path()
+            .join("db")
+            .join(cache_digest(&RepositoryUrl::new(url)))
+    };
+    std::fs::rename(db(&repo.base_url), db(&network)).unwrap();
+    fs_err::remove_dir_all(cache.path().join("checkouts")).unwrap();
+
+    let source = |lfs: Option<bool>, filter: LfsFilter| {
+        let url = GitUrl::try_from(network.clone())
+            .unwrap()
+            .with_precise(head);
+        GitSource::new(url, panic_client(), cache.path())
+            .with_lfs(lfs)
+            .with_lfs_filter(filter)
+            .with_offline(true)
+    };
+    let filter = LfsFilter {
+        include: Some("data.bin".to_string()),
+        exclude: None,
+    };
+    for (name, lfs, filter) in [
+        ("plain", Some(false), LfsFilter::default()),
+        ("lfs", Some(true), LfsFilter::default()),
+        ("filtered", Some(true), filter),
+    ] {
+        let fetch = source(lfs, filter)
+            .fetch()
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(fetch.commit(), head, "{name}");
+        assert!(!fetch.lfs_ready(), "{name}");
+        assert!(is_lfs_pointer(&fetch.path().join("data.bin")), "{name}");
+    }
 }
