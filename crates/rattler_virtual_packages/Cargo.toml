@@ -18,7 +18,6 @@ rattler_conda_types = { workspace = true, default-features = false }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 archspec = { workspace = true }
@@ -34,3 +33,4 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 temp-env = { workspace = true }
+tempfile = { workspace = true }
