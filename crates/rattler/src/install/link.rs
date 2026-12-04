@@ -512,25 +512,28 @@ fn map_or_read_source_file(source_path: &Path) -> Result<MmapOrBytes, LinkFileEr
 /// differing blocks written into it: same content, but unchanged blocks share storage with
 /// `source`. Best effort: without clone support or on any error, `destination` stays as it is.
 fn share_unchanged_blocks(source: &Path, destination: &Path) {
-    let Some(file_name) = destination.file_name() else {
+    let (Some(dir), Some(file_name)) = (destination.parent(), destination.file_name()) else {
         return;
     };
-    let mut staged_name = std::ffi::OsString::from(".");
-    staged_name.push(file_name);
-    staged_name.push(".rattler-clone");
-    let staged = destination.with_file_name(staged_name);
-    std::fs::remove_file(&staged).ok();
-    if reflink(source, &staged).is_err() {
+    let mut prefix = std::ffi::OsString::from(".");
+    prefix.push(file_name);
+    prefix.push(".");
+    // A sibling with a unique name: on the same filesystem, so the rename is atomic, and no
+    // existing file is touched. It is removed again unless it replaces `destination`.
+    let Ok(staged) = tempfile::Builder::new()
+        .prefix(&prefix)
+        .suffix(".rattler-clone")
+        .make_in(dir, |path| reflink(source, path))
+    else {
         return;
-    }
-    let result = write_differing_blocks(destination, &staged)
-        .and_then(|()| std::fs::rename(&staged, destination));
+    };
+    let result = write_differing_blocks(destination, staged.path())
+        .and_then(|()| staged.persist(destination).map_err(|err| err.error));
     if let Err(err) = result {
         tracing::debug!(
             "could not share the unchanged blocks of {} with the package cache: {err}",
             destination.display()
         );
-        std::fs::remove_file(&staged).ok();
     }
 }
 
@@ -562,6 +565,8 @@ fn write_differing_blocks(content: &Path, clone: &Path) -> std::io::Result<()> {
         if len == 0 {
             break;
         }
+        // Read at `offset` explicitly: writes past the clone's end move its end.
+        existing.seek(SeekFrom::Start(offset))?;
         let existing_len = read_up_to(&mut existing, &mut existing_buf[..len])?;
         for start in (0..len).step_by(BLOCK) {
             let end = (start + BLOCK).min(len);
@@ -1096,6 +1101,55 @@ mod test {
         assert!(
             shared >= len - 2 * 2 * 16384,
             "only {shared} of {len} bytes shared"
+        );
+    }
+
+    /// The clone ends up byte-identical to the content, whether that is longer or shorter.
+    #[test]
+    fn test_write_differing_blocks_handles_length_changes() {
+        let pattern = |len: usize| -> Vec<u8> { (0..len).map(|i| (i % 251) as u8).collect() };
+        let cases = [
+            // Grows past a chunk boundary with blocks equal to the ones before it.
+            (vec![b'A'; 258_048], vec![b'A'; 266_240]),
+            (pattern(10_000), pattern(600_000)),
+            (pattern(600_000), pattern(10_000)),
+            (pattern(300_000), {
+                let mut content = pattern(300_000);
+                content[150_000] ^= 0xff;
+                content
+            }),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (existing, content) in cases {
+            let (clone, wanted) = (dir.path().join("clone"), dir.path().join("content"));
+            fs::write(&clone, &existing).unwrap();
+            fs::write(&wanted, &content).unwrap();
+            super::write_differing_blocks(&wanted, &clone).unwrap();
+            assert!(fs::read(&clone).unwrap() == content);
+        }
+    }
+
+    /// Sharing blocks leaves other files next to the destination alone and nothing behind.
+    #[test]
+    fn test_sharing_blocks_leaves_siblings_alone() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (package_dir, entry) = binary_with_placeholder(temp_dir.path());
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        let lib = target_dir.path().join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join(".libtest.so.rattler-clone"), "unrelated").unwrap();
+
+        link_binary(&entry, &package_dir, &target_dir, true);
+
+        let mut names: Vec<_> = fs::read_dir(&lib)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".libtest.so.rattler-clone", "libtest.so"]);
+        assert_eq!(
+            fs::read_to_string(lib.join(".libtest.so.rattler-clone")).unwrap(),
+            "unrelated"
         );
     }
 
