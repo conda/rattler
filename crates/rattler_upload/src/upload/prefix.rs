@@ -52,6 +52,9 @@ pub enum PrefixUploadError {
 
     /// Attestation was requested but trusted publishing is not configured.
     #[error("attestation requested but trusted publishing is not configured")]
+    #[diagnostic(help(
+        "Configure trusted publishing on prefix.dev (and on GitHub Actions ensure `permissions: id-token: write` is set)."
+    ))]
     AttestationRequiresTrustedPublishing,
 
     /// Attestation was requested but an API key was provided, which bypasses trusted publishing.
@@ -221,6 +224,40 @@ async fn fetch_token_from_storage(
     }
 }
 
+/// Resolve the authentication token for prefix.dev and whether trusted
+/// publishing was used (which enables attestation generation).
+async fn resolve_prefix_auth(
+    client: &reqwest_middleware::ClientWithMiddleware,
+    storage: &AuthenticationStorage,
+    url: &Url,
+    api_key: Option<String>,
+    wants_attestation: bool,
+) -> Result<(String, bool), PrefixUploadError> {
+    if let Some(api_key) = api_key {
+        if wants_attestation {
+            return Err(PrefixUploadError::AttestationWithApiKey);
+        }
+        return Ok((api_key, false));
+    }
+
+    match check_trusted_publishing(client, url, &OidcExchangeOptions::prefix_dev(url)).await {
+        TrustedPublishResult::Configured(token) => Ok((token.secret().to_string(), true)),
+        TrustedPublishResult::Skipped => {
+            if wants_attestation {
+                return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
+            }
+            Ok((fetch_token_from_storage(storage, url).await?, false))
+        }
+        TrustedPublishResult::Ignored(err) => {
+            tracing::warn!("Checked for trusted publishing but failed with {err}");
+            if wants_attestation {
+                return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
+            }
+            Ok((fetch_token_from_storage(storage, url).await?, false))
+        }
+    }
+}
+
 /// Uploads package files to a prefix.dev server.
 pub async fn upload_package_to_prefix(
     storage: &AuthenticationStorage,
@@ -241,75 +278,17 @@ pub async fn upload_package_to_prefix(
         return Err(PrefixUploadError::AttestationNotAvailable);
     }
 
-    // Check if we're using trusted publishing and if we should generate attestations
+    #[cfg_attr(not(feature = "sigstore-sign"), allow(unused_variables))]
+    let (token, used_trusted_publishing) = resolve_prefix_auth(
+        &client,
+        storage,
+        &prefix_data.url,
+        prefix_data.api_key,
+        wants_attestation,
+    )
+    .await?;
     #[cfg(feature = "sigstore-sign")]
-    let (token, should_generate_attestation) = match prefix_data.api_key {
-        Some(api_key) => {
-            if wants_attestation {
-                return Err(PrefixUploadError::AttestationWithApiKey);
-            }
-            (api_key, false)
-        }
-        None => match check_trusted_publishing(
-            &client,
-            &prefix_data.url,
-            &OidcExchangeOptions::prefix_dev(&prefix_data.url),
-        )
-        .await
-        {
-            TrustedPublishResult::Configured(token) => {
-                // When using trusted publishing, we can generate attestations
-                // Note: sigstore-sign handles OIDC token retrieval internally
-                (token.secret().to_string(), wants_generate)
-            }
-            TrustedPublishResult::Skipped => {
-                if wants_attestation {
-                    return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
-                }
-                (
-                    fetch_token_from_storage(storage, &prefix_data.url).await?,
-                    false,
-                )
-            }
-            TrustedPublishResult::Ignored(err) => {
-                tracing::warn!("Checked for trusted publishing but failed with {err}");
-                if wants_attestation {
-                    return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
-                }
-                (
-                    fetch_token_from_storage(storage, &prefix_data.url).await?,
-                    false,
-                )
-            }
-        },
-    };
-
-    #[cfg(not(feature = "sigstore-sign"))]
-    let token = match prefix_data.api_key {
-        Some(api_key) => api_key,
-        None => match check_trusted_publishing(
-            &client,
-            &prefix_data.url,
-            &OidcExchangeOptions::prefix_dev(&prefix_data.url),
-        )
-        .await
-        {
-            TrustedPublishResult::Configured(token) => token.secret().to_string(),
-            TrustedPublishResult::Skipped => {
-                if wants_attestation {
-                    return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
-                }
-                fetch_token_from_storage(storage, &prefix_data.url).await?
-            }
-            TrustedPublishResult::Ignored(err) => {
-                tracing::warn!("Checked for trusted publishing but failed with {err}");
-                if wants_attestation {
-                    return Err(PrefixUploadError::AttestationRequiresTrustedPublishing);
-                }
-                fetch_token_from_storage(storage, &prefix_data.url).await?
-            }
-        },
-    };
+    let should_generate_attestation = used_trusted_publishing && wants_generate;
 
     for package_file in package_files {
         let filename = package_file
