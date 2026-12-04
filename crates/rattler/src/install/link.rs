@@ -953,7 +953,7 @@ mod test {
         let package_dir = dir.join("package");
         fs::create_dir_all(package_dir.join("lib")).unwrap();
         // Real placeholders are long (conda uses 255 characters), longer than any target prefix.
-        let placeholder = format!("/opt/{}", "placehold_".repeat(20));
+        let placeholder = format!("/opt/{}", "placeholder_".repeat(20));
         let mut content: Vec<u8> = (0..1_048_576_u32).map(|i| (i % 251) as u8).collect();
         for offset in [100_000, 700_000] {
             content[offset..offset + placeholder.len()].copy_from_slice(placeholder.as_bytes());
@@ -1106,7 +1106,7 @@ mod test {
         let temp_dir = tempfile::tempdir().unwrap();
         let package_dir = temp_dir.path().join("package");
         fs::create_dir_all(package_dir.join("bin")).unwrap();
-        let placeholder = format!("/opt/{}", "placehold_".repeat(20));
+        let placeholder = format!("/opt/{}", "placeholder_".repeat(20));
         let source = temp_dir.path().join("main.c");
         fs::write(
             &source,
