@@ -5247,7 +5247,7 @@ dependencies = [
 
 [[package]]
 name = "rattler-bin"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -5520,7 +5520,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_git"
-version = "0.3.23"
+version = "0.4.0"
 dependencies = [
  "astral-reqwest-middleware",
  "dashmap",
@@ -5543,7 +5543,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.11"
+version = "0.34.12"
 dependencies = [
  "ahash",
  "anyhow",
