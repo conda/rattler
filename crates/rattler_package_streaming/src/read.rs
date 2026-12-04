@@ -2,11 +2,14 @@
 //! [`std::io::Read`] trait.
 
 use super::{ExtractError, ExtractResult};
-use std::io::{Seek, SeekFrom, copy};
+use crate::conda::{
+    CondaZipSection, CondaZipValidator, SectionPathTracker, StreamedZipEntry, TrackingReader,
+    compression_method_to_u16, validate_seekable_conda_zip, verify_streamed_central_directory,
+};
+use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     io::Read,
     path::{Component, Path, PathBuf},
 };
@@ -48,7 +51,7 @@ pub(crate) fn extract_tar_bz2_without_hashing(
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
     let mut archive = stream_tar_bz2(&mut reader);
-    unpack_tar_archive_sync(&mut archive, destination)?;
+    unpack_tar_archive_sync(&mut archive, destination, None)?;
     drain_decoder(archive.into_inner())?;
     copy(&mut reader, &mut std::io::sink())?;
     Ok(())
@@ -74,14 +77,46 @@ pub fn extract_conda_via_streaming(
 
 /// Extracts a `.conda` package without computing its package hashes.
 pub(crate) fn extract_conda_via_streaming_without_hashing(
-    mut reader: impl Read,
+    reader: impl Read,
     destination: &Path,
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
-    while let Some(file) = read_zipfile_from_stream(&mut reader)? {
-        extract_zipfile(file, destination)?;
+    let mut reader = TrackingReader::new(reader);
+    let mut validator = CondaZipValidator::default();
+    let mut section_tracker = SectionPathTracker::default();
+    let mut streamed_entries = Vec::with_capacity(3);
+
+    loop {
+        let header_offset = reader.bytes_read();
+        let Some(file) = read_zipfile_from_stream(&mut reader)? else {
+            break;
+        };
+        let entry = extract_zipfile(
+            file,
+            header_offset,
+            destination,
+            &mut validator,
+            &mut section_tracker,
+        )?;
+        streamed_entries.push(entry);
     }
-    copy(&mut reader, &mut std::io::sink())?;
+
+    validator.ensure_has_component()?;
+
+    let Some(first_four_bytes) = reader.last_four_bytes() else {
+        return Err(ExtractError::InvalidCondaArchive(
+            "unexpected EOF before zip central directory".to_owned(),
+        ));
+    };
+    let cd_start_offset = reader.bytes_read() - 4;
+    let mut inner = reader.into_inner();
+    verify_streamed_central_directory(
+        &mut inner,
+        cd_start_offset,
+        first_four_bytes,
+        &streamed_entries,
+    )?;
+
     Ok(())
 }
 
@@ -109,33 +144,60 @@ pub(crate) fn extract_conda_via_buffering_without_hashing(
     // Create a SpooledTempFile with a 5MB limit
     let mut temp_file = SpooledTempFile::new(5 * 1024 * 1024);
     copy(&mut reader, &mut temp_file)?;
-    temp_file.seek(SeekFrom::Start(0))?;
+    validate_seekable_conda_zip(&mut temp_file)?;
     let mut archive = ZipArchive::new(temp_file)?;
 
+    // Validate every member in the Central Directory before unpacking anything.
+    let mut validator = CondaZipValidator::default();
+    let mut sections_to_extract = Vec::with_capacity(2);
     for index in 0..archive.len() {
+        let name = archive
+            .name_for_index(index)
+            .ok_or_else(|| {
+                ExtractError::InvalidCondaArchive("missing zip member index".to_owned())
+            })?
+            .map_err(ExtractError::from)?;
+        let member = validator.visit(name.as_ref())?;
+        if let Some(section) = member.section() {
+            sections_to_extract.push((index, section));
+        }
+    }
+    validator.ensure_has_component()?;
+
+    let mut section_tracker = SectionPathTracker::default();
+    for (index, section) in sections_to_extract {
         let file = archive.by_index(index)?;
-        extract_zipfile(file, destination)?;
+        extract_tar_zst_zipfile(file, destination, section, &mut section_tracker)?;
     }
     Ok(())
 }
 
 fn extract_zipfile<R: std::io::Read>(
     zip_file: ZipFile<'_, R>,
+    header_offset: u64,
     destination: &Path,
-) -> Result<(), ExtractError> {
+    validator: &mut CondaZipValidator,
+    section_tracker: &mut SectionPathTracker,
+) -> Result<StreamedZipEntry, ExtractError> {
     // If an error occurs while we are reading the contents of the zip we don't want to
     // seek to the end of the file. Using [`ManuallyDrop`] we prevent `drop` to be called on
     // the `file` in case the stack unwinds.
     let mut file = ManuallyDrop::new(zip_file);
 
-    if file
-        .mangled_name()?
-        .file_name()
-        .map(OsStr::to_string_lossy)
-        .is_some_and(|file_name| file_name.ends_with(".tar.zst"))
-    {
+    let name = file.name()?.into_owned();
+    let section = validator.visit(&name)?.section();
+    let entry_meta = StreamedZipEntry {
+        name,
+        header_offset,
+        compression_method: compression_method_to_u16(file.compression())?,
+        crc32: file.crc32(),
+        compressed_size: file.compressed_size(),
+        uncompressed_size: file.size(),
+    };
+
+    if let Some(section) = section {
         let mut archive = stream_tar_zst(&mut *file)?;
-        unpack_tar_archive_sync(&mut archive, destination)?;
+        unpack_tar_archive_sync(&mut archive, destination, Some((section, section_tracker)))?;
         drain_decoder(archive.into_inner())?;
     } else {
         // Manually read to the end of the stream if that didn't happen.
@@ -145,6 +207,20 @@ fn extract_zipfile<R: std::io::Read>(
     // Take the file out of the [`ManuallyDrop`] to properly drop it.
     let _ = ManuallyDrop::into_inner(file);
 
+    Ok(entry_meta)
+}
+
+fn extract_tar_zst_zipfile<R: std::io::Read>(
+    zip_file: ZipFile<'_, R>,
+    destination: &Path,
+    section: CondaZipSection,
+    section_tracker: &mut SectionPathTracker,
+) -> Result<(), ExtractError> {
+    let mut file = ManuallyDrop::new(zip_file);
+    let mut archive = stream_tar_zst(&mut *file)?;
+    unpack_tar_archive_sync(&mut archive, destination, Some((section, section_tracker)))?;
+    drain_decoder(archive.into_inner())?;
+    let _ = ManuallyDrop::into_inner(file);
     Ok(())
 }
 
@@ -161,6 +237,7 @@ fn extract_zipfile<R: std::io::Read>(
 fn unpack_tar_archive_sync<R: Read>(
     archive: &mut tar::Archive<R>,
     destination: &Path,
+    mut section_guard: Option<(CondaZipSection, &mut SectionPathTracker)>,
 ) -> Result<(), ExtractError> {
     archive.set_preserve_mtime(false);
 
@@ -176,14 +253,20 @@ fn unpack_tar_archive_sync<R: Read>(
         let mtime = entry.header().mtime().unwrap_or(0);
         let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
-        let is_regular_file = entry_type.is_file()
-            && !(entry.header().as_ustar().is_none() && entry.path_bytes().ends_with(b"/"));
+        let is_old_dir = entry_type.is_file()
+            && entry.header().as_ustar().is_none()
+            && entry.path_bytes().ends_with(b"/");
+        let is_regular_file = entry_type.is_file() && !is_old_dir;
+        let is_dir = entry_type.is_dir() || is_old_dir;
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
         let Some(file_dst) = unpacked_destination_path(&destination, &entry_path) else {
             continue;
         };
+        if let Some((section, tracker)) = section_guard.as_mut() {
+            tracker.check_and_record(*section, &entry_path, is_dir)?;
+        }
         let Some(parent) = file_dst.parent() else {
             continue;
         };

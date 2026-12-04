@@ -2,6 +2,7 @@
 //! [`std::io::Read`] and [`std::io::Seek`] like a [`std::fs::File`] or a [`std::io::Cursor<T>`].
 
 use crate::ExtractError;
+use crate::conda::{CondaZipSection, CondaZipValidator, validate_seekable_conda_zip};
 use crate::read::{stream_tar_bz2, stream_tar_zst};
 use rattler_conda_types::package::CondaArchiveType;
 use rattler_conda_types::package::PackageFile;
@@ -14,13 +15,34 @@ use std::{
 use tar::Archive;
 use zip::CompressionMethod;
 
+fn find_conda_zip_entry_index<R: Read + Seek>(
+    archive: &zip::ZipArchive<R>,
+    target: CondaZipSection,
+) -> Result<usize, ExtractError> {
+    let mut validator = CondaZipValidator::default();
+    let mut found_index = None;
+    for index in 0..archive.len() {
+        let name = archive
+            .name_for_index(index)
+            .ok_or_else(|| {
+                ExtractError::InvalidCondaArchive("missing zip member index".to_owned())
+            })?
+            .map_err(ExtractError::from)?;
+        let member = validator.visit(name.as_ref())?;
+        if member.section() == Some(target) {
+            found_index = Some(index);
+        }
+    }
+    found_index.ok_or(ExtractError::MissingComponent)
+}
+
 fn stream_conda_zip_entry<'a, R: Read + Seek + 'a>(
     mut archive: zip::ZipArchive<R>,
-    file_name: &str,
+    index: usize,
 ) -> Result<tar::Archive<impl Read + Sized + use<'a, R>>, ExtractError> {
     // Find the offset and size of the file in the zip.
     let (offset, size) = {
-        let entry = archive.by_name(file_name)?;
+        let entry = archive.by_index(index)?;
 
         // Make sure the file is uncompressed.
         if entry.compression() != CompressionMethod::Stored {
@@ -45,36 +67,22 @@ fn stream_conda_zip_entry<'a, R: Read + Seek + 'a>(
 
 /// Stream the info section of a `.conda` package as a tar archive.
 pub fn stream_conda_info<'a>(
-    reader: impl Read + Seek + 'a,
+    mut reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
+    validate_seekable_conda_zip(&mut reader)?;
     let archive = zip::ZipArchive::new(reader)?;
-
-    // Find the info entry in the archive
-    let file_name = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|file_name| file_name.starts_with("info-") && file_name.ends_with(".tar.zst"))
-        .ok_or(ExtractError::MissingComponent)?
-        .into_owned();
-
-    stream_conda_zip_entry(archive, &file_name)
+    let index = find_conda_zip_entry_index(&archive, CondaZipSection::Info)?;
+    stream_conda_zip_entry(archive, index)
 }
 
 /// Stream the content section of a `.conda` package as a tar archive.
 pub fn stream_conda_content<'a>(
-    reader: impl Read + Seek + 'a,
+    mut reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
+    validate_seekable_conda_zip(&mut reader)?;
     let archive = zip::ZipArchive::new(reader)?;
-
-    // Find the content entry in the archive
-    let file_name = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|file_name| file_name.starts_with("pkg-") && file_name.ends_with(".tar.zst"))
-        .ok_or(ExtractError::MissingComponent)?
-        .into_owned();
-
-    stream_conda_zip_entry(archive, &file_name)
+    let index = find_conda_zip_entry_index(&archive, CondaZipSection::Pkg)?;
+    stream_conda_zip_entry(archive, index)
 }
 
 fn get_file_from_archive(
