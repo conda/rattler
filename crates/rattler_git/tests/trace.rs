@@ -50,10 +50,6 @@ fn fetch_trace_redacts_credentials() {
     });
 
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    let trace = log
-        .lines()
-        .find(|line| line.contains("Performing a Git fetch"))
-        .unwrap_or_else(|| panic!("the fetch is traced: {log}"));
-    assert!(!trace.contains("hunter2"), "{trace}");
-    assert!(trace.contains("example.invalid/repo.git"), "{trace}");
+    assert!(!log.contains("hunter2"), "{log}");
+    assert!(log.contains("example.invalid/repo.git"), "{log}");
 }

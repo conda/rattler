@@ -188,9 +188,9 @@ impl GitSource {
         let (db, actual_rev, task) = match cached {
             Ok((db, rev)) => {
                 tracing::debug!(
-                    "Using existing Git source `{}` pointed at `{}`",
-                    self.git.repository,
-                    rev
+                    repository = %redacted(&self.git.repository),
+                    %rev,
+                    "Using existing Git source"
                 );
                 (db, rev, None)
             }
@@ -200,7 +200,10 @@ impl GitSource {
             // situation that we have a locked revision but the database
             // doesn't have it.
             Err((locked_rev, db)) => {
-                tracing::debug!("Updating Git source `{}`", self.git.repository);
+                tracing::debug!(
+                    repository = %redacted(&self.git.repository),
+                    "Updating Git source"
+                );
 
                 // Report the checkout operation to the reporter.
                 let task = self.reporter.as_ref().map(|reporter| {
@@ -279,7 +282,10 @@ impl GitSource {
             reporter.on_checkout_complete(remote.url(), short_id.as_str(), task);
         }
 
-        tracing::trace!("Finished fetching Git source `{}`", self.git.repository);
+        tracing::trace!(
+            repository = %redacted(&self.git.repository),
+            "Finished fetching Git source"
+        );
 
         Ok(Fetch {
             repository: RepositoryReference {

@@ -355,8 +355,8 @@ impl GitRemote {
     /// Fetches and checkouts to a reference or a revision from this remote
     /// into a local path.
     ///
-    /// This ensures that it gets the up-to-date commit when a named reference
-    /// is given (tag, branch, refs/*). Thus, network connection is involved.
+    /// Online, this gets the up-to-date commit when a named reference is given
+    /// (tag, branch, refs/*). Offline, cached references are resolved locally.
     ///
     /// When `locked_rev` is provided, it takes precedence over `reference`.
     ///
@@ -376,6 +376,12 @@ impl GitRemote {
         let locked_ref = locked_rev.map(|oid| GitReference::FullCommit(oid.to_string()));
         let reference = locked_ref.as_ref().unwrap_or(reference);
         if let Some(mut db) = db {
+            if options.offline
+                && let Ok(rev) = reference.resolve(&db.repo)
+            {
+                return Ok((db.fetch_lfs(self, rev, options), rev));
+            }
+
             // A database that lost objects fails the fetch only when git still
             // has to transfer something; a commit-graph vouching for a missing
             // object hides it from the fetch entirely, and the checkout is left
@@ -545,6 +551,8 @@ pub struct CheckoutOptions {
     /// remotes, so a revision that is neither cached nor available locally
     /// fails with [`GitError::Offline`], and submodules that would have to be
     /// cloned over the network fail with [`GitError::OfflineSubmodule`].
+    /// Cached references, including branches and tags, resolve to their last
+    /// fetched commits without contacting the remote.
     ///
     /// LFS objects are never fetched offline. When LFS is requested and the
     /// cached database holds no validated LFS objects for the revision, the

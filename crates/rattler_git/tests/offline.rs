@@ -253,13 +253,15 @@ fn offline_github_url_does_not_touch_http_client() {
     assert!(matches!(err, GitError::Offline { .. }), "got {err:?}");
 }
 
-/// A locked revision already in the database of a network remote is checked
-/// out offline without touching the network.
+/// Cached revisions resolve offline with a lock, a short SHA, or a tag.
 #[test]
 fn offline_fetch_of_cached_network_revision_succeeds() {
     let history = History::new();
     let cache = tempfile::tempdir().unwrap();
     let network = Url::parse("https://example.invalid/history.git").unwrap();
+    source(&history.url, "v0.9.0", cache.path())
+        .fetch()
+        .expect("the ancestor tag is cached");
     seed_database(cache.path(), &history.url, "v1.0.0", &network);
 
     let fetch = locked_source(&network, "v1.0.0", &history.head, cache.path())
@@ -271,6 +273,23 @@ fn offline_fetch_of_cached_network_revision_succeeds() {
         std::fs::read_to_string(fetch.path().join("file.txt")).unwrap(),
         "second"
     );
+
+    for (reference, commit, contents) in [
+        (&history.head[..12], &history.head, "second"),
+        (&history.ancestor[..12], &history.ancestor, "first"),
+        ("v1.0.0", &history.head, "second"),
+        ("v0.9.0", &history.ancestor, "first"),
+    ] {
+        let fetch = source(&network, reference, cache.path())
+            .with_offline(true)
+            .fetch()
+            .expect("cached references resolve offline");
+        assert_eq!(fetch.commit().to_string(), *commit);
+        assert_eq!(
+            std::fs::read_to_string(fetch.path().join("file.txt")).unwrap(),
+            contents
+        );
+    }
 }
 
 /// Offline, rebuilding a database that lost objects from a network remote
