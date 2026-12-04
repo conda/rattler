@@ -21,6 +21,7 @@ mod driver;
 mod entry_point;
 pub mod link;
 pub mod link_script;
+mod prefix_boundary;
 mod prefix_replacement;
 mod python;
 mod transaction;
@@ -38,7 +39,7 @@ use std::{
     fs,
     future::ready,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -80,6 +81,7 @@ pub use crate::install::entry_point::{get_windows_launcher, python_entry_point_t
 use crate::install::{
     clobber_registry::{CLOBBERS_DIR_NAME, ClobberRegistry},
     entry_point::{create_unix_python_entry_point, create_windows_python_entry_point},
+    prefix_boundary::PrefixBoundary,
 };
 
 /// An error that might occur when installing a package.
@@ -370,7 +372,7 @@ pub async fn link_package(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref())?;
 
     // register all paths in the install driver path registry
     let clobber_paths = Arc::new(
@@ -421,11 +423,15 @@ pub async fn link_package(
     let directories_target_dir = target_dir.path().to_path_buf();
     driver
         .run_blocking_io_task(move || {
+            // Sorted, so that a directory is checked before the directories in it.
+            let boundary = PrefixBoundary::new(&directories_target_dir);
             for directory in directories_to_construct.into_iter().sorted() {
                 let full_path = directories_target_dir.join(directory);
                 match fs::create_dir(&full_path) {
                     Ok(_) => (),
-                    Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                        check_existing_directory(&boundary, &full_path)?;
+                    }
                     Err(e) => return Err(InstallError::FailedToCreateDirectory(full_path, e)),
                 }
             }
@@ -727,7 +733,7 @@ pub fn link_package_sync(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref())?;
 
     // register all paths in the install driver path registry
     let clobber_paths = clobber_registry
@@ -785,6 +791,8 @@ pub fn link_package_sync(
 
     let mut created_directories = HashSet::new();
     let mut reflinked_files = HashMap::new();
+    // Sorted by depth, so that a directory is checked before the directories in it.
+    let boundary = PrefixBoundary::new(target_dir.path());
     for directory in directories_to_construct
         .into_iter()
         .sorted_by(|a, b| a.components().count().cmp(&b.components().count()))
@@ -799,8 +807,9 @@ pub fn link_package_sync(
             continue;
         }
 
-        // can we lock this directory?
-        if full_path.exists() {
+        // A directory that exists is kept, as long as it does not lead out of
+        // the prefix.
+        if check_existing_directory(&boundary, &full_path)? {
             continue;
         }
 
@@ -825,12 +834,16 @@ pub fn link_package_sync(
                     // Keep non-matching paths in paths_by_directory
                     paths_by_directory = non_matching;
                 }
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    check_existing_directory(&boundary, &full_path)?;
+                }
                 Err(_) => {
                     allow_ref_links = false;
                     match fs::create_dir(&full_path) {
                         Ok(_) => (),
-                        Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                            check_existing_directory(&boundary, &full_path)?;
+                        }
                         Err(e) => return Err(InstallError::FailedToCreateDirectory(full_path, e)),
                     }
                 }
@@ -838,7 +851,9 @@ pub fn link_package_sync(
         } else {
             match fs::create_dir(&full_path) {
                 Ok(_) => (),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    check_existing_directory(&boundary, &full_path)?;
+                }
                 Err(e) => return Err(InstallError::FailedToCreateDirectory(full_path, e)),
             }
         }
@@ -1035,9 +1050,10 @@ fn compute_paths(
     index_json: &IndexJson,
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
-) -> Vec<(rattler_conda_types::package::PathsEntry, PathBuf)> {
+) -> Result<Vec<(rattler_conda_types::package::PathsEntry, PathBuf)>, InstallError> {
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
     for entry in &paths_json.paths {
+        ensure_path_stays_inside(&entry.relative_path)?;
         let path = if index_json.noarch.is_python() {
             python_info
                 .unwrap()
@@ -1046,10 +1062,45 @@ fn compute_paths(
         } else {
             entry.relative_path.clone()
         };
+        ensure_path_stays_inside(&path)?;
 
         final_paths.push((entry.clone(), path));
     }
-    final_paths
+    Ok(final_paths)
+}
+
+/// Rejects a path from `paths.json` that is not made of normal components
+/// only: one that is empty, absolute, or contains `.` or `..`.
+///
+/// The path is joined to the package directory and to the prefix, so with a
+/// `..` it could read or write outside of them. A leading `.` does not leave
+/// the prefix, but `./share/x` does not compare equal to `share/x`, and
+/// comparing paths is how the clobber registry keeps a package from writing
+/// below a symlink that another package owns.
+fn ensure_path_stays_inside(path: &Path) -> Result<(), InstallError> {
+    let mut components = path.components().peekable();
+    if components.peek().is_some() && components.all(|c| matches!(c, Component::Normal(_))) {
+        return Ok(());
+    }
+    Err(InstallError::FailedToReadPathsJson(std::io::Error::new(
+        ErrorKind::InvalidData,
+        format!(
+            "path '{}' is empty, absolute or contains a '.' or '..' component",
+            path.display()
+        ),
+    )))
+}
+
+/// Returns whether `directory`, which a package links files into, already
+/// exists. That is an error if it is a symlink that leads out of the prefix:
+/// the files would end up there.
+fn check_existing_directory(
+    boundary: &PrefixBoundary<'_>,
+    directory: &Path,
+) -> Result<bool, InstallError> {
+    boundary
+        .check_directory(directory)
+        .map_err(|e| InstallError::FailedToCreateDirectory(directory.to_path_buf(), e))
 }
 
 /// A helper function that reads the `paths.json` file from a package unless it
@@ -1779,5 +1830,448 @@ mod test {
             .find(|p| p.path_type == rattler_conda_types::prefix_record::PathType::HardLink)
             .expect("expected patched entry in sync link");
         assert!(patched_sync.sha256_in_prefix.is_some());
+    }
+
+    /// A `paths.json` entry with a `..` component must not be linked outside
+    /// of the prefix.
+    #[tokio::test]
+    async fn test_paths_json_entry_with_parent_dir_is_rejected() {
+        use rattler_conda_types::package::{IndexJson, PathType, PathsEntry, PathsJson};
+        use std::path::PathBuf;
+
+        let temp_dir = tempdir().unwrap();
+        let package_dir = temp_dir.path().join("pkg");
+        fs_err::create_dir_all(&package_dir).unwrap();
+        fs_err::write(temp_dir.path().join("escaped.txt"), "outside").unwrap();
+        let target_dir = temp_dir.path().join("envs").join("prefix");
+        let escaped = temp_dir.path().join("envs").join("escaped.txt");
+
+        let index_json: IndexJson = serde_json::from_str(
+            r#"{"name": "test-pkg", "version": "1.0.0", "build": "0", "build_number": 0}"#,
+        )
+        .unwrap();
+        let paths_json = PathsJson {
+            paths: vec![PathsEntry {
+                relative_path: PathBuf::from("../escaped.txt"),
+                no_link: false,
+                path_type: PathType::HardLink,
+                prefix_placeholder: None,
+                sha256: None,
+                size_in_bytes: None,
+            }],
+            paths_version: 1,
+        };
+        let install_options = InstallOptions {
+            index_json: Some(index_json),
+            paths_json: Some(paths_json),
+            ..InstallOptions::default()
+        };
+        let install_driver = InstallDriver::default();
+        let prefix = Prefix::create(&target_dir).unwrap();
+
+        let result = link_package(
+            &package_dir,
+            &prefix,
+            &install_driver,
+            install_options.clone(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!escaped.exists());
+
+        let result = crate::install::link_package_sync(
+            &package_dir,
+            &prefix,
+            install_driver.clobber_registry.clone(),
+            install_options,
+        );
+        assert!(result.is_err());
+        assert!(!escaped.exists());
+    }
+
+    /// A package must not be able to write outside of the prefix through a
+    /// symlink that is in the prefix. The tests create symlinks, which needs
+    /// `std::os::unix`.
+    #[cfg(unix)]
+    mod stays_inside_prefix {
+        use std::{
+            os::unix::fs::symlink,
+            path::{Path, PathBuf},
+            str::FromStr,
+        };
+
+        use rattler_conda_types::{
+            Subdir, Version,
+            package::{
+                FileMode, IndexJson, LinkJson, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+            },
+        };
+        use tempfile::{TempDir, tempdir};
+
+        use crate::install::{
+            InstallDriver, InstallError, InstallOptions, Prefix, PythonInfo, link_package,
+            link_package_sync,
+        };
+
+        /// A package directory together with the options to link it.
+        struct TestPackage {
+            dir: PathBuf,
+            options: InstallOptions,
+        }
+
+        impl TestPackage {
+            const CONTENT: &str = "from the package";
+
+            /// Creates a package called `name` in `root`, with the given
+            /// `(path, path_type)` entries in its `paths.json`. The files
+            /// themselves still have to be added to `dir`.
+            fn new(root: &Path, name: &str, paths: &[(&str, PathType)]) -> Self {
+                let dir = root.join(name);
+                fs_err::create_dir(&dir).unwrap();
+                let index_json: IndexJson = serde_json::from_value(serde_json::json!({
+                    "name": name, "version": "1.0.0", "build": "0", "build_number": 0,
+                }))
+                .unwrap();
+                // Not deserialized, because that rejects some of the paths that
+                // the installer has to reject as well.
+                let paths = paths
+                    .iter()
+                    .map(|&(path, path_type)| PathsEntry {
+                        relative_path: PathBuf::from(path),
+                        no_link: false,
+                        path_type,
+                        prefix_placeholder: None,
+                        sha256: None,
+                        size_in_bytes: None,
+                    })
+                    .collect();
+                let options = InstallOptions {
+                    index_json: Some(index_json),
+                    paths_json: Some(PathsJson {
+                        paths,
+                        paths_version: 1,
+                    }),
+                    ..InstallOptions::default()
+                };
+                Self { dir, options }
+            }
+
+            /// Creates a package with one regular file. `path` is what
+            /// `paths.json` says, `file` is where the file is in the package.
+            fn with_file(root: &Path, path: &str, file: &str) -> Self {
+                let package = Self::new(root, "pkg", &[(path, PathType::HardLink)]);
+                let file = package.dir.join(file);
+                fs_err::create_dir_all(file.parent().unwrap()).unwrap();
+                fs_err::write(file, Self::CONTENT).unwrap();
+                package
+            }
+
+            /// Links the package with `link_package` or `link_package_sync`.
+            async fn link(
+                &self,
+                prefix: &Prefix,
+                driver: &InstallDriver,
+                sync: bool,
+            ) -> Result<(), InstallError> {
+                if sync {
+                    link_package_sync(
+                        &self.dir,
+                        prefix,
+                        driver.clobber_registry.clone(),
+                        self.options.clone(),
+                    )
+                    .map(drop)
+                } else {
+                    link_package(&self.dir, prefix, driver, self.options.clone())
+                        .await
+                        .map(drop)
+                }
+            }
+        }
+
+        /// A prefix, and next to it a directory that nothing may write to.
+        struct Environment {
+            root: TempDir,
+            prefix: Prefix,
+            outside: PathBuf,
+        }
+
+        impl Environment {
+            const OUTSIDE_CONTENT: &str = "outside of the prefix";
+
+            fn new() -> Self {
+                let root = tempdir().unwrap();
+                let prefix = Prefix::create(root.path().join("prefix")).unwrap();
+                let outside = root.path().join("outside");
+                fs_err::create_dir(&outside).unwrap();
+                fs_err::write(outside.join(".bashrc"), Self::OUTSIDE_CONTENT).unwrap();
+                Self {
+                    root,
+                    prefix,
+                    outside,
+                }
+            }
+
+            /// Creates the symlink `<prefix>/<path>` that points to `target`.
+            fn symlink_in_prefix(&self, path: &str, target: impl AsRef<Path>) -> PathBuf {
+                let link = self.prefix.path().join(path);
+                fs_err::create_dir_all(link.parent().unwrap()).unwrap();
+                symlink(target, &link).unwrap();
+                link
+            }
+
+            fn assert_outside_untouched(&self) {
+                let files: Vec<_> = fs_err::read_dir(&self.outside)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect();
+                assert_eq!(files, [".bashrc"]);
+                assert_eq!(
+                    fs_err::read_to_string(self.outside.join(".bashrc")).unwrap(),
+                    Self::OUTSIDE_CONTENT
+                );
+            }
+        }
+
+        /// `..` is not the only component that gets a path past the clobber
+        /// registry: `./share/esc/x` is not recognized as a path below the
+        /// symlink `share/esc` either.
+        #[tokio::test]
+        async fn test_paths_json_entry_with_special_component_is_rejected() {
+            for path in [
+                "../outside/.bashrc",
+                "share/../../outside/.bashrc",
+                "./share/esc/.bashrc",
+                "/share/esc/.bashrc",
+                "",
+            ] {
+                for sync in [false, true] {
+                    let env = Environment::new();
+                    env.symlink_in_prefix("share/esc", &env.outside);
+                    let package =
+                        TestPackage::with_file(env.root.path(), path, "share/esc/.bashrc");
+
+                    let result = package
+                        .link(&env.prefix, &InstallDriver::default(), sync)
+                        .await;
+                    assert!(
+                        matches!(result, Err(InstallError::FailedToReadPathsJson(_))),
+                        "'{path}' (sync: {sync}) resulted in {result:?}"
+                    );
+                    env.assert_outside_untouched();
+                }
+            }
+        }
+
+        /// A directory in the prefix that is a symlink to somewhere else, and
+        /// that the clobber registry does not know about.
+        #[tokio::test]
+        async fn test_link_does_not_follow_directory_symlink_out_of_prefix() {
+            for symlink_path in ["share/esc", "share"] {
+                for sync in [false, true] {
+                    let env = Environment::new();
+                    let link = env.symlink_in_prefix(symlink_path, &env.outside);
+                    let package = TestPackage::with_file(
+                        env.root.path(),
+                        "share/esc/.bashrc",
+                        "share/esc/.bashrc",
+                    );
+
+                    match package
+                        .link(&env.prefix, &InstallDriver::default(), sync)
+                        .await
+                    {
+                        Err(InstallError::FailedToCreateDirectory(path, _)) => {
+                            assert_eq!(path, link);
+                        }
+                        result => panic!(
+                            "symlink at '{symlink_path}' (sync: {sync}) resulted in {result:?}"
+                        ),
+                    }
+                    env.assert_outside_untouched();
+                }
+            }
+        }
+
+        /// The clobber registry knows that the first package owns `share/esc`,
+        /// but on a case-insensitive file system `share/ESC` is the same symlink.
+        #[tokio::test]
+        async fn test_link_does_not_follow_symlink_of_other_package_with_different_case() {
+            for sync in [false, true] {
+                let env = Environment::new();
+                if !env.prefix.path().join("CONDA-META").exists() {
+                    // The file system is case-sensitive.
+                    return;
+                }
+                let driver = InstallDriver::default();
+
+                let first = TestPackage::new(
+                    env.root.path(),
+                    "first",
+                    &[("share/esc", PathType::SoftLink)],
+                );
+                fs_err::create_dir(first.dir.join("share")).unwrap();
+                symlink(&env.outside, first.dir.join("share/esc")).unwrap();
+                first.link(&env.prefix, &driver, sync).await.unwrap();
+
+                let second = TestPackage::new(
+                    env.root.path(),
+                    "second",
+                    &[("share/ESC/.bashrc", PathType::HardLink)],
+                );
+                fs_err::create_dir_all(second.dir.join("share/ESC")).unwrap();
+                fs_err::write(second.dir.join("share/ESC/.bashrc"), TestPackage::CONTENT).unwrap();
+
+                let result = second.link(&env.prefix, &driver, sync).await;
+                assert!(
+                    matches!(result, Err(InstallError::FailedToCreateDirectory(..))),
+                    "sync: {sync} resulted in {result:?}"
+                );
+                env.assert_outside_untouched();
+            }
+        }
+
+        /// A symlink to a directory that does not exist is not a place to
+        /// create that directory.
+        #[tokio::test]
+        async fn test_link_does_not_follow_dangling_directory_symlink() {
+            for sync in [false, true] {
+                let env = Environment::new();
+                let missing = env.root.path().join("missing");
+                env.symlink_in_prefix("share/esc", &missing);
+                let package = TestPackage::with_file(
+                    env.root.path(),
+                    "share/esc/.bashrc",
+                    "share/esc/.bashrc",
+                );
+
+                let result = package
+                    .link(&env.prefix, &InstallDriver::default(), sync)
+                    .await;
+                assert!(
+                    matches!(result, Err(InstallError::FailedToCreateDirectory(..))),
+                    "sync: {sync} resulted in {result:?}"
+                );
+                assert!(!missing.exists());
+                env.assert_outside_untouched();
+            }
+        }
+
+        /// Symlinks that stay inside the prefix keep working: `lib64 -> lib`,
+        /// and a prefix that is itself reached through a symlink.
+        #[tokio::test]
+        async fn test_link_follows_directory_symlink_inside_prefix() {
+            for sync in [false, true] {
+                let root = tempdir().unwrap();
+                let real_prefix = root.path().join("real-prefix");
+                fs_err::create_dir_all(real_prefix.join("lib")).unwrap();
+                symlink(&real_prefix, root.path().join("prefix")).unwrap();
+                let prefix = Prefix::create(root.path().join("prefix")).unwrap();
+                symlink("lib", prefix.path().join("lib64")).unwrap();
+                let package =
+                    TestPackage::with_file(root.path(), "lib64/sub/file", "lib64/sub/file");
+
+                package
+                    .link(&prefix, &InstallDriver::default(), sync)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    fs_err::read_to_string(real_prefix.join("lib/sub/file")).unwrap(),
+                    TestPackage::CONTENT
+                );
+            }
+        }
+
+        /// Copying a file must replace a symlink at the destination, not write
+        /// to the file that the symlink points to. The same goes for a file in
+        /// which the prefix is replaced, which is written and not copied.
+        #[tokio::test]
+        async fn test_copy_replaces_symlink_at_destination() {
+            for prefix_placeholder in [false, true] {
+                for sync in [false, true] {
+                    let env = Environment::new();
+                    let destination =
+                        env.symlink_in_prefix("share/file", env.outside.join(".bashrc"));
+                    let mut package =
+                        TestPackage::with_file(env.root.path(), "share/file", "share/file");
+                    package.options.allow_hard_links = Some(false);
+                    package.options.allow_ref_links = Some(false);
+                    if prefix_placeholder {
+                        let paths_json = package.options.paths_json.as_mut().unwrap();
+                        paths_json.paths[0].prefix_placeholder = Some(PrefixPlaceholder {
+                            file_mode: FileMode::Text,
+                            placeholder: "/placeholder".to_string(),
+                            experimental_offsets: None,
+                        });
+                    }
+
+                    package
+                        .link(&env.prefix, &InstallDriver::default(), sync)
+                        .await
+                        .unwrap();
+                    assert!(destination.symlink_metadata().unwrap().is_file());
+                    assert_eq!(
+                        fs_err::read_to_string(&destination).unwrap(),
+                        TestPackage::CONTENT
+                    );
+                    env.assert_outside_untouched();
+                }
+            }
+        }
+
+        /// The entry points of a noarch python package are not in `paths.json`,
+        /// and so the clobber registry does not see them.
+        #[tokio::test]
+        async fn test_entry_point_does_not_follow_symlink_out_of_prefix() {
+            for symlink_is_directory in [false, true] {
+                for sync in [false, true] {
+                    let env = Environment::new();
+                    if symlink_is_directory {
+                        env.symlink_in_prefix("bin", &env.outside);
+                    } else {
+                        env.symlink_in_prefix("bin/tool", env.outside.join(".bashrc"));
+                    }
+
+                    let mut package = TestPackage::new(env.root.path(), "pkg", &[]);
+                    package.options.index_json = Some(
+                        serde_json::from_value(serde_json::json!({
+                            "name": "pkg", "version": "1.0.0", "build": "0", "build_number": 0,
+                            "noarch": "python",
+                        }))
+                        .unwrap(),
+                    );
+                    let link_json: LinkJson = serde_json::from_value(serde_json::json!({
+                        "noarch": {"type": "python", "entry_points": ["tool = module:function"]},
+                        "package_metadata_version": 1,
+                    }))
+                    .unwrap();
+                    package.options.link_json = Some(Some(link_json));
+                    package.options.platform = Some(Subdir::Linux64);
+                    package.options.python_info = Some(
+                        PythonInfo::from_version(
+                            &Version::from_str("3.13.0").unwrap(),
+                            None,
+                            Subdir::Linux64,
+                        )
+                        .unwrap(),
+                    );
+
+                    let result = package
+                        .link(&env.prefix, &InstallDriver::default(), sync)
+                        .await;
+                    if symlink_is_directory {
+                        assert!(
+                            matches!(result, Err(InstallError::FailedToCreatePythonEntryPoint(_))),
+                            "sync: {sync} resulted in {result:?}"
+                        );
+                    } else {
+                        result.unwrap();
+                        let tool = env.prefix.path().join("bin/tool");
+                        assert!(tool.symlink_metadata().unwrap().is_file());
+                    }
+                    env.assert_outside_untouched();
+                }
+            }
+        }
     }
 }

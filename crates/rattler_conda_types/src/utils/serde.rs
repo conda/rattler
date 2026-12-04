@@ -11,6 +11,8 @@ use std::{
 };
 use url::Url;
 
+use super::path::is_unsafe_package_path;
+
 /// A helper struct that serializes Paths in a normalized way.
 /// - Path separators of the current platform are written as forward-slashes.
 ///   On Windows this turns `\` into `/`; on Unix a `\` is an ordinary
@@ -41,6 +43,45 @@ impl<'de> DeserializeAs<'de, PathBuf> for NormalizedPath {
         D: Deserializer<'de>,
     {
         PathBuf::deserialize(deserializer)
+    }
+}
+
+/// Like [`NormalizedPath`], for a path inside a package such as the `_path` of
+/// a `paths.json` entry. A path that is not a plain relative path (see
+/// [`is_unsafe_package_path`]) is refused when deserializing and when
+/// serializing, because it could be linked outside of the prefix.
+pub(crate) struct NormalizedPackagePath;
+
+fn package_path_error(path: &Path) -> String {
+    format!(
+        "path '{}' is empty, absolute or contains a '.' or '..' component, which is not allowed for a path inside a package",
+        path.display()
+    )
+}
+
+impl<P: AsRef<Path>> SerializeAs<P> for NormalizedPackagePath {
+    fn serialize_as<S>(source: &P, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let path = source.as_ref();
+        if is_unsafe_package_path(&path.to_string_lossy()) {
+            return Err(S::Error::custom(package_path_error(path)));
+        }
+        NormalizedPath::serialize_as(source, serializer)
+    }
+}
+
+impl<'de> DeserializeAs<'de, PathBuf> for NormalizedPackagePath {
+    fn deserialize_as<D>(deserializer: D) -> Result<PathBuf, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let path = PathBuf::deserialize(deserializer)?;
+        if is_unsafe_package_path(&path.to_string_lossy()) {
+            return Err(D::Error::custom(package_path_error(&path)));
+        }
+        Ok(path)
     }
 }
 
