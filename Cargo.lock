@@ -5203,6 +5203,7 @@ dependencies = [
  "insta",
  "itertools 0.15.0",
  "jiff 1.1.0",
+ "libc",
  "memchr",
  "memmap2",
  "mockito",
