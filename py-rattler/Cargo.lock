@@ -4323,6 +4323,7 @@ name = "rattler_menuinst"
 version = "0.5.3"
 dependencies = [
  "configparser",
+ "dbus",
  "dirs",
  "fs-err",
  "hex",
