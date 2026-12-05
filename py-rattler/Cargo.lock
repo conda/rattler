@@ -4247,7 +4247,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.12"
+version = "0.34.13"
 dependencies = [
  "ahash",
  "anyhow",
