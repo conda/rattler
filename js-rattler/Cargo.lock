@@ -2539,8 +2539,7 @@ dependencies = [
 [[package]]
 name = "resolvo"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b43898f8e970835b603bda424b27fb3b673fe5efb196b7c1bb094c06f061cfa4"
+source = "git+https://github.com/prefix-dev/resolvo?branch=better-unsat-messages#596bcecefe2cd379f5602678310fbf59e4f80206"
 dependencies = [
  "ahash",
  "elsa",

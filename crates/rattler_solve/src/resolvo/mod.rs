@@ -813,6 +813,25 @@ fn is_in_requested_channel(
     }
 }
 
+/// Splits the sorted `versions` into runs that are consecutive in the sorted
+/// `all_versions`. A version missing from `all_versions` forms its own run.
+fn version_runs<'v>(
+    all_versions: &[&rattler_conda_types::Version],
+    versions: &[&'v rattler_conda_types::Version],
+) -> Vec<Vec<&'v rattler_conda_types::Version>> {
+    let mut runs: Vec<Vec<&rattler_conda_types::Version>> = Vec::new();
+    let mut previous_index = None;
+    for &version in versions {
+        let index = all_versions.binary_search(&version).ok();
+        match (runs.last_mut(), previous_index, index) {
+            (Some(run), Some(previous), Some(index)) if index == previous + 1 => run.push(version),
+            _ => runs.push(vec![version]),
+        }
+        previous_index = index;
+    }
+    runs
+}
+
 /// The reason why the solver was cancelled
 pub enum CancelReason {
     /// The solver was cancelled because the timeout was reached
@@ -861,26 +880,96 @@ impl Interner for CondaDependencyProvider<'_> {
             .dedup()
             .collect::<Vec<_>>();
 
+        // Collapse runs of consecutive versions into ranges, `2.1 | 2.2 | 2.3`
+        // into `>=2.1,<=2.3`. A run only spans versions that are all in the
+        // set, so the range never covers a candidate that is not meant.
+        let all_versions = self
+            .records
+            .get(&self.solvable_name(solvables[0]))
+            .into_iter()
+            .flat_map(|candidates| candidates.candidates.iter())
+            .filter_map(|&id| self.pool.resolve_solvable(id).record.version())
+            .sorted()
+            .dedup()
+            .collect::<Vec<_>>();
+        let segments = version_runs(&all_versions, &versions)
+            .into_iter()
+            .flat_map(|run| match run.as_slice() {
+                [first, _, .., last] => vec![format!(">={first},<={last}")],
+                run => run.iter().map(ToString::to_string).collect(),
+            })
+            .collect::<Vec<_>>();
+
         // Abbreviate long lists with an ellipsis so a package with many versions
         // does not flood the error message, similar to micromamba.
-        let versions = if versions.len() > HEAD + TAIL + 1 {
-            versions[..HEAD]
+        let versions = if segments.len() > HEAD + TAIL + 1 {
+            segments[..HEAD]
                 .iter()
-                .map(ToString::to_string)
-                .chain(std::iter::once("...".to_string()))
-                .chain(
-                    versions[versions.len() - TAIL..]
-                        .iter()
-                        .map(ToString::to_string),
-                )
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(segments[segments.len() - TAIL..].iter().map(String::as_str))
                 .join(" | ")
         } else {
-            versions.iter().map(ToString::to_string).join(" | ")
+            segments.join(" | ")
         };
 
         let name = self.display_solvable_name(solvables[0]);
         let result = format!("{name} {versions}");
         result.trim_end().to_string()
+    }
+
+    fn display_merged_solvables_detailed(&self, solvables: &[SolvableId]) -> impl Display + '_ {
+        // Used when two candidate groups would otherwise print the same, such
+        // as `mpi 1.0` built for mpich and for openmpi: add the build strings.
+        const HEAD: usize = 2;
+        const TAIL: usize = 1;
+
+        if solvables.is_empty() {
+            return String::new();
+        }
+
+        let records = solvables
+            .iter()
+            .filter_map(|&id| match self.pool.resolve_solvable(id).record {
+                SolverPackageRecord::Record(rec) => Some(&rec.package_record),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if records.len() != solvables.len() {
+            return self.display_merged_solvables(solvables).to_string();
+        }
+
+        let single_version = records.iter().map(|r| &r.version).all_equal();
+        let entries = records
+            .iter()
+            .map(|r| (r.version.version(), r.build.as_str()))
+            .sorted()
+            .dedup()
+            .map(|(version, build)| {
+                if single_version {
+                    build.to_string()
+                } else {
+                    format!("{version} {build}")
+                }
+            })
+            .collect::<Vec<_>>();
+        let entries = if entries.len() > HEAD + TAIL + 1 {
+            entries[..HEAD]
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(entries[entries.len() - TAIL..].iter().map(String::as_str))
+                .join(" | ")
+        } else {
+            entries.join(" | ")
+        };
+
+        let name = self.display_solvable_name(solvables[0]);
+        if single_version {
+            format!("{name} {} {entries}", records[0].version)
+        } else {
+            format!("{name} {entries}")
+        }
     }
 
     fn display_name(&self, name: NameId) -> impl Display + '_ {
@@ -1430,5 +1519,43 @@ fn parse_condition(
             );
             pool.intern_condition(condition)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use rattler_conda_types::Version;
+
+    use super::version_runs;
+
+    fn versions(versions: &[&str]) -> Vec<Version> {
+        versions
+            .iter()
+            .map(|v| Version::from_str(v).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn version_runs_stop_at_gaps() {
+        let all = versions(&["1.0", "1.1", "1.2", "2.0", "2.1", "3.0"]);
+        // 2.0 is a candidate that is not in the set, so it splits the run.
+        let set = versions(&["1.0", "1.1", "1.2", "2.1", "3.0", "4.0"]);
+        let all = all.iter().collect::<Vec<_>>();
+        let set = set.iter().collect::<Vec<_>>();
+        let runs = version_runs(&all, &set)
+            .into_iter()
+            .map(|run| run.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            runs,
+            vec![
+                vec!["1.0", "1.1", "1.2"],
+                vec!["2.1", "3.0"],
+                // Not a known candidate, so it is never merged into a range.
+                vec!["4.0"],
+            ]
+        );
     }
 }
