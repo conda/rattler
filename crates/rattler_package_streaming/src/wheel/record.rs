@@ -20,8 +20,7 @@ pub(super) fn for_cache(paths: &[PathsEntry], dist_info: &Path) -> Result<Vec<u8
         };
         let hash = entry
             .sha256
-            .map(|hash| format!("sha256={}", URL_SAFE_NO_PAD.encode(hash)))
-            .unwrap_or_default();
+            .map_or_default(|hash| format!("sha256={}", URL_SAFE_NO_PAD.encode(hash)));
         writer
             .serialize((relative, hash, entry.size_in_bytes))
             .map_err(io::Error::other)?;

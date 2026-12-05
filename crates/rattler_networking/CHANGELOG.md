@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_networking-v0.34.10...rattler_networking-v0.34.11) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_networking-v0.34.9...rattler_networking-v0.34.10) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_networking-v0.34.8...rattler_networking-v0.34.9) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_config
+
 ## [0.34.8](https://github.com/conda/rattler/compare/rattler_networking-v0.34.7...rattler_networking-v0.34.8) - 2026-11-06
 
 ### Other

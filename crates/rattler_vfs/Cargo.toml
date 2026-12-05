@@ -1,9 +1,8 @@
 [package]
 name = "rattler_vfs"
-version = "0.2.2"
+version = "0.2.6"
 description = "Serve conda environments as a virtual filesystem (FUSE, NFS, or ProjFS) directly from the package cache"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -14,7 +13,6 @@ anyhow = { workspace = true }
 hex = { workspace = true }
 libc = { workspace = true }
 thiserror = { workspace = true }
-memchr = { workspace = true }
 memmap2 = { workspace = true }
 rayon = { workspace = true }
 rattler = { workspace = true, default-features = false }

@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1](https://github.com/conda/rattler/compare/rattler_digest-v2.1.0...rattler_digest-v2.1.1) - 2026-12-02
+
+### Other
+
+- *(rattler_digest)* make serde deps optional ([#3238](https://github.com/conda/rattler/pull/3238))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
 ## [2.1.0](https://github.com/conda/rattler/compare/rattler_digest-v2.0.0...rattler_digest-v2.1.0) - 2026-10-05
 
 ### Added

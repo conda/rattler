@@ -3,22 +3,13 @@ name: JS bindings CI
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      # When we change pyproject.toml, we want to ensure that the maturin builds still work
-      - test-data/**
-      - crates/**
-      - Cargo.*
-
-      # When something in the bindings themselves changes
-      - "js-rattler/**/*"
-
-      # Or when this workflow changes
-      - ".github/workflows/js-bindings.yml"
+  # Pull requests run this through ci.yml.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: js-bindings-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -37,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           manifest-path: js-rattler/pixi.toml
 

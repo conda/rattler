@@ -1,12 +1,11 @@
 [package]
 exclude = ["tests/**", "**/snapshots/**"]
 name = "rattler_networking"
-version = "0.34.8"
+version = "0.34.11"
 edition.workspace = true
 authors = ["Wolf Vollprecht <w.vollprecht@gmail.com>"]
 description = "Authenticated requests in the conda ecosystem"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
