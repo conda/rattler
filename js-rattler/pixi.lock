@@ -34,8 +34,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/clang-23-23.1.7-default_h599d93d_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/clang-23.1.7-default_cfg_h11195c0_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/clang_impl_linux-64-23.1.7-default_h45257ec_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/compiler-rt-23.1.7-ha770c72_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/compiler-rt23-23.1.7-h7148c6a_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/compiler-rt-23.1.7-ha770c72_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/compiler-rt23-23.1.7-h7148c6a_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/gcc_impl_linux-64-16.2.0-h9891192_7.conda
       - conda: https://prefix.dev/conda-forge/linux-64/icu-79.1-py314hb486520_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/ld_impl_linux-64-2.46.1-bootstrap_ha15bf96_3.conda
@@ -44,13 +44,13 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/libbrotlidec-1.2.1-ha411449_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libbrotlienc-1.2.1-h018ffa1_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libclang-cpp23.1-23.1.7-default_h4751824_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/libcompiler-rt-23.1.7-h7148c6a_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/libcompiler-rt-23.1.7-h7148c6a_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libev-4.33-h280c20c_3.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_7.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libiconv-1.18-h0cb94f2_3.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libllvm23-23.1.7-h1f54d52_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/liblzma-5.8.3-hb03c661_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libnghttp2-1.71.0-hc5e5977_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libsanitizer-16.2.0-h3048135_7.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libsqlite-3.54.1-hf739112_1.conda
@@ -66,8 +66,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.1-hf19af3b_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-64-23.1.7-ha770c72_0.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_1.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-64-23.1.7-ha770c72_1.conda
       - conda: https://prefix.dev/conda-forge/noarch/kernel-headers_linux-64-4.18.0-he073ed8_9.conda
       - conda: https://prefix.dev/conda-forge/noarch/libgcc-devel_linux-64-16.2.0-he3ce08f_107.conda
       - conda: https://prefix.dev/conda-forge/noarch/libstdcxx-devel_linux-64-16.2.0-h86e191b_107.conda
@@ -83,8 +83,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-aarch64/clang-23-23.1.7-default_hd9ba2b8_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/clang-23.1.7-default_cfg_ha192195_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/clang_impl_linux-aarch64-23.1.7-default_haafbd01_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt-23.1.7-h8af1aa0_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt23-23.1.7-hde6636f_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt-23.1.7-h8af1aa0_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt23-23.1.7-hde6636f_1.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/gcc_impl_linux-aarch64-16.2.0-h5425ead_7.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/icu-79.1-py313h6ffeb17_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/ld_impl_linux-aarch64-2.46.1-bootstrap_h5389653_3.conda
@@ -93,13 +93,13 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libbrotlidec-1.2.1-h011f0d3_1.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libbrotlienc-1.2.1-hb247b97_1.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libclang-cpp23.1-23.1.7-default_heb20de4_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/libcompiler-rt-23.1.7-hde6636f_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/libcompiler-rt-23.1.7-hde6636f_1.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libev-4.33-h80f16a2_3.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_7.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_7.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libiconv-1.18-h1ea5142_3.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libllvm23-23.1.7-haeebe5a_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/liblzma-5.8.3-he30d5cf_1.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/liblzma-5.8.5-h5bc82ec_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libnghttp2-1.71.0-h0d23a54_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libsanitizer-16.2.0-h73cac2c_7.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libsqlite-3.54.1-hd30aa83_1.conda
@@ -115,8 +115,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.1-h328a733_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-aarch64-23.1.7-hde6636f_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-aarch64-23.1.7-h8af1aa0_0.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-aarch64-23.1.7-hde6636f_1.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-aarch64-23.1.7-h8af1aa0_1.conda
       - conda: https://prefix.dev/conda-forge/noarch/kernel-headers_linux-aarch64-4.18.0-h05a177a_9.conda
       - conda: https://prefix.dev/conda-forge/noarch/libgcc-devel_linux-aarch64-16.2.0-hc0c2482_107.conda
       - conda: https://prefix.dev/conda-forge/noarch/libstdcxx-devel_linux-aarch64-16.2.0-h082e5f6_107.conda
@@ -126,8 +126,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       osx-arm64:
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_osx-arm64-23.1.7-hf777676_0.conda
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_osx-arm64-23.1.7-hce30654_0.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_osx-arm64-23.1.7-hf777676_1.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt_osx-arm64-23.1.7-hce30654_1.conda
       - conda: https://prefix.dev/conda-forge/noarch/rust-std-aarch64-apple-darwin-1.100.1-h4899003_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/rust-std-wasm32-unknown-unknown-1.100.1-unix_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/c-ares-1.34.9-h74c22ad_0.conda
@@ -136,8 +136,8 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/clang-23-23.1.7-default_h920a4c1_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/clang-23.1.7-default_cfg_h1bc2699_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/clang_impl_osx-arm64-23.1.7-default_h4132f09_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt-23.1.7-hce30654_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt23-23.1.7-ha11b98b_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt-23.1.7-hce30654_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt23-23.1.7-ha11b98b_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/icu-79.1-py311h7f96da7_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/ld64-956.6-llvm23_1_hd841b0c_7.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/ld64_osx-arm64-956.6-llvm23_1_hc8058f9_7.conda
@@ -146,12 +146,12 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/libbrotlidec-1.2.1-h5295a6a_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libbrotlienc-1.2.1-h2ddc9cb_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libclang-cpp23.1-23.1.7-default_h4132f09_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/libcompiler-rt-23.1.7-ha11b98b_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/libcompiler-rt-23.1.7-ha11b98b_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libcxx-23.1.7-hc645fd0_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libev-4.33-h1a92334_3.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libiconv-1.18-he4c29f2_3.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libllvm23-23.1.7-hf2e99a3_0.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/liblzma-5.8.3-h8088a28_1.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libnghttp2-1.71.0-h29223de_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libsigtool-0.1.3-h98dc951_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libsqlite-3.54.1-h9f98c0b_1.conda
@@ -171,15 +171,15 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/wasm-pack-0.15.1-ha19a7bb_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
       win-64:
-      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_0.conda
+      - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_1.conda
       - conda: https://prefix.dev/conda-forge/noarch/rust-std-wasm32-unknown-unknown-1.100.1-win_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/rust-std-x86_64-pc-windows-msvc-1.100.1-h5a2a77e_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/clang-23-23.1.7-default_h552c0b6_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/clang-23.1.7-default_nocfg_h9154880_0.conda
-      - conda: https://prefix.dev/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/icu-79.1-h5112557_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/libiconv-1.18-hc1393d2_3.conda
-      - conda: https://prefix.dev/conda-forge/win-64/liblzma-5.8.3-hfd05255_1.conda
+      - conda: https://prefix.dev/conda-forge/win-64/liblzma-5.8.5-h6590445_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/libxml2-16-2.15.4-hff74698_2.conda
       - conda: https://prefix.dev/conda-forge/win-64/libxml2-2.15.4-hf08daa0_2.conda
       - conda: https://prefix.dev/conda-forge/win-64/libzlib-1.3.2-h6590445_4.conda
@@ -300,32 +300,30 @@ packages:
   run_exports: {}
   size: 33671
   timestamp: 1796260102067
-- conda: https://prefix.dev/conda-forge/linux-64/compiler-rt-23.1.7-ha770c72_0.conda
-  sha256: f6f077f788838496edfa4cb8f358084268680fc98b7b73f71276e3789bade9ae
-  md5: e6b0500ddb5134bf1f4fcaeb5080afb2
+- conda: https://prefix.dev/conda-forge/linux-64/compiler-rt-23.1.7-ha770c72_1.conda
+  sha256: 5e47be36ae6ab3de22d3df1897c7bf986a49320b17ad389662c4144cc9c59b85
+  md5: 81a46824672e4b23efbb72c6023fe1d1
   depends:
-  - compiler-rt23 23.1.7 h7148c6a_0
-  - libcompiler-rt 23.1.7 h7148c6a_0
+  - compiler-rt23 23.1.7 h7148c6a_1
+  - libcompiler-rt 23.1.7 h7148c6a_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16776
-  timestamp: 1796203964859
-- conda: https://prefix.dev/conda-forge/linux-64/compiler-rt23-23.1.7-h7148c6a_0.conda
-  sha256: 4e667fb7483733a3fa4e11e1f6c1c11eac96e7c1ac9ac656e7c892a588b02db5
-  md5: 17cd5a61e89579ef6598905faa932b76
+  size: 16754
+  timestamp: 1796421861438
+- conda: https://prefix.dev/conda-forge/linux-64/compiler-rt23-23.1.7-h7148c6a_1.conda
+  sha256: 27c500e88e51c06eb1c37cd1f298948d1577668cb2b595c7ffbe3a4fa839023e
+  md5: d671d567192ea21903f36c0092f958b2
   depends:
   - __glibc >=2.17,<3.0.a0
   - compiler-rt23_linux-64 23.1.7.*
   - libgcc >=15
   - libstdcxx >=15
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 116942
-  timestamp: 1796203963579
+  size: 116097
+  timestamp: 1796421860337
 - conda: https://prefix.dev/conda-forge/linux-64/gcc_impl_linux-64-16.2.0-h9891192_7.conda
   sha256: 14acaa661e4c4ef6c65606612b8b08f8f079c6a9e6da3ffcb77056685c675651
   md5: f548b09900fed2701931f8cf925d8b9b
@@ -446,9 +444,9 @@ packages:
     - libclang-cpp23.1 >=23.1.7,<23.2.0a0
   size: 25345251
   timestamp: 1796260102067
-- conda: https://prefix.dev/conda-forge/linux-64/libcompiler-rt-23.1.7-h7148c6a_0.conda
-  sha256: fb71ded400c211566569bf2c86de91869bf91378548f40444763d1a30840391e
-  md5: 8362eea5bb36b90ca0ed2843d5b0a0ba
+- conda: https://prefix.dev/conda-forge/linux-64/libcompiler-rt-23.1.7-h7148c6a_1.conda
+  sha256: 08c52b19b88f7e65153cd55cd795636f5aaf51787e9f87d9d108a63f134a8784
+  md5: 51ec18ab40eaaad5c773325abf42733e
   depends:
   - __glibc >=2.17,<3.0.a0
   - libgcc >=15
@@ -456,12 +454,11 @@ packages:
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports:
     weak:
     - libcompiler-rt >=23.1.7
-  size: 10604311
-  timestamp: 1796203945147
+  size: 10683579
+  timestamp: 1796421842157
 - conda: https://prefix.dev/conda-forge/linux-64/libev-4.33-h280c20c_3.conda
   sha256: e4418f68d01a6307c4431b585c71b584f40189877364e542ee87deb777f5e85b
   md5: 7bc31538d6e3fb349e897353969237ec
@@ -531,20 +528,20 @@ packages:
     - libllvm23 >=23.1.7,<23.2.0a0
   size: 45089326
   timestamp: 1796195780288
-- conda: https://prefix.dev/conda-forge/linux-64/liblzma-5.8.3-hb03c661_1.conda
-  sha256: 9787df8c22a59c9a70d3e5a10db9ad663485e75e9ccc3f09bd092cb7b95e0dab
-  md5: 1390b7c5ac0b1d8e447bc5efa6d3c8c2
+- conda: https://prefix.dev/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda
+  sha256: 1c8eed71afb44eb91bb021853327bf9ae32d42087cb099a2af129000b1cebabb
+  md5: 80a9f8c93cdc9aa695506875239d04b7
   depends:
   - __glibc >=2.17,<3.0.a0
-  - libgcc >=14
+  - libgcc >=15
   constrains:
-  - xz 5.8.3.*
+  - xz 5.8.5.*
   license: 0BSD
   run_exports:
     weak:
-    - liblzma >=5.8.3,<6.0a0
-  size: 112995
-  timestamp: 1786348617826
+    - liblzma >=5.8.5,<6.0a0
+  size: 115804
+  timestamp: 1796411095650
 - conda: https://prefix.dev/conda-forge/linux-64/libnghttp2-1.71.0-hc5e5977_0.conda
   sha256: a4386712ad6d5bc18943b198407c39e2f8ae2fa9c6418bb37bba96f1d382f109
   md5: 726df214814a8b06135a6a674bc54589
@@ -869,31 +866,29 @@ packages:
   run_exports: {}
   size: 33448
   timestamp: 1796259978272
-- conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt-23.1.7-h8af1aa0_0.conda
-  sha256: d41742a8242f4eb42f7359d146b9bc6b69040583200bf5c9b0d8f3ed1af6fd4c
-  md5: 2f148d5ffdf7e9652b59befb57f164cc
+- conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt-23.1.7-h8af1aa0_1.conda
+  sha256: c2ab541462ee3d45e13c7f1349a02af21835d613db1af3cfd8428b69ff18945b
+  md5: d879ef248cef0159c87a2ada2a0d45d8
   depends:
-  - compiler-rt23 23.1.7 hde6636f_0
-  - libcompiler-rt 23.1.7 hde6636f_0
+  - compiler-rt23 23.1.7 hde6636f_1
+  - libcompiler-rt 23.1.7 hde6636f_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16773
-  timestamp: 1796203801309
-- conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt23-23.1.7-hde6636f_0.conda
-  sha256: 4c579687b0b4d6b83131daa10230c5d28dd08c7d71496cea4df59f9459a74ecb
-  md5: db7ba1617ed96162f8afa16c38d3e351
+  size: 16638
+  timestamp: 1796421777244
+- conda: https://prefix.dev/conda-forge/linux-aarch64/compiler-rt23-23.1.7-hde6636f_1.conda
+  sha256: b3c193084920c94694c5668c271ea96e6c467fcd58d0c17d9ec4aa58209b8299
+  md5: b69e166fd3fd69114eac2f2bb85a3ee8
   depends:
   - compiler-rt23_linux-aarch64 23.1.7.*
   - libgcc >=15
   - libstdcxx >=15
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 116670
-  timestamp: 1796203800319
+  size: 115949
+  timestamp: 1796421776203
 - conda: https://prefix.dev/conda-forge/linux-aarch64/gcc_impl_linux-aarch64-16.2.0-h5425ead_7.conda
   sha256: eaf481958a862ed63c66baa572753f3c3e2cd6e690fd5abd1cc3088fdde4a323
   md5: a776ce379abbde6656380f78f4767c9c
@@ -1006,21 +1001,20 @@ packages:
     - libclang-cpp23.1 >=23.1.7,<23.2.0a0
   size: 25745676
   timestamp: 1796259978272
-- conda: https://prefix.dev/conda-forge/linux-aarch64/libcompiler-rt-23.1.7-hde6636f_0.conda
-  sha256: 19356f9124d47c17e05054dd146304b6fe914348be9477741a1174ea47cf4c05
-  md5: 6efcdeb715b4605adb31c7a94d9f31ae
+- conda: https://prefix.dev/conda-forge/linux-aarch64/libcompiler-rt-23.1.7-hde6636f_1.conda
+  sha256: 909302e1d4f3ca6e13631dfef7ba59bf140bf9a662cfd16c53fd56c980769c9f
+  md5: ff322894dbfe5029f899700210ff7627
   depends:
   - libgcc >=15
   - libstdcxx >=15
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports:
     weak:
     - libcompiler-rt >=23.1.7
-  size: 8038871
-  timestamp: 1796203789393
+  size: 7916551
+  timestamp: 1796421764837
 - conda: https://prefix.dev/conda-forge/linux-aarch64/libev-4.33-h80f16a2_3.conda
   sha256: 4475f79a020e9ff2a5a0308c48cb2970a25d55c3dd724a97ab28bfac3be6cd49
   md5: f679b30a53d410d0b5ae0cb8f5b7397e
@@ -1084,19 +1078,19 @@ packages:
     - libllvm23 >=23.1.7,<23.2.0a0
   size: 45838987
   timestamp: 1796195519842
-- conda: https://prefix.dev/conda-forge/linux-aarch64/liblzma-5.8.3-he30d5cf_1.conda
-  sha256: f760669fd1cea27f689f411c0d5488e26ce50e382c9b63e4ad348f959850124a
-  md5: e0e6411a60d00186eec7c73f4118ab67
+- conda: https://prefix.dev/conda-forge/linux-aarch64/liblzma-5.8.5-h5bc82ec_0.conda
+  sha256: f7514ec0062c4515e503084d4bfdc9ce0e4d53ba12b2e4321ee7e700f70d4dcb
+  md5: 92672943073ed8b6645375dae2f592ac
   depends:
-  - libgcc >=14
+  - libgcc >=15
   constrains:
-  - xz 5.8.3.*
+  - xz 5.8.5.*
   license: 0BSD
   run_exports:
     weak:
-    - liblzma >=5.8.3,<6.0a0
-  size: 125578
-  timestamp: 1786348561649
+    - liblzma >=5.8.5,<6.0a0
+  size: 131829
+  timestamp: 1796411084879
 - conda: https://prefix.dev/conda-forge/linux-aarch64/libnghttp2-1.71.0-h0d23a54_0.conda
   sha256: 27b87291a76284071088204f8d48023cceea870e9e566eee4d1cddd7b08c4a93
   md5: 80bc82c1aec28c05587337bd0532de73
@@ -1313,82 +1307,75 @@ packages:
   run_exports: {}
   size: 123617
   timestamp: 1795239311426
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_0.conda
-  sha256: c0e7fbf9ba5bdda7cf8000a31483aab92d640591afeef2417da40aa775d5c677
-  md5: 59c6907dd6d31548212913050494f3a9
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_1.conda
+  sha256: 2bf144ee2a957b04bd48de42fd56b6731e4f04f96f758b459a4dcf2203eab520
+  md5: 254c983c3d5345e9ffcec05b732cf1d1
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 48105037
-  timestamp: 1796203878968
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-aarch64-23.1.7-hde6636f_0.conda
-  sha256: 88bba2bced3381199a1d2977320f4596864319812ba0444d50967f14e5a6e396
-  md5: d5492b5f20fc714c46517038f38049c6
+  size: 51071755
+  timestamp: 1796421767277
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-aarch64-23.1.7-hde6636f_1.conda
+  sha256: 609498b70dabcc2df15e0f861c64bead0b9d8e62e8794d94f3ed4730a801dbf4
+  md5: f4de59d25feb8fbd5fd6d46f7f125207
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 33886752
-  timestamp: 1796203711511
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_osx-arm64-23.1.7-hf777676_0.conda
-  sha256: 3902be2117d881dd20910804521c0bd0469dfe9c039966a161ff04badac377db
-  md5: c59250cbddbbbdab023843a230f391b8
+  size: 36553314
+  timestamp: 1796421679871
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_osx-arm64-23.1.7-hf777676_1.conda
+  sha256: 7a584c49351a700b0472493f0063edeaefaff1975e3ca3e92287db4c26451083
+  md5: 7c6c6a291c895a3729fd0845c1fe598c
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 10799207
-  timestamp: 1796203693557
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_0.conda
-  sha256: 1ac3354d991bed248bb523513220045d07b70f89623e22db20c088c39bc92315
-  md5: 8d45b74a3c8fcaad20863cb68268de2b
+  size: 10943916
+  timestamp: 1796421638530
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_1.conda
+  sha256: ce88cff5abd822fc7a23c0c50f255886d7d81678bad4693fc90f1b54d14560ad
+  md5: 8f782479738e0aaacbb558fec2748de3
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 3976568
-  timestamp: 1796204122546
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-64-23.1.7-ha770c72_0.conda
-  sha256: bdd0395033e20a3613d4ecb6d15146aaff80bff6b5581192af219106fcd51570
-  md5: 43c344514aa50e88f53e723eb160f358
+  size: 3575441
+  timestamp: 1796422048282
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-64-23.1.7-ha770c72_1.conda
+  sha256: 06c2a60f3474812965c3f6bfe86fa4cf96dc8fc21ba3975b7fd90e104f7795ba
+  md5: dc29568f4bc85f3fc4c7c68830fc58a3
   depends:
-  - compiler-rt23_linux-64 23.1.7 h0e38de2_0
+  - compiler-rt23_linux-64 23.1.7 h0e38de2_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16809
-  timestamp: 1796203964516
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-aarch64-23.1.7-h8af1aa0_0.conda
-  sha256: 7ae35177be9e3020d2f4a846ced007d490702a83b2bdfb14ed5de1be1f2dee3f
-  md5: 1d160ddb4a9e5b9e1bbbc8756527f7d4
+  size: 16775
+  timestamp: 1796421861143
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_linux-aarch64-23.1.7-h8af1aa0_1.conda
+  sha256: 0c11d017e50a5a00f025f188788d9668591ce33ab5d239bffb3f7e1fc7df3a20
+  md5: 6e295184f7ae3eebd102d3be295568de
   depends:
-  - compiler-rt23_linux-aarch64 23.1.7 hde6636f_0
+  - compiler-rt23_linux-aarch64 23.1.7 hde6636f_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16835
-  timestamp: 1796203801032
-- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_osx-arm64-23.1.7-hce30654_0.conda
-  sha256: 67d9cfb7d9efbdbf317123cda62b1e658f2283f437049a66e9f756f054658a27
-  md5: 34ca5ab4aed482e8064b5a538f301527
+  size: 16687
+  timestamp: 1796421776959
+- conda: https://prefix.dev/conda-forge/noarch/compiler-rt_osx-arm64-23.1.7-hce30654_1.conda
+  sha256: 2f982b26c4fb57a3c152b9f66aa5836698244b286d27147a94b77b66997026e8
+  md5: c9d5d8eb37af151fdb1f531f1399e442
   depends:
-  - compiler-rt23_osx-arm64 23.1.7 hf777676_0
+  - compiler-rt23_osx-arm64 23.1.7 hf777676_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16614
-  timestamp: 1796203717965
+  size: 16713
+  timestamp: 1796421658433
 - conda: https://prefix.dev/conda-forge/noarch/kernel-headers_linux-64-4.18.0-he073ed8_9.conda
   sha256: 41557eeadf641de6aeae49486cef30d02a6912d8da98585d687894afd65b356a
   md5: 86d9cba083cd041bfbf242a01a7a1999
@@ -1646,30 +1633,28 @@ packages:
   run_exports: {}
   size: 31736
   timestamp: 1796259958766
-- conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt-23.1.7-hce30654_0.conda
-  sha256: f8686ea7f5884a13b95a80308d65ddca70ccce0a16cbb2c50b49c6cd2b043865
-  md5: bde2f829ec75cc6e2398d6be0fe02fb4
+- conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt-23.1.7-hce30654_1.conda
+  sha256: 3958e134fbe58ea9e65e350c839a4ba8c0cbaa849d7e5d4db4f7da38fe1c94f4
+  md5: 6842189a55562f4814c1ce20732e8363
   depends:
-  - compiler-rt23 23.1.7 ha11b98b_0
-  - libcompiler-rt 23.1.7 ha11b98b_0
+  - compiler-rt23 23.1.7 ha11b98b_1
+  - libcompiler-rt 23.1.7 ha11b98b_1
   constrains:
   - clang 23.1.7
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 16404
-  timestamp: 1796203718371
-- conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt23-23.1.7-ha11b98b_0.conda
-  sha256: 095d712589dbcb6558adc5a01deba37be849d027d6759e6720fd1a4c3b1188df
-  md5: 83eec6dae05fcfc1721efac0a6dd55d0
+  size: 16524
+  timestamp: 1796421659807
+- conda: https://prefix.dev/conda-forge/osx-arm64/compiler-rt23-23.1.7-ha11b98b_1.conda
+  sha256: e3e3bb48ebc846ed599ea38dd3a669d98e8e0198ebbc27705c483f646546ec78
+  md5: 25fb052aeb35711eff7739f3e22f8c08
   depends:
   - __osx >=11.0
   - compiler-rt23_osx-arm64 23.1.7.*
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 100938
-  timestamp: 1796203715528
+  size: 100661
+  timestamp: 1796421657813
 - conda: https://prefix.dev/conda-forge/osx-arm64/icu-79.1-py311h7f96da7_0.conda
   sha256: 45c4961b3bdf4e95b9f37f69fe9531449789a3737dc4006b8e582747c6c2dc09
   md5: 401fd0e9c5a5dad761b9088dd437a0b2
@@ -1787,20 +1772,19 @@ packages:
     - libclang-cpp23.1 >=23.1.7,<23.2.0a0
   size: 16603300
   timestamp: 1796259958766
-- conda: https://prefix.dev/conda-forge/osx-arm64/libcompiler-rt-23.1.7-ha11b98b_0.conda
-  sha256: f587e026b648b0c13b99e1e6a02ac5920eb72b46cf37a90b771426e91bd19eef
-  md5: 7df01e2a34d227569f13a685b2b5c6b9
+- conda: https://prefix.dev/conda-forge/osx-arm64/libcompiler-rt-23.1.7-ha11b98b_1.conda
+  sha256: d4c76ac1f0a83fd55e40480c31056f448712ffd069c86b507d640429f79a3d81
+  md5: 89c049623f16bee22dbf3be7c8b5f14c
   depends:
   - __osx >=11.0
   constrains:
   - compiler-rt >=9.0.1
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports:
     weak:
     - libcompiler-rt >=23.1.7
-  size: 1386194
-  timestamp: 1796203711469
+  size: 1386663
+  timestamp: 1796421654240
 - conda: https://prefix.dev/conda-forge/osx-arm64/libcxx-23.1.7-hc645fd0_0.conda
   sha256: 16f8f5fff8f2c67b46309dff79388bcb0967790dca51204cf4e862bad80e0964
   md5: 029d26f5a8cf8145023fd2cdb4336726
@@ -1851,19 +1835,19 @@ packages:
     - libllvm23 >=23.1.7,<23.2.0a0
   size: 31517652
   timestamp: 1796190492561
-- conda: https://prefix.dev/conda-forge/osx-arm64/liblzma-5.8.3-h8088a28_1.conda
-  sha256: 23d0630046a3e8b164d8f80f2b74ed2605af2e7050ab9913018056402fae4311
-  md5: 8ab10323068b107661a4b9a4af84f3b5
+- conda: https://prefix.dev/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda
+  sha256: f56c8d1f6e7ec1bc37642a5c9d00f161320130f0f496d9a552d8b4d3a548d601
+  md5: 8c0ec74b1204ba098ca729b0aa8e7130
   depends:
   - __osx >=11.0
   constrains:
-  - xz 5.8.3.*
+  - xz 5.8.5.*
   license: 0BSD
   run_exports:
     weak:
-    - liblzma >=5.8.3,<6.0a0
-  size: 91720
-  timestamp: 1786348695846
+    - liblzma >=5.8.5,<6.0a0
+  size: 93368
+  timestamp: 1796411097976
 - conda: https://prefix.dev/conda-forge/osx-arm64/libnghttp2-1.71.0-h29223de_0.conda
   sha256: d533256cdb91c676b106728e8437a5d96e9c02dc6a99b948f1b04b04a92620c2
   md5: a8f77fc66cd70f2c883764a318fa2f26
@@ -2152,19 +2136,18 @@ packages:
   run_exports: {}
   size: 138939034
   timestamp: 1796259906448
-- conda: https://prefix.dev/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_0.conda
-  sha256: ff2bc953fd8b058e47331c95f7e77de9952f6dca437bee767d2bb3261653cbd4
-  md5: f17d6dfd6f4bd1220f6c2c64943d2a4b
+- conda: https://prefix.dev/conda-forge/win-64/compiler-rt23-23.1.7-ha52be66_1.conda
+  sha256: 24a19ace8b98f46c5513a4a86977f6dc418725f5a54089c556b3e64196b6fbc2
+  md5: e7edc7204495e70fe0feb6603d72ab81
   depends:
   - compiler-rt23_win-64 23.1.7.*
   - ucrt >=10.0.20348.0
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35211
   license: Apache-2.0 WITH LLVM-exception
-  license_family: APACHE
   run_exports: {}
-  size: 4141753
-  timestamp: 1796204136504
+  size: 3762079
+  timestamp: 1796422065379
 - conda: https://prefix.dev/conda-forge/win-64/icu-79.1-h5112557_0.conda
   sha256: f5ffc5548ff51e7fb8949eca909b919ff465401f8d8a79f5fec1d11f9d27b832
   md5: 43d97d03202776ff8cc7019ee3a90179
@@ -2192,21 +2175,21 @@ packages:
     - libiconv >=1.18,<2.0a0
   size: 694899
   timestamp: 1787033851701
-- conda: https://prefix.dev/conda-forge/win-64/liblzma-5.8.3-hfd05255_1.conda
-  sha256: d36c4a1e1f80fd08e18a407e03622ff2f34dfdd022da6488ad19603dea19e6d5
-  md5: 880a0c8549479b198af21ba5dc49b109
+- conda: https://prefix.dev/conda-forge/win-64/liblzma-5.8.5-h6590445_0.conda
+  sha256: c8704a72b5f515d1d952fcc0b9ded8c1b525b67443dd3968c7b382aecede0345
+  md5: 6aa73ade8279a17e3dd962f45da03bc5
   depends:
   - ucrt >=10.0.20348.0
   - vc >=14.3,<15
-  - vc14_runtime >=14.44.35208
+  - vc14_runtime >=14.44.35211
   constrains:
-  - xz 5.8.3.*
+  - xz 5.8.5.*
   license: 0BSD
   run_exports:
     weak:
-    - liblzma >=5.8.3,<6.0a0
-  size: 105809
-  timestamp: 1786348717883
+    - liblzma >=5.8.5,<6.0a0
+  size: 105727
+  timestamp: 1796411126671
 - conda: https://prefix.dev/conda-forge/win-64/libxml2-16-2.15.4-hff74698_2.conda
   sha256: 644c4dacc70fdeba91fb073789d9efbcdb2442d389c0489764f0dede226a8849
   md5: a461fbcddf1402c4329c068c92fd5c1b
