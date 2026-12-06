@@ -186,8 +186,17 @@ impl AuthenticationStorage {
             }
         }
 
+        self.get_fresh(host)
+    }
+
+    /// Retrieve the latest authentication information for `host`, bypassing the
+    /// in-memory cache and refreshing backend caches where supported.
+    pub(crate) fn get_fresh(
+        &self,
+        host: &str,
+    ) -> Result<Option<Authentication>, AuthenticationStorageError> {
         for backend in &self.backends {
-            match backend.get(host) {
+            match backend.get_fresh(host) {
                 Ok(Some(auth)) => {
                     let mut cache = self.cache.lock().unwrap();
                     cache.insert(host.to_string(), Some(auth.clone()));
@@ -217,6 +226,22 @@ impl AuthenticationStorage {
         cache.insert(host.to_string(), None);
 
         Ok(None)
+    }
+
+    /// Returns a file path for cross-process OAuth refresh locking when
+    /// available.
+    pub(crate) fn oauth_refresh_lock_path(&self, key: &str) -> std::path::PathBuf {
+        if let Some(path) = self
+            .backends
+            .iter()
+            .find_map(|backend| backend.oauth_refresh_lock_path())
+        {
+            return path;
+        }
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(key.as_bytes());
+        let suffix: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        std::env::temp_dir().join(format!("rattler-oauth-refresh-{suffix}.lock"))
     }
 
     /// List authentication entries known to the configured backends.

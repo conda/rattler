@@ -113,6 +113,32 @@ fn stale_auth_fallback(auth: Authentication, failure: OAuthRefreshFailure) -> OA
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+async fn acquire_cross_process_refresh_lock(
+    lock_path: std::path::PathBuf,
+) -> Option<fslock::LockFile> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = (|| -> std::io::Result<fslock::LockFile> {
+            if let Some(parent) = lock_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut file = fslock::LockFile::open(&lock_path)?;
+            file.lock()?;
+            Ok(file)
+        })();
+        let _ = tx.send(result);
+    });
+    match rx.await {
+        Ok(Ok(file)) => Some(file),
+        Ok(Err(e)) => {
+            tracing::warn!("Failed to acquire cross-process OAuth refresh lock: {e}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 /// Refresh an OAuth token if it is expired (or close to expiring) and
 /// store the refreshed credential back to `storage`.
 pub(crate) async fn maybe_refresh_oauth(
@@ -131,8 +157,13 @@ pub(crate) async fn maybe_refresh_oauth(
     let refresh_lock = storage.oauth_refresh_lock(matched_key);
     let _refresh_guard = refresh_lock.lock().await;
 
-    // Another request may have refreshed the token while we waited.
-    let auth = match storage.get(matched_key) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _process_guard =
+        acquire_cross_process_refresh_lock(storage.oauth_refresh_lock_path(matched_key)).await;
+
+    // Another request (in this or another process) may have refreshed the token
+    // while we waited.
+    let auth = match storage.get_fresh(matched_key) {
         Ok(Some(current_auth)) => {
             if !matches!(current_auth, Authentication::OAuth { .. })
                 || !needs_refresh(&current_auth)
@@ -538,6 +569,85 @@ mod tests {
             join_all((0..8).map(|_| maybe_refresh_oauth(&storage, expired.clone(), host))).await;
 
         // Exactly one refresh hit the server and no stale token was ever presented.
+        assert_eq!(success_count.load(Ordering::SeqCst), 1);
+        assert_eq!(invalid_grant_count.load(Ordering::SeqCst), 0);
+        for result in results {
+            assert_eq!(result.failure, None);
+            assert!(matches!(
+                result.authentication,
+                Some(Authentication::OAuth { access_token, .. }) if access_token == "fresh-access-token"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_independent_storages_share_refreshed_file_token() {
+        use crate::authentication_storage::backends::file::FileStorage;
+
+        let valid_refresh_token = Arc::new(Mutex::new("refresh-token".to_string()));
+        let success_count = Arc::new(AtomicUsize::new(0));
+        let invalid_grant_count = Arc::new(AtomicUsize::new(0));
+
+        let token_endpoint = spawn_token_endpoint_with_form({
+            let valid_refresh_token = valid_refresh_token.clone();
+            let success_count = success_count.clone();
+            let invalid_grant_count = invalid_grant_count.clone();
+            move |form| {
+                let presented = form.get("refresh_token").cloned().unwrap_or_default();
+                let mut valid = valid_refresh_token.lock().unwrap();
+                if presented == *valid {
+                    let rotated =
+                        format!("rotated-{}", success_count.fetch_add(1, Ordering::SeqCst));
+                    *valid = rotated.clone();
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "access_token": "fresh-access-token",
+                            "refresh_token": rotated,
+                            "expires_in": 3600,
+                        })),
+                    )
+                } else {
+                    invalid_grant_count.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "error": "invalid_grant" })),
+                    )
+                }
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = dir.path().join("auth.json");
+        let host = "repo.prefix.dev";
+        let expired = expired_oauth(token_endpoint);
+
+        let initial_file = FileStorage::from_path(auth_path.clone()).unwrap();
+        let mut initial_storage = AuthenticationStorage::empty();
+        initial_storage.add_backend(Arc::new(initial_file));
+        initial_storage.store(host, &expired).unwrap();
+
+        // Simulate 4 separate processes with independent AuthenticationStorage caches
+        // backed by the same on-disk auth file.
+        let storages: Vec<_> = (0..4)
+            .map(|_| {
+                let file = FileStorage::from_path(auth_path.clone()).unwrap();
+                let mut s = AuthenticationStorage::empty();
+                s.add_backend(Arc::new(file));
+                // Populate each storage's in-memory cache with the stale token.
+                assert!(s.get(host).unwrap().is_some());
+                s
+            })
+            .collect();
+
+        let results = join_all(
+            storages
+                .iter()
+                .map(|s| maybe_refresh_oauth(s, expired.clone(), host)),
+        )
+        .await;
+
         assert_eq!(success_count.load(Ordering::SeqCst), 1);
         assert_eq!(invalid_grant_count.load(Ordering::SeqCst), 0);
         for result in results {

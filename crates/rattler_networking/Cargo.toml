@@ -71,6 +71,9 @@ rattler_config = { workspace = true, optional = true }
 [target.'cfg( target_arch = "wasm32" )'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fslock = { workspace = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, optional = true, features = ["keychain"] }
 
