@@ -676,7 +676,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-s3-1.5.2-hc414f84_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-c-sdkutils-1.0.1-ha404f16_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/aws-checksums-1.0.1-ha404f16_1.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/awscli-2.40.1-py315h433d357_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/awscli-2.41.2-py315h433d357_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.1-py315h2c135dc_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/brotli-python-1.2.1-py315h80bb748_1.conda
       - conda: https://prefix.dev/conda-forge/linux-64/bzip2-1.0.8-hda65f42_10.conda
@@ -749,7 +749,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-s3-1.5.2-h9d1e54f_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-c-sdkutils-1.0.1-hfcfb7ce_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/aws-checksums-1.0.1-hfcfb7ce_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/awscli-2.40.1-py315h334711a_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/awscli-2.41.2-py315h334711a_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.1-py315h1b98e07_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/brotli-python-1.2.1-py315h0424ce5_1.conda
       - conda: https://prefix.dev/conda-forge/osx-64/bzip2-1.0.8-h374f1ed_10.conda
@@ -805,7 +805,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-s3-1.5.2-h34bae17_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-c-sdkutils-1.0.1-h8339b81_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/aws-checksums-1.0.1-h8339b81_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.40.1-py315habbd475_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.41.2-py315habbd475_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.1-py315h1594f6b_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/brotli-python-1.2.1-py315hbb42f36_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
@@ -862,7 +862,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-s3-1.5.2-h3c7e0b5_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-c-sdkutils-1.0.1-h83b9fca_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/aws-checksums-1.0.1-h83b9fca_1.conda
-      - conda: https://prefix.dev/conda-forge/win-64/awscli-2.40.1-py315h9b8d8fa_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/awscli-2.41.2-py315h9b8d8fa_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.1-py315h335cbb1_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/brotli-python-1.2.1-py315h2d564f3_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/bzip2-1.0.8-h0ad9c76_10.conda
@@ -1147,9 +1147,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 106099
   timestamp: 1794740626381
-- conda: https://prefix.dev/conda-forge/linux-64/awscli-2.40.1-py315h433d357_0.conda
-  sha256: c3ec7fc0bd112721ada7f48e8a693280f84415ede7e71cc39b759d2d330f9870
-  md5: 1a339561b0cc45024f24bcb2c4f361fb
+- conda: https://prefix.dev/conda-forge/linux-64/awscli-2.41.2-py315h433d357_0.conda
+  sha256: 07dc8c63c32a54eee5cce0a4e8f0467e72ecc8b5bec77b28b083c1c6db96f041
+  md5: 1e05a5f83d7c2686d0987b77c4c3d048
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -1167,8 +1167,8 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16587729
-  timestamp: 1795830207619
+  size: 17126051
+  timestamp: 1795901105200
 - conda: https://prefix.dev/conda-forge/linux-64/awscrt-0.38.1-py315h2c135dc_1.conda
   sha256: 7975d5dd25ee753b8a4707a46a83f4af72e3df6a901b6c8c7787a59cdaa2c0a1
   md5: a882eb7c588079939be3e4673f9da596
@@ -3223,9 +3223,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 96906
   timestamp: 1794740733980
-- conda: https://prefix.dev/conda-forge/osx-64/awscli-2.40.1-py315h334711a_0.conda
-  sha256: b6218f5187afdf9b8cbc2a8a2481c6dda7473775638ef417d3ceb4715e5056dd
-  md5: 68ea31039e5c55d8b55e0ad33227e531
+- conda: https://prefix.dev/conda-forge/osx-64/awscli-2.41.2-py315h334711a_0.conda
+  sha256: 6daa943fd77c23c4815bedea4dc45ddafc5e7d0dcac567184bf27270f132625c
+  md5: 7de2eb912cafa098abeb64a9ae2cc833
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -3243,8 +3243,8 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16587009
-  timestamp: 1795830305414
+  size: 17125253
+  timestamp: 1795901171450
 - conda: https://prefix.dev/conda-forge/osx-64/awscrt-0.38.1-py315h1b98e07_1.conda
   sha256: 78058b277c81662cd38ade17a918d15f6619bb3024919f5a5d523958c738a0cc
   md5: 2e9b70f485329d3a1032837b1be3c339
@@ -4684,9 +4684,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 92512
   timestamp: 1794740703844
-- conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.40.1-py315habbd475_0.conda
-  sha256: de6b3c5174b1572ecfd72c2b246658f28ad5674ae1814cddff768468e081037d
-  md5: 67c8b502b1e4ade4fa76b2db2c02cd8b
+- conda: https://prefix.dev/conda-forge/osx-arm64/awscli-2.41.2-py315habbd475_0.conda
+  sha256: 0ebdf6b9b3c6e5890de531eb5fd3ed639708dddbc7d54cf47c3d0de9201081dd
+  md5: 7729fc90669003502a3ab781b1bbfc5b
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -4704,8 +4704,8 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16586970
-  timestamp: 1795830226332
+  size: 17125282
+  timestamp: 1795901118912
 - conda: https://prefix.dev/conda-forge/osx-arm64/awscrt-0.38.1-py315h1594f6b_1.conda
   sha256: a9730f01552da0eda823ad9cefe9e230b8694840ab8060ed7e60f84ba047fc25
   md5: c4e94cd2c446fac85b1140fea9bf7a70
@@ -6251,9 +6251,9 @@ packages:
     - aws-checksums >=1.0.1,<1.0.2.0a0
   size: 117931
   timestamp: 1794740622600
-- conda: https://prefix.dev/conda-forge/win-64/awscli-2.40.1-py315h9b8d8fa_0.conda
-  sha256: b3ae3da6804d725d757477c6b637fb132b99048dbcfc5f874e4ec2fcf2c8ea07
-  md5: 5c3a869e78a5f3177a4bf983990e8144
+- conda: https://prefix.dev/conda-forge/win-64/awscli-2.41.2-py315h9b8d8fa_0.conda
+  sha256: ad85a2380f460b1a6332cfe50e4c2b3ec8b05f4ab841f76634c41600b9c2b58c
+  md5: cde4ab2c3b9823e2ab0a123ab96f788b
   depends:
   - python
   - colorama >=0.2.5,<0.4.7
@@ -6271,8 +6271,8 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   run_exports: {}
-  size: 16581983
-  timestamp: 1795830221459
+  size: 17121029
+  timestamp: 1795901115981
 - conda: https://prefix.dev/conda-forge/win-64/awscrt-0.38.1-py315h335cbb1_1.conda
   sha256: bdabe6cd8896a22142824798908768cd4aa42be6dd9501a83e7974e47740fe8e
   md5: 1567a7e91711c02054ee822e376587dd
