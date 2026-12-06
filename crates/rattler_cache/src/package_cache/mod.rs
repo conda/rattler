@@ -3242,20 +3242,27 @@ mod test {
         let file_name = archive.file_name().unwrap().to_str().unwrap().to_owned();
         let genuine = fs_err::read(&archive).unwrap();
 
+        let noise = |seed: u32, len: usize| {
+            let mut state = seed;
+            (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (state >> 24) as u8
+                })
+                .collect::<Vec<u8>>()
+        };
         let mut tar = tar::Builder::new(Vec::new());
-        let mut header = tar::Header::new_gnu();
-        header.set_size(7);
-        header.set_mode(0o644);
-        tar.append_data(&mut header, "planted.txt", &b"planted"[..])
-            .unwrap();
-        let mut header = tar::Header::new_gnu();
-        header.set_entry_type(tar::EntryType::Link);
-        header.set_size(0);
-        tar.append_link(&mut header, "zz_fail", "does/not/exist")
-            .unwrap();
+        for (name, seed) in [("planted.txt", 1), ("zz_tail.bin", 2)] {
+            let data = noise(seed, 300_000);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &data[..]).unwrap();
+        }
         let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
         std::io::Write::write_all(&mut encoder, &tar.into_inner().unwrap()).unwrap();
-        let failing = encoder.finish().unwrap();
+        let mut failing = encoder.finish().unwrap();
+        failing.truncate(failing.len() - 100_000);
 
         let served_failing = Arc::new(AtomicBool::new(false));
         let router = Router::new().route(
