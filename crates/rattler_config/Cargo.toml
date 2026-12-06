@@ -1,33 +1,51 @@
 [package]
+exclude = ["**/snapshots/**", "test-data/**"]
 name = "rattler_config"
-version = "0.3.6"
+version = "0.14.0"
 edition.workspace = true
 authors = []
 description = "A crate to configure rattler and derived tools."
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
 
 [features]
-edit = []
+edit = ["dep:toml_edit"]
 default = ["edit"]
 
 [package.metadata.docs.rs]
 all-features = true
 
 [dependencies]
-console = { workspace = true }
 thiserror = { workspace = true }
+dirs = { workspace = true }
 fs-err = { workspace = true }
+hex = { workspace = true }
+humantime = { workspace = true }
 indexmap = { workspace = true }
+jiff = { workspace = true }
 rattler_conda_types = { workspace = true }
+rattler_digest = { workspace = true }
+rattler_solve = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+serde_ignored = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true, optional = true }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+known-folders = "1"
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -7,6 +7,312 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.59.0...rattler_conda_types-v0.59.1) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.59.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.58.4...rattler_conda_types-v0.59.0) - 2026-12-02
+
+### Fixed
+
+- *(conda_types)* reject empty package names ([#3285](https://github.com/conda/rattler/pull/3285))
+- *(conda_types)* [**breaking**] always resolve channel names under the full channel alias path ([#3284](https://github.com/conda/rattler/pull/3284))
+- percent-decode filenames in archive identifier URLs ([#3282](https://github.com/conda/rattler/pull/3282))
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+- extras should error if given as `extras="foo,bar"` instead of being parsed as a list ([#3224](https://github.com/conda/rattler/pull/3224))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.58.4](https://github.com/conda/rattler/compare/rattler_conda_types-v0.58.3...rattler_conda_types-v0.58.4) - 2026-11-12
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.58.3](https://github.com/conda/rattler/compare/rattler_conda_types-v0.58.2...rattler_conda_types-v0.58.3) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.58.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.58.1...rattler_conda_types-v0.58.2) - 2026-11-04
+
+### Added
+
+- *(py-rattler)* expose LinkJson and NoArchLinks models for package entrypoints ([#3077](https://github.com/conda/rattler/pull/3077))
+
+## [0.58.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.58.0...rattler_conda_types-v0.58.1) - 2026-10-30
+
+### Fixed
+
+- *(conda_types)* ensure deterministic ordering of entries in paths.json ([#2996](https://github.com/conda/rattler/pull/2996))
+
+## [0.58.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.57.1...rattler_conda_types-v0.58.0) - 2026-10-27
+
+### Added
+
+- *(repodata_gateway)* [**breaking**] select package formats the same way for every source ([#2887](https://github.com/conda/rattler/pull/2887))
+
+## [0.57.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.57.0...rattler_conda_types-v0.57.1) - 2026-10-16
+
+### Fixed
+
+- index packages with flags into legacy repodata ([#2946](https://github.com/conda/rattler/pull/2946))
+
+## [0.57.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.56.2...rattler_conda_types-v0.57.0) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+- compile simple glob patterns into string matcher variants ([#2924](https://github.com/conda/rattler/pull/2924))
+
+## [0.56.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.56.1...rattler_conda_types-v0.56.2) - 2026-10-07
+
+### Fixed
+
+- include optional dependencies in virtual package demand ([#2912](https://github.com/conda/rattler/pull/2912))
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [0.56.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.56.0...rattler_conda_types-v0.56.1) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.56.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.55.0...rattler_conda_types-v0.56.0) - 2026-10-05
+
+### Added
+
+- *(conda-types)* parse virtual package detector registrations ([#2859](https://github.com/conda/rattler/pull/2859))
+- Implementation offsets in paths.json ([#2565](https://github.com/conda/rattler/pull/2565))
+- emit consistent v3 repodata ([#2668](https://github.com/conda/rattler/pull/2668))
+- add freebsd-ppc64le and freebsd-ppc64 subdirs ([#2768](https://github.com/conda/rattler/pull/2768))
+
+### Fixed
+
+- handle empty channel specifiers ([#2737](https://github.com/conda/rattler/pull/2737))
+- *(rattler_conda_types)* keep backslashes in file names when serializing paths on Unix ([#2878](https://github.com/conda/rattler/pull/2878))
+
+## [0.55.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.54.0...rattler_conda_types-v0.55.0) - 2026-09-29
+
+### Added
+
+- *(sigstore)* add FulcioCiClaims from `1.3.6.1.4.1.57264.1` ([#2844](https://github.com/conda/rattler/pull/2844))
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.54.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.53.0...rattler_conda_types-v0.54.0) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+- Add attestations to PackageRecord and rattler-index/upload ([#2773](https://github.com/conda/rattler/pull/2773))
+
+## [0.53.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.52.1...rattler_conda_types-v0.53.0) - 2026-09-17
+
+### Added
+
+- *(rattler_conda_types)* Add indexed_timestamp ([#2790](https://github.com/conda/rattler/pull/2790))
+
+### Fixed
+
+- keep v3-only extra dependencies in legacy repodata ([#2809](https://github.com/conda/rattler/pull/2809))
+- *(rattler_conda_types)* load prefix records in a deterministic order ([#2782](https://github.com/conda/rattler/pull/2782))
+
+### Other
+
+- [**breaking**] Remove timestamp_for_indexing function ([#2799](https://github.com/conda/rattler/pull/2799))
+- [**breaking**] remove Platform::Unknown, make Platform::current() return Option ([#2786](https://github.com/conda/rattler/pull/2786))
+
+## [0.52.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.52.0...rattler_conda_types-v0.52.1) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_redaction
+
+## [0.52.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.51.0...rattler_conda_types-v0.52.0) - 2026-08-26
+
+### Added
+
+- expose proptest strategies for conda types ([#2695](https://github.com/conda/rattler/pull/2695))
+
+### Fixed
+
+- keep legacy-compatible extra_depends in legacy repodata ([#2721](https://github.com/conda/rattler/pull/2721))
+- canonicalize MatchSpecs in v3 repodata ([#2718](https://github.com/conda/rattler/pull/2718))
+
+### Other
+
+- rename CEP 146 to CEP 48 ([#2717](https://github.com/conda/rattler/pull/2717))
+- extract conda version handling into its own crate ([#2714](https://github.com/conda/rattler/pull/2714))
+
+## [0.51.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.50.0...rattler_conda_types-v0.51.0) - 2026-08-21
+
+### Added
+
+- add the CEP 48 repodata wire model ([#2669](https://github.com/conda/rattler/pull/2669))
+
+### Fixed
+
+- recover merged CEP 48 PRs (#2674, #2673, #2670)
+
+## [0.50.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.49.1...rattler_conda_types-v0.50.0) - 2026-08-15
+
+### Added
+
+- adding emscripten-wasm64 platform ([#2680](https://github.com/conda/rattler/pull/2680))
+
+## [0.49.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.49.0...rattler_conda_types-v0.49.1) - 2026-08-11
+
+### Added
+
+- *(rattler_conda_types)* convert to and from `semver::Version` ([#2641](https://github.com/conda/rattler/pull/2641))
+- add CEP-6 channel notice support ([#2639](https://github.com/conda/rattler/pull/2639))
+
+## [0.49.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.48.1...rattler_conda_types-v0.49.0) - 2026-07-24
+
+### Added
+
+- add iOS and Android subdirs and __ios/__android virtual packages ([#2613](https://github.com/conda/rattler/pull/2613))
+
+### Fixed
+
+- render build only match specs with a version placeholder ([#2610](https://github.com/conda/rattler/pull/2610))
+- keep trailing underscores in matchspec versions ([#2606](https://github.com/conda/rattler/pull/2606))
+
+## [0.48.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.48.0...rattler_conda_types-v0.48.1) - 2026-07-14
+
+### Other
+
+- update dependencies ([#2589](https://github.com/conda/rattler/pull/2589))
+
+## [0.48.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.47.2...rattler_conda_types-v0.48.0) - 2026-07-09
+
+### Added
+
+- *(channel)* add non-panicking Channel::try_from_directory ([#2556](https://github.com/conda/rattler/pull/2556))
+
+### Fixed
+
+- accept quoted extras lists and enforce CEP 44 group names ([#2552](https://github.com/conda/rattler/pull/2552))
+- make shard creation deterministic ([#2553](https://github.com/conda/rattler/pull/2553))
+
+## [0.47.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.47.1...rattler_conda_types-v0.47.2) - 2026-06-17
+
+### Other
+
+- speed up version, version-spec and match-spec parsing ([#2515](https://github.com/conda/rattler/pull/2515))
+
+## [0.47.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.47.0...rattler_conda_types-v0.47.1) - 2026-06-09
+
+### Fixed
+
+- (de)serialize `info.repodata_revisions` as dictionary ([#2485](https://github.com/conda/rattler/pull/2485))
+
+## [0.47.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.46.4...rattler_conda_types-v0.47.0) - 2026-06-02
+
+### Added
+
+- only walk active extras when fetching repodata ([#2447](https://github.com/conda/rattler/pull/2447))
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- Merge commit from fork
+- graduate extras, conditionals, and flags from experimental ([#2450](https://github.com/conda/rattler/pull/2450))
+- replace `chrono` with `jiff` ([#1905](https://github.com/conda/rattler/pull/1905))
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.46.4](https://github.com/conda/rattler/compare/rattler_conda_types-v0.46.3...rattler_conda_types-v0.46.4) - 2026-05-19
+
+### Fixed
+
+- reject path traversal in python entrypoints ([#2445](https://github.com/conda/rattler/pull/2445))
+
+## [0.46.3](https://github.com/conda/rattler/compare/rattler_conda_types-v0.46.2...rattler_conda_types-v0.46.3) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+### Fixed
+
+- render conditional `when` dependencies as defined in CEP 43 ([#2436](https://github.com/conda/rattler/pull/2436))
+
+## [0.46.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.46.1...rattler_conda_types-v0.46.2) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+
+## [0.46.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.46.0...rattler_conda_types-v0.46.1) - 2026-05-07
+
+### Other
+
+- updated the following local packages: rattler_redaction
+
+## [0.46.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.45.0...rattler_conda_types-v0.46.0) - 2026-05-01
+
+### Added
+
+- [**breaking**] lockfile v7 ([#2348](https://github.com/conda/rattler/pull/2348))
+
+## [0.45.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.44.6...rattler_conda_types-v0.45.0) - 2026-04-30
+
+### Added
+
+- implement simplified variant selection with `flags` ([#2381](https://github.com/conda/rattler/pull/2381))
+- add repodata revisions as proposed in CEP ([#2379](https://github.com/conda/rattler/pull/2379))
+- add support for CEP-42 channel relations in repodata ([#2370](https://github.com/conda/rattler/pull/2370))
+
+### Fixed
+
+- skip serializing v3 packages in shards if empty ([#2388](https://github.com/conda/rattler/pull/2388))
+- make build string matching case-insensitive (CEP-29) ([#2386](https://github.com/conda/rattler/pull/2386))
+- ordering of dev and post components ([#2299](https://github.com/conda/rattler/pull/2299))
+
+### Other
+
+- revert lockfile-v7 ([#2339](https://github.com/conda/rattler/pull/2339))
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.44.6](https://github.com/conda/rattler/compare/rattler_conda_types-v0.44.5...rattler_conda_types-v0.44.6) - 2026-04-13
+
+### Other
+
+- lock-file v7 ([#2026](https://github.com/conda/rattler/pull/2026))
+- reduce size of PackageName and MatchSpec ([#2322](https://github.com/conda/rattler/pull/2322))
+
+## [0.44.5](https://github.com/conda/rattler/compare/rattler_conda_types-v0.44.4...rattler_conda_types-v0.44.5) - 2026-04-08
+
+### Added
+
+- parse and evaluate license_family in MatchSpec ([#2175](https://github.com/conda/rattler/pull/2175))
+
+### Fixed
+
+- StrictVersion Ord contract violation ([#2225](https://github.com/conda/rattler/pull/2225))
+
+## [0.44.4](https://github.com/conda/rattler/compare/rattler_conda_types-v0.44.3...rattler_conda_types-v0.44.4) - 2026-04-07
+
+### Added
+
+- Implement `rattler list` subcommand (and smaller `PrefixData` improvements) ([#2266](https://github.com/conda/rattler/pull/2266))
+
 ## [0.44.3](https://github.com/conda/rattler/compare/rattler_conda_types-v0.44.2...rattler_conda_types-v0.44.3) - 2026-03-25
 
 ### Added

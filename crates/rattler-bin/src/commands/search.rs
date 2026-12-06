@@ -1,21 +1,25 @@
-use std::{collections::HashMap, env, sync::Arc, time::Instant};
+use std::{collections::HashMap, env, time::Instant};
 
+use indexmap::IndexMap;
 use indicatif::{ProgressBar, ProgressStyle};
 use itertools::Itertools;
 use miette::{Context, IntoDiagnostic};
-use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, Platform};
-use rattler_networking::AuthenticationMiddleware;
-#[cfg(feature = "s3")]
-use rattler_networking::AuthenticationStorage;
-use rattler_repodata_gateway::{Gateway, RepoData, SourceConfig};
-use reqwest::Client;
+use rattler_conda_types::{
+    Channel, ChannelConfig, MatchSpec, ParseMatchSpecOptions, RepoDataRecord, Subdir,
+};
+use rattler_repodata_gateway::RepoData;
+
+use crate::commands::gateway::{build_gateway, load_config, resolve_channels};
+
+use super::{QueryOutputFormat, hyperlink, print_url_lines};
 
 /// Search for packages in conda channels using glob or regex patterns.
 #[derive(Debug, clap::Parser)]
 #[clap(after_help = r#"Examples:
-  rattler search 'python*'            # glob pattern
-  rattler search '^numpy-.*$'         # regex pattern
-  rattler search openssl -c bioconda  # search in specific channel"#)]
+  rattler search 'python*'              # glob pattern
+  rattler search '^numpy-.*$'           # regex pattern
+  rattler search openssl -c bioconda    # search in specific channel
+  rattler search xtensor --format urls  # print only the package urls"#)]
 pub struct Opt {
     /// The matchspec pattern to search for.
     ///
@@ -25,12 +29,12 @@ pub struct Opt {
     matchspec: String,
 
     /// Channels to search in
-    #[clap(short, long, default_value = "conda-forge")]
-    channels: Vec<String>,
+    #[clap(short, long)]
+    channels: Option<Vec<String>>,
 
-    /// Platform to search for
-    #[clap(short, long, default_value_t = Platform::current())]
-    platform: Platform,
+    /// Subdir to search for. Defaults to the platform of the current host.
+    #[clap(short, long)]
+    platform: Option<Subdir>,
 
     /// Maximum number of packages to display
     #[clap(long, default_value = "3")]
@@ -47,68 +51,44 @@ pub struct Opt {
     /// Enable sharded repodata
     #[clap(long, default_value = "true", action = clap::ArgAction::Set)]
     sharded: bool,
+
+    /// Output format (defaults to human-readable output)
+    #[clap(long, conflicts_with_all = ["limit", "limit_packages", "all"])]
+    format: Option<QueryOutputFormat>,
 }
 
-pub async fn search(opt: Opt) -> miette::Result<()> {
+pub async fn search(opt: Opt, offline: bool) -> miette::Result<()> {
     let channel_config =
         ChannelConfig::default_with_root_dir(env::current_dir().into_diagnostic()?);
 
-    println!("Searching for '{}' on {}", opt.matchspec, opt.platform);
+    let platform = opt.platform.map_or_else(crate::host_platform, Ok)?;
+    eprintln!("Searching for '{}' on {}", opt.matchspec, platform);
 
     // Parse the pattern as a matchspec with glob/regex support
     let matchspec = MatchSpec::from_str(
         &opt.matchspec,
         ParseMatchSpecOptions::strict()
             .with_exact_names_only(false)
-            .with_experimental_extras(true),
+            .with_extras(true)
+            .with_flags(true),
     )
     .into_diagnostic()
     .context("failed to parse pattern as matchspec")?;
 
     // Determine the channels
-    let channels = opt
-        .channels
-        .into_iter()
-        .map(|channel_str| Channel::from_str(channel_str, &channel_config))
-        .collect::<Result<Vec<_>, _>>()
-        .into_diagnostic()?;
+    let config = load_config()?;
+    let channels = resolve_channels(opt.channels.as_deref(), &config, &channel_config)?;
 
-    println!(
+    eprintln!(
         "Channels: {}",
         channels.iter().map(Channel::canonical_name).join(", ")
     );
 
     // Create HTTP client
-    let download_client = Client::builder()
-        .no_gzip()
-        .build()
-        .expect("failed to create client");
-
-    let download_client = reqwest_middleware::ClientBuilder::new(download_client.clone())
-        .with_arc(Arc::new(
-            AuthenticationMiddleware::from_env_and_defaults().into_diagnostic()?,
-        ))
-        .with(rattler_networking::OciMiddleware::new(download_client));
-    #[cfg(feature = "s3")]
-    let download_client = download_client.with(rattler_networking::S3Middleware::new(
-        HashMap::new(),
-        AuthenticationStorage::from_env_and_defaults().into_diagnostic()?,
-    ));
-    #[cfg(feature = "gcs")]
-    let download_client = download_client.with(rattler_networking::GCSMiddleware::default());
-    let download_client = download_client.build();
+    let download_client = super::client::create_client_with_middleware(offline)?;
 
     // Create gateway
-    let gateway = Gateway::builder()
-        .with_client(download_client)
-        .with_channel_config(rattler_repodata_gateway::ChannelConfig {
-            default: SourceConfig {
-                sharded_enabled: opt.sharded,
-                ..SourceConfig::default()
-            },
-            per_channel: HashMap::new(),
-        })
-        .finish();
+    let gateway = build_gateway(download_client, &config, offline, opt.sharded)?;
 
     // Show progress while loading repodata
     let pb = ProgressBar::new_spinner();
@@ -120,7 +100,7 @@ pub async fn search(opt: Opt) -> miette::Result<()> {
     let repo_data = gateway
         .query(
             channels,
-            [opt.platform, Platform::NoArch],
+            [platform, Subdir::NoArch],
             vec![matchspec.clone()],
         )
         .recursive(false) // Don't fetch dependencies for search
@@ -129,6 +109,37 @@ pub async fn search(opt: Opt) -> miette::Result<()> {
         .context("failed to query repodata")?;
 
     pb.finish_and_clear();
+
+    if opt.format == Some(QueryOutputFormat::Json) {
+        // Group records by platform (subdir), same format as `pixi search --json`
+        let mut grouped: IndexMap<&str, Vec<&RepoDataRecord>> = IndexMap::new();
+        for record in repo_data.iter().flat_map(RepoData::iter) {
+            grouped
+                .entry(record.package_record.subdir.as_str())
+                .or_default()
+                .push(record);
+        }
+        for records in grouped.values_mut() {
+            records.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        let json_str = serde_json::to_string_pretty(&grouped).into_diagnostic()?;
+        println!("{json_str}");
+        return Ok(());
+    }
+
+    if opt.format == Some(QueryOutputFormat::Urls) {
+        // Only print the plain urls to stdout, sorted by name and then by
+        // version (newest first).
+        let mut records: Vec<&RepoDataRecord> = repo_data.iter().flat_map(RepoData::iter).collect();
+        records.sort_unstable_by(|a, b| {
+            a.package_record
+                .name
+                .cmp(&b.package_record.name)
+                .then_with(|| b.cmp(a))
+        });
+
+        return print_url_lines(records.iter().map(|record| &record.url));
+    }
 
     // Collect all records
     let total_records: usize = repo_data.iter().map(RepoData::len).sum();
@@ -176,21 +187,31 @@ pub async fn search(opt: Opt) -> miette::Result<()> {
         let total = records.len();
         let shown = records.len().min(limit_versions);
 
+        // The heading links to the web page of the package, using the channel
+        // of its newest record; the channel of each version links to its own.
+        let package_page = hyperlink::package_page(
+            records.first().and_then(|record| record.channel.as_deref()),
+            &name,
+        );
         println!(
             "{} ({} version{})",
-            console::style(&name).bold().green(),
+            hyperlink::maybe_link(package_page, console::style(&name).bold().green()),
             total,
             if total == 1 { "" } else { "s" }
         );
 
         for record in records.iter().take(limit_versions) {
             let channel = record.channel.as_deref().unwrap_or("unknown");
+            let build = record.package_record.build.to_string();
             println!(
                 "  {} {} [{}] {}",
                 console::style(&record.package_record.version).cyan(),
-                record.package_record.build,
+                build,
                 record.package_record.subdir,
-                console::style(channel).dim()
+                hyperlink::maybe_link(
+                    record.channel.as_deref().and_then(hyperlink::channel_page),
+                    console::style(channel).dim()
+                )
             );
         }
 

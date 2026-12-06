@@ -1,5 +1,5 @@
-use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,20 +8,22 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::PyAnyMethods;
 use pyo3::{
-    exceptions::PyTypeError, intern, pyclass, pymethods, types::PyBytes, Bound, FromPyObject,
-    PyAny, PyErr, PyResult, Python,
+    Bound, PyAny, PyErr, PyResult, Python, exceptions::PyTypeError, intern, pyclass, pymethods,
+    types::PyBytes,
 };
+use pyo3_async_runtimes::tokio::future_into_py;
 use rattler_conda_types::{
+    Flag, NoArchType, PackageRecord, PrefixRecord, RepoDataRecord, UrlOrPath, VersionWithSource,
+    WhlPackageRecord,
     package::{DistArchiveIdentifier, IndexJson, PackageFile},
     prefix_record::{Link, LinkType},
     utils::TimestampMs,
-    NoArchType, PackageRecord, PrefixRecord, RepoDataRecord, UrlOrPath, VersionWithSource,
-    WhlPackageRecord,
 };
-use rattler_digest::{parse_digest_from_hex, Md5, Sha256};
+use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 use url::Url;
 
 use crate::{
+    build_string::PyBuildString,
     error::PyRattlerError,
     no_arch_type::PyNoArchType,
     package_name::PyPackageName,
@@ -38,7 +40,7 @@ use crate::{
 ///
 /// `PyO3` cannot expose tagged enums directly, to achieve this we use the
 /// `PyRecord` wrapper pyclass on top of `RecordInner`.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyRecord {
@@ -137,7 +139,7 @@ impl PyRecord {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyLink {
     #[pyo3(get, set)]
@@ -183,7 +185,7 @@ impl PyRecord {
     pub fn create(
         name: PyPackageName,
         version: (PyVersion, String),
-        build: String,
+        build: PyBuildString,
         build_number: u64,
         subdir: String,
         arch: Option<String>,
@@ -191,10 +193,12 @@ impl PyRecord {
         noarch: Option<PyNoArchType>,
         python_site_packages_path: Option<String>,
     ) -> Self {
+        let build = build.inner;
         let noarch = noarch.map(Into::into);
         Self {
             inner: RecordInner::Package(Arc::new(PackageRecord {
                 name: name.into(),
+                attestations_sha256: None,
                 version: VersionWithSource::new(version.0.inner.clone(), version.1),
                 build,
                 build_number,
@@ -203,8 +207,9 @@ impl PyRecord {
                 subdir,
                 constrains: Vec::new(),
                 depends: Vec::new(),
-                experimental_extra_depends: BTreeMap::new(),
+                extra_depends: BTreeMap::new(),
                 features: None,
+                flags: Vec::new(),
                 legacy_bz2_md5: None,
                 legacy_bz2_size: None,
                 license: None,
@@ -217,6 +222,7 @@ impl PyRecord {
                 sha256: None,
                 size: None,
                 timestamp: None,
+                indexed_timestamp: None,
                 track_features: Vec::new(),
             })),
         }
@@ -367,15 +373,17 @@ impl PyRecord {
         self.as_package_record_mut().arch = arch;
     }
 
-    /// The build string of the package.
+    /// The build string of the package, preserving legacy values without validation.
     #[getter]
-    pub fn build(&self) -> String {
-        self.as_package_record().build.clone()
+    pub fn build(&self) -> PyBuildString {
+        PyBuildString {
+            inner: self.as_package_record().build.clone(),
+        }
     }
 
     #[setter]
-    pub fn set_build(&mut self, build: String) {
-        self.as_package_record_mut().build = build;
+    pub fn set_build(&mut self, build: PyBuildString) {
+        self.as_package_record_mut().build = build.inner;
     }
 
     /// The build number of the package.
@@ -421,7 +429,7 @@ impl PyRecord {
     #[getter]
     pub fn extra_depends(&self) -> std::collections::HashMap<String, Vec<String>> {
         self.as_package_record()
-            .experimental_extra_depends
+            .extra_depends
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
@@ -432,8 +440,7 @@ impl PyRecord {
         &mut self,
         extra_depends: std::collections::HashMap<String, Vec<String>>,
     ) {
-        self.as_package_record_mut().experimental_extra_depends =
-            extra_depends.into_iter().collect();
+        self.as_package_record_mut().extra_depends = extra_depends.into_iter().collect();
     }
 
     /// Features are a deprecated way to specify different
@@ -449,6 +456,21 @@ impl PyRecord {
     #[setter]
     pub fn set_features(&mut self, features: Option<String>) {
         self.as_package_record_mut().features = features;
+    }
+
+    /// Plain string flags used to select package variants.
+    #[getter]
+    pub fn flags(&self) -> Vec<String> {
+        self.as_package_record()
+            .flags
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[setter]
+    pub fn set_flags(&mut self, flags: Vec<String>) {
+        self.as_package_record_mut().flags = flags.into_iter().map(Flag::new_unchecked).collect();
     }
 
     /// A deprecated md5 hash.
@@ -534,6 +556,25 @@ impl PyRecord {
         self.as_package_record_mut().platform = platform;
     }
 
+    /// Optionally a SHA256 hash of the package's Sigstore attestation sidecar.
+    #[getter]
+    pub fn attestations_sha256<'a>(&self, py: Python<'a>) -> Option<Bound<'a, PyBytes>> {
+        self.as_package_record()
+            .attestations_sha256
+            .map(|sha| PyBytes::new(py, &sha))
+    }
+
+    /// Optionally a SHA256 hash of the package's Sigstore attestation sidecar.
+    #[setter]
+    pub fn set_attestations_sha256(
+        &mut self,
+        attestations_sha256: Option<Bound<'_, PyBytes>>,
+    ) -> PyResult<()> {
+        self.as_package_record_mut().attestations_sha256 =
+            attestations_sha256.map(sha256_from_pybytes).transpose()?;
+        Ok(())
+    }
+
     /// Optionally a SHA256 hash of the package archive.
     #[getter]
     pub fn sha256<'a>(&self, py: Python<'a>) -> Option<Bound<'a, PyBytes>> {
@@ -593,14 +634,31 @@ impl PyRecord {
     #[setter]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) -> PyResult<()> {
         if let Some(ts) = timestamp {
-            self.as_package_record_mut().timestamp = Some(TimestampMs::from_datetime_millis(
-                chrono::DateTime::from_timestamp_millis(ts)
-                    .ok_or_else(|| PyValueError::new_err("Invalid timestamp"))?,
+            self.as_package_record_mut().timestamp = Some(TimestampMs::from_timestamp_millis(
+                jiff::Timestamp::from_millisecond(ts)
+                    .map_err(|err| PyValueError::new_err(format!("Invalid timestamp: {err}")))?,
             ));
         } else {
             self.as_package_record_mut().timestamp = None;
         }
 
+        Ok(())
+    }
+
+    /// Server-assigned first index time in Unix milliseconds (CEP-0047).
+    #[getter]
+    pub fn indexed_timestamp(&self) -> Option<i64> {
+        self.as_package_record()
+            .indexed_timestamp
+            .map(|ts| ts.timestamp_millis())
+    }
+
+    #[setter]
+    pub fn set_indexed_timestamp(&mut self, timestamp: Option<i64>) -> PyResult<()> {
+        self.as_package_record_mut().indexed_timestamp = timestamp
+            .map(|ts| jiff::Timestamp::from_millisecond(ts).map(TimestampMs::from_timestamp_millis))
+            .transpose()
+            .map_err(|err| PyValueError::new_err(format!("Invalid indexed timestamp: {err}")))?;
         Ok(())
     }
 
@@ -831,7 +889,7 @@ impl<'a> TryFrom<Bound<'a, PyAny>> for PyRecord {
             return Err(PyTypeError::new_err("'_record' is invalid"));
         }
 
-        PyRecord::extract_bound(&inner)
+        Ok(inner.extract::<PyRecord>()?)
     }
 }
 
@@ -857,6 +915,30 @@ impl TryFrom<PyRecord> for RepoDataRecord {
         match value.inner {
             RecordInner::Prefix(r) => Ok(Arc::unwrap_or_clone(r).repodata_record),
             RecordInner::RepoData(r) => Ok(Arc::unwrap_or_clone(r)),
+            RecordInner::Package(_) => Err(PyTypeError::new_err(
+                "cannot use object of type 'PackageRecord' as 'RepoDataRecord'",
+            )),
+            RecordInner::Whl(_) => Err(PyTypeError::new_err(
+                "cannot use object of type 'WhlPackageRecord' as 'RepoDataRecord'",
+            )),
+        }
+    }
+}
+
+/// Extracts the existing `Arc<RepoDataRecord>` out of a `PyRecord` without
+/// deep-cloning the underlying record. Use this on hot paths that just need
+/// to share the record across the Python/Rust boundary; falling through to
+/// `TryFrom<PyRecord> for RepoDataRecord` would `Arc::unwrap_or_clone` and
+/// then re-allocate a fresh Arc, which is exactly what the Arc wrapping is
+/// meant to avoid.
+impl TryFrom<PyRecord> for Arc<RepoDataRecord> {
+    type Error = PyErr;
+    fn try_from(value: PyRecord) -> Result<Self, Self::Error> {
+        match value.inner {
+            RecordInner::RepoData(r) => Ok(r),
+            // PrefixRecord embeds RepoDataRecord by value, so we can't share
+            // its Arc — clone the embedded record into a new one.
+            RecordInner::Prefix(r) => Ok(Arc::new(r.repodata_record.clone())),
             RecordInner::Package(_) => Err(PyTypeError::new_err(
                 "cannot use object of type 'PackageRecord' as 'RepoDataRecord'",
             )),
@@ -979,6 +1061,25 @@ impl PyRecord {
         Ok(PackageRecord::from_index_json(index, size, sha256, md5)
             .map(Into::into)
             .map_err(PyRattlerError::from)?)
+    }
+
+    /// Builds a `PyRecord` (as a `RepoDataRecord`) directly from a local
+    /// `.conda` or `.tar.bz2` package file, without requiring a channel or
+    /// `repodata.json`.
+    ///
+    /// The resulting record's `url` is a `file://` URL pointing at the given
+    /// path, and `channel` is left unset.
+    #[staticmethod]
+    fn from_package_archive(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
+        future_into_py(py, async move {
+            let record = rattler_package_streaming::fs::repodata_record_from_package_archive(path)
+                .await
+                .map_err(PyRattlerError::from)?;
+
+            Ok(Self {
+                inner: RecordInner::RepoData(Arc::new(record)),
+            })
+        })
     }
 
     /// Validate that the given package records are valid w.r.t. 'depends' and

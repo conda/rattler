@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/conda/rattler/compare/coalesced_map-v0.1.4...coalesced_map-v0.1.5) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.1.4](https://github.com/conda/rattler/compare/coalesced_map-v0.1.3...coalesced_map-v0.1.4) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.1.3](https://github.com/conda/rattler/compare/coalesced_map-v0.1.2...coalesced_map-v0.1.3) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
 ## [0.1.2](https://github.com/conda/rattler/compare/coalesced_map-v0.1.1...coalesced_map-v0.1.2) - 2025-09-05
 
 ### Added

@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use rattler_conda_types::{
+    PrefixRecord, Subdir,
     menuinst::{MenuMode, Tracker},
-    Platform, PrefixRecord,
+    utils::InvalidPathComponentError,
 };
 
 #[cfg(target_os = "linux")]
@@ -31,6 +32,15 @@ pub enum MenuInstError {
 
     #[error("invalid path: {0}")]
     InvalidPath(PathBuf),
+
+    #[error("the platform of the current host is not a known conda platform")]
+    UnknownHostPlatform,
+
+    /// A menu or menu item name from the package's menu schema cannot be used
+    /// as a single file or directory name, for example because it contains a
+    /// path separator or `..`.
+    #[error("invalid menu name: {0}")]
+    InvalidMenuName(#[from] InvalidPathComponentError),
 
     #[cfg(target_os = "linux")]
     #[error("could not quote command with shlex: {0}")]
@@ -80,7 +90,7 @@ pub fn is_menu_schema_path(path: &Path) -> bool {
 pub fn install_menuitems_for_record(
     target_prefix: &Path,
     prefix_record: &PrefixRecord,
-    platform: Platform,
+    platform: Subdir,
     menu_mode: MenuMode,
 ) -> Result<(), MenuInstError> {
     // Look for Menu/*.json files in the package paths
@@ -120,7 +130,7 @@ pub fn install_menuitems(
     file: &Path,
     prefix: &Path,
     base_prefix: &Path,
-    platform: Platform,
+    platform: Subdir,
     menu_mode: MenuMode,
 ) -> Result<Vec<Tracker>, MenuInstError> {
     let text = std::fs::read_to_string(file)?;

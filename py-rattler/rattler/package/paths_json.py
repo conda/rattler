@@ -1,13 +1,15 @@
 from __future__ import annotations
+
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
 from rattler.rattler import (
-    PyPathsJson,
+    PyFileMode,
     PyPathsEntry,
+    PyPathsJson,
     PyPathType,
     PyPrefixPlaceholder,
-    PyFileMode,
 )
 
 if TYPE_CHECKING:
@@ -85,11 +87,14 @@ class PathsJson:
         return PathsJson._from_py_paths_json(PyPathsJson.from_str(string))
 
     @classmethod
-    async def from_remote_url(cls, client: Client, url: str) -> PathsJson:
+    async def from_remote_url(cls, client: Client, url: str) -> PathsJson | None:
         """
         Fetches `info/paths.json` from a remote package archive URL.
         """
-        return cls._from_py_paths_json(await PyPathsJson.from_remote_url(client._client, url))
+        py_paths_json = await PyPathsJson.from_remote_url(client._client, url)
+        if py_paths_json is None:
+            return None
+        return cls._from_py_paths_json(py_paths_json)
 
     @staticmethod
     def package_path() -> Path:
@@ -125,7 +130,7 @@ class PathsJson:
         return PathsJson._from_py_paths_json(PyPathsJson.from_package_directory_with_deprecated_fallback(path))
 
     @property
-    def paths(self) -> List[PathsEntry]:
+    def paths(self) -> list[PathsEntry]:
         """
         All entries included in the package.
 
@@ -146,7 +151,7 @@ class PathsJson:
         return [PathsEntry._from_py_paths_entry(path) for path in self._inner.paths]
 
     @paths.setter
-    def paths(self, paths: List[PathsEntry]) -> None:
+    def paths(self, paths: list[PathsEntry]) -> None:
         self._inner.paths = [entry._inner for entry in paths]
 
     @property
@@ -181,11 +186,47 @@ class PathsJson:
 
         return paths_json
 
+    def sort(self) -> None:
+        """
+        Sorts the entries in `paths` in-place by their `relative_path` (`_path`).
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> paths_json.sort()
+        >>> paths_json
+        PathsJson()
+        >>>
+        ```
+        """
+        self._inner.sort()
+
     def __repr__(self) -> str:
         """
         Returns a representation of the PathsJson.
         """
         return "PathsJson()"
+
+    def to_json(self) -> str:
+        """
+        Returns a JSON string representation of the PathsJson.
+
+        Examples
+        --------
+        ```python
+        >>> paths = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> json_data = paths.to_json()
+        >>> "paths" in json_data
+        True
+        >>>
+        ```
+        """
+        return self._inner.to_json()
 
 
 class PathsEntry:
@@ -200,9 +241,9 @@ class PathsEntry:
         relative_path: str,
         no_link: bool,
         path_type: PathType,
-        prefix_placeholder: Optional[PrefixPlaceholder],
-        sha256: Optional[bytes],
-        size_in_bytes: Optional[int],
+        prefix_placeholder: PrefixPlaceholder | None,
+        sha256: bytes | None,
+        size_in_bytes: int | None,
     ) -> None:
         """
         Create a new paths entry.
@@ -339,11 +380,11 @@ class PathsEntry:
         return PathType._from_py_path_type(self._inner.path_type)
 
     @path_type.setter
-    def path_type(self, path_type: "PathType") -> None:
+    def path_type(self, path_type: PathType) -> None:
         self._inner.path_type = path_type._inner
 
     @property
-    def prefix_placeholder(self) -> Optional[PrefixPlaceholder]:
+    def prefix_placeholder(self) -> PrefixPlaceholder | None:
         """
         Optionally the placeholder prefix used in the file. If this value is `None`
         the prefix is not present in the file.
@@ -369,14 +410,14 @@ class PathsEntry:
         return None
 
     @prefix_placeholder.setter
-    def prefix_placeholder(self, placeholder: Optional[PrefixPlaceholder]) -> None:
+    def prefix_placeholder(self, placeholder: PrefixPlaceholder | None) -> None:
         if placeholder is None:
             self._inner.prefix_placeholder = None
         else:
             self._inner.prefix_placeholder = placeholder._inner
 
     @property
-    def sha256(self) -> Optional[bytes]:
+    def sha256(self) -> bytes | None:
         """
         A hex representation of the SHA256 hash of the contents of the file.
         This entry is only present in version 1 of the paths.json file.
@@ -399,11 +440,11 @@ class PathsEntry:
         return self._inner.sha256
 
     @sha256.setter
-    def sha256(self, sha: Optional[bytes]) -> None:
+    def sha256(self, sha: bytes | None) -> None:
         self._inner.sha256 = sha
 
     @property
-    def size_in_bytes(self) -> Optional[int]:
+    def size_in_bytes(self) -> int | None:
         """
         The size of the file in bytes.
         This entry is only present in version 1 of the paths.json file.
@@ -429,7 +470,7 @@ class PathsEntry:
         return None
 
     @size_in_bytes.setter
-    def size_in_bytes(self, size: Optional[int]) -> None:
+    def size_in_bytes(self, size: int | None) -> None:
         self._inner.size_in_bytes = size
 
     @classmethod
@@ -605,6 +646,49 @@ class PrefixPlaceholder:
         """
         return self._inner.placeholder
 
+    @property
+    def experimental_offsets(self) -> list[dict[str, Any]] | None:
+        """
+        The placeholder's occurrences in the file, recorded per encoding.
+
+        Returns `None` when the field is absent or invalid, or a list of offset groups mirroring
+        the JSON: `[{"encoding": str, "ranges": list[int] | list[list[int]]}]`. `ranges` is a
+        `list[int]` for text-mode files and a `list[list[int]]` for binary-mode files (grouped by
+        c-string). Occurrences inside the shebang region (see `shebang_length`) are excluded.
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> entry = paths_json.paths[-1]
+        >>> entry.prefix_placeholder.experimental_offsets
+        >>>
+        ```
+        """
+        return self._inner.experimental_offsets
+
+    @property
+    def experimental_shebang_length(self) -> int | None:
+        """
+        The length in bytes of the file's shebang region (the first line including its trailing
+        newline), or `None` when the file has no recorded shebang region or the recorded offsets
+        are invalid.
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> entry = paths_json.paths[-1]
+        >>> entry.prefix_placeholder.experimental_shebang_length
+        >>>
+        ```
+        """
+        return self._inner.experimental_shebang_length
+
     @classmethod
     def _from_py_prefix_placeholder(cls, py_prefix_placeholder: PyPrefixPlaceholder) -> PrefixPlaceholder:
         prefix_placeholder = cls.__new__(cls)
@@ -686,6 +770,33 @@ class FileMode:
         >>>
         """
         return self._inner is None
+
+    @property
+    def mode(self) -> Literal["binary", "text", "unknown"]:
+        """
+        The file mode as a string.
+
+        Examples
+        --------
+        ```python
+        >>> FileMode("text").mode
+        'text'
+        >>> FileMode("binary").mode
+        'binary'
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> paths_json.paths[-1].prefix_placeholder.file_mode.mode
+        'text'
+        >>>
+        ```
+        """
+        if self.binary:
+            return "binary"
+        elif self.text:
+            return "text"
+        else:
+            return "unknown"
 
     @classmethod
     def _from_py_file_mode(cls, py_file_mode: PyFileMode) -> FileMode:

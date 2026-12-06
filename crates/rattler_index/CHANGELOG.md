@@ -7,6 +7,350 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.12](https://github.com/conda/rattler/compare/rattler_index-v0.34.11...rattler_index-v0.34.12) - 2026-12-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_index-v0.34.10...rattler_index-v0.34.11) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_index-v0.34.9...rattler_index-v0.34.10) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_index-v0.34.8...rattler_index-v0.34.9) - 2026-11-16
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.8](https://github.com/conda/rattler/compare/rattler_index-v0.34.7...rattler_index-v0.34.8) - 2026-11-12
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.7](https://github.com/conda/rattler/compare/rattler_index-v0.34.6...rattler_index-v0.34.7) - 2026-11-06
+
+### Other
+
+- *(index)* read package archives in bulk ([#3089](https://github.com/conda/rattler/pull/3089))
+
+## [0.34.6](https://github.com/conda/rattler/compare/rattler_index-v0.34.5...rattler_index-v0.34.6) - 2026-11-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.5](https://github.com/conda/rattler/compare/rattler_index-v0.34.4...rattler_index-v0.34.5) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.34.4](https://github.com/conda/rattler/compare/rattler_index-v0.34.3...rattler_index-v0.34.4) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.3](https://github.com/conda/rattler/compare/rattler_index-v0.34.2...rattler_index-v0.34.3) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.2](https://github.com/conda/rattler/compare/rattler_index-v0.34.1...rattler_index-v0.34.2) - 2026-10-28
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.1](https://github.com/conda/rattler/compare/rattler_index-v0.34.0...rattler_index-v0.34.1) - 2026-10-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.0](https://github.com/conda/rattler/compare/rattler_index-v0.33.5...rattler_index-v0.34.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** `write_channel_notices` and `ensure_channel_initialized` take an `opendal` 0.59 `Operator`, and `RepodataFileMetadata::last_modified` is an `opendal` 0.59 `Timestamp` ([#2979](https://github.com/conda/rattler/pull/2979))
+
+### Other
+
+- bump opendal to 0.59 ([#2979](https://github.com/conda/rattler/pull/2979))
+
+## [0.33.5](https://github.com/conda/rattler/compare/rattler_index-v0.33.4...rattler_index-v0.33.5) - 2026-10-16
+
+### Fixed
+
+- index packages with flags into legacy repodata ([#2946](https://github.com/conda/rattler/pull/2946))
+
+## [0.33.4](https://github.com/conda/rattler/compare/rattler_index-v0.33.3...rattler_index-v0.33.4) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.33.3](https://github.com/conda/rattler/compare/rattler_index-v0.33.2...rattler_index-v0.33.3) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.33.2](https://github.com/conda/rattler/compare/rattler_index-v0.33.1...rattler_index-v0.33.2) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_config, rattler_package_streaming, rattler_s3
+
+## [0.33.1](https://github.com/conda/rattler/compare/rattler_index-v0.33.0...rattler_index-v0.33.1) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.33.0](https://github.com/conda/rattler/compare/rattler_index-v0.32.1...rattler_index-v0.33.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+- *(config)* configure virtual package detectors ([#2862](https://github.com/conda/rattler/pull/2862))
+
+## [0.32.1](https://github.com/conda/rattler/compare/rattler_index-v0.32.0...rattler_index-v0.32.1) - 2026-10-05
+
+### Added
+
+- *(conda-types)* parse virtual package detector registrations ([#2859](https://github.com/conda/rattler/pull/2859))
+- emit consistent v3 repodata ([#2668](https://github.com/conda/rattler/pull/2668))
+
+### Fixed
+
+- use CMake for aws-lc-sys in Conda builds to preserve jitterentropy's required optimization flags
+
+## [0.32.0](https://github.com/conda/rattler/compare/rattler_index-v0.31.7...rattler_index-v0.32.0) - 2026-09-29
+
+### Added
+
+- *(sigstore)* add FulcioCiClaims from `1.3.6.1.4.1.57264.1` ([#2844](https://github.com/conda/rattler/pull/2844))
+
+### Other
+
+- *(index)* [**breaking**] build S3 operators from `S3CredentialSource` ([#2847](https://github.com/conda/rattler/pull/2847))
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.31.7](https://github.com/conda/rattler/compare/rattler_index-v0.31.6...rattler_index-v0.31.7) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+- *(rattler_index)* Write indexed_timestamp ([#2797](https://github.com/conda/rattler/pull/2797))
+- Add attestations to PackageRecord and rattler-index/upload ([#2773](https://github.com/conda/rattler/pull/2773))
+
+### Fixed
+
+- *(index)* stop advertising the legacy layout as "v0" ([#2785](https://github.com/conda/rattler/pull/2785))
+
+## [0.31.6](https://github.com/conda/rattler/compare/rattler_index-v0.31.5...rattler_index-v0.31.6) - 2026-09-17
+
+### Added
+
+- *(rattler_conda_types)* Add indexed_timestamp ([#2790](https://github.com/conda/rattler/pull/2790))
+
+### Fixed
+
+- keep v3-only extra dependencies in legacy repodata ([#2809](https://github.com/conda/rattler/pull/2809))
+
+## [0.31.5](https://github.com/conda/rattler/compare/rattler_index-v0.31.4...rattler_index-v0.31.5) - 2026-09-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.31.4](https://github.com/conda/rattler/compare/rattler_index-v0.31.3...rattler_index-v0.31.4) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_conda_types, rattler_config, rattler_networking, rattler_s3
+
+## [0.31.3](https://github.com/conda/rattler/compare/rattler_index-v0.31.2...rattler_index-v0.31.3) - 2026-08-26
+
+### Fixed
+
+- keep legacy-compatible extra_depends in legacy repodata ([#2721](https://github.com/conda/rattler/pull/2721))
+- canonicalize MatchSpecs in v3 repodata ([#2718](https://github.com/conda/rattler/pull/2718))
+
+### Other
+
+- rename CEP 146 to CEP 48 ([#2717](https://github.com/conda/rattler/pull/2717))
+
+## [0.31.2](https://github.com/conda/rattler/compare/rattler_index-v0.31.1...rattler_index-v0.31.2) - 2026-08-21
+
+### Added
+
+- add the CEP 48 repodata wire model ([#2669](https://github.com/conda/rattler/pull/2669))
+
+### Fixed
+
+- resolve build backends from conda-forge without a version pin ([#2689](https://github.com/conda/rattler/pull/2689))
+
+## [0.31.1](https://github.com/conda/rattler/compare/rattler_index-v0.31.0...rattler_index-v0.31.1) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_config, rattler_package_streaming, rattler_s3
+
+## [0.31.0](https://github.com/conda/rattler/compare/rattler_index-v0.30.11...rattler_index-v0.31.0) - 2026-08-11
+
+### Added
+
+- add CEP-6 channel notice support ([#2639](https://github.com/conda/rattler/pull/2639))
+
+### Other
+
+- unblock pixi setup and source package builds ([#2642](https://github.com/conda/rattler/pull/2642))
+
+## [0.30.11](https://github.com/conda/rattler/compare/rattler_index-v0.30.10...rattler_index-v0.30.11) - 2026-08-03
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.30.10](https://github.com/conda/rattler/compare/rattler_index-v0.30.9...rattler_index-v0.30.10) - 2026-07-24
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.30.9](https://github.com/conda/rattler/compare/rattler_index-v0.30.8...rattler_index-v0.30.9) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.30.8](https://github.com/conda/rattler/compare/rattler_index-v0.30.7...rattler_index-v0.30.8) - 2026-07-09
+
+### Fixed
+
+- make shard creation deterministic ([#2553](https://github.com/conda/rattler/pull/2553))
+
+### Other
+
+- make the extension mechanism reliable and self-serving ([#2557](https://github.com/conda/rattler/pull/2557))
+
+## [0.30.7](https://github.com/conda/rattler/compare/rattler_index-v0.30.6...rattler_index-v0.30.7) - 2026-06-26
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.30.6](https://github.com/conda/rattler/compare/rattler_index-v0.30.5...rattler_index-v0.30.6) - 2026-06-17
+
+### Other
+
+- update opendal and upload concurrently ([#2518](https://github.com/conda/rattler/pull/2518))
+
+## [0.30.5](https://github.com/conda/rattler/compare/rattler_index-v0.30.4...rattler_index-v0.30.5) - 2026-06-17
+
+### Fixed
+
+- *(rattler_index)* use atomic writes for repodata.json to support memory-mapped files ([#2511](https://github.com/conda/rattler/pull/2511))
+
+## [0.30.4](https://github.com/conda/rattler/compare/rattler_index-v0.30.3...rattler_index-v0.30.4) - 2026-06-09
+
+### Fixed
+
+- (de)serialize `info.repodata_revisions` as dictionary ([#2485](https://github.com/conda/rattler/pull/2485))
+
+## [0.30.3](https://github.com/conda/rattler/compare/rattler_index-v0.30.2...rattler_index-v0.30.3) - 2026-06-03
+
+### Added
+
+- *(rattler-bin)* Add inject-into-prefix and remove-from-prefix subcommands ([#2465](https://github.com/conda/rattler/pull/2465))
+
+## [0.30.2](https://github.com/conda/rattler/compare/rattler_index-v0.30.1...rattler_index-v0.30.2) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- graduate extras, conditionals, and flags from experimental ([#2450](https://github.com/conda/rattler/pull/2450))
+- replace `chrono` with `jiff` ([#1905](https://github.com/conda/rattler/pull/1905))
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.30.1](https://github.com/conda/rattler/compare/rattler_index-v0.30.0...rattler_index-v0.30.1) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.30.0](https://github.com/conda/rattler/compare/rattler_index-v0.29.0...rattler_index-v0.30.0) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_index-v0.28.2...rattler_index-v0.29.0) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+- upgrade reqwest to 0.13 and bump related crates ([#2419](https://github.com/conda/rattler/pull/2419))
+
+## [0.28.2](https://github.com/conda/rattler/compare/rattler_index-v0.28.1...rattler_index-v0.28.2) - 2026-05-07
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.28.1](https://github.com/conda/rattler/compare/rattler_index-v0.28.0...rattler_index-v0.28.1) - 2026-05-01
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_package_streaming, rattler_config, rattler_networking, rattler_s3
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_index-v0.27.23...rattler_index-v0.28.0) - 2026-04-30
+
+### Added
+
+- implement simplified variant selection with `flags` ([#2381](https://github.com/conda/rattler/pull/2381))
+- add repodata revisions as proposed in CEP ([#2379](https://github.com/conda/rattler/pull/2379))
+- add support for CEP-42 channel relations in repodata ([#2370](https://github.com/conda/rattler/pull/2370))
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.27.23](https://github.com/conda/rattler/compare/rattler_index-v0.27.22...rattler_index-v0.27.23) - 2026-04-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_config, rattler_s3
+
+## [0.27.22](https://github.com/conda/rattler/compare/rattler_index-v0.27.21...rattler_index-v0.27.22) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.27.21](https://github.com/conda/rattler/compare/rattler_index-v0.27.20...rattler_index-v0.27.21) - 2026-04-07
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [0.27.20](https://github.com/conda/rattler/compare/rattler_index-v0.27.19...rattler_index-v0.27.20) - 2026-03-25
 
 ### Other

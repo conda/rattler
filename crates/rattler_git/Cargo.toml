@@ -1,25 +1,29 @@
 [package]
 name = "rattler_git"
-version = "0.1.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Git operations support for rattler-build"
+description = "Git operations support for rattler based crates"
 
 [dependencies]
 dashmap = { workspace = true }
 dunce = { workspace = true }
 fs-err = { workspace = true, features = ["tokio"] }
+rattler_networking = { workspace = true }
 rattler_prefix_guard = { workspace = true }
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process", "rt-multi-thread"] }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 urlencoding = { workspace = true }
 which = { workspace = true }
+xxhash-rust = { workspace = true, features = ["xxh3"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt"] }

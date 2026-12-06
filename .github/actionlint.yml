@@ -1,0 +1,10 @@
+self-hosted-runner:
+  labels:
+    # Remove once actionlint knows this GitHub-hosted label: https://github.com/rhysd/actionlint/issues/682
+    - ubuntu-26.04
+
+paths:
+  .github/workflows/vouch-manage-by-issue.yml:
+    # actionlint does not know `concurrency.queue` yet: https://github.com/rhysd/actionlint/issues/654
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

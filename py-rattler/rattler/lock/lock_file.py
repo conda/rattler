@@ -1,9 +1,15 @@
 from __future__ import annotations
-import os
-from typing import Dict, List, Optional, Tuple
-from rattler.lock.environment import Environment
 
+import os
+from typing import TYPE_CHECKING
+
+from rattler.lock.channel import LockChannel
+from rattler.lock.environment import Environment
 from rattler.rattler import PyLockFile
+from rattler.repo_data.record import RepoDataRecord
+
+if TYPE_CHECKING:
+    from rattler.lock.platform import LockPlatform
 
 
 class LockFile:
@@ -14,13 +20,17 @@ class LockFile:
 
     _lock_file: PyLockFile
 
-    def __init__(self, envs: Dict[str, Environment]) -> None:
+    def __init__(self, platforms: list[LockPlatform]) -> None:
         """
-        Create a new rattler-lock file.
+        Create a new rattler-lock file with the given platforms.
 
-        `envs` maps each environment to its name.
+        Packages can be added using the `add_conda_package` and `add_pypi_package` methods.
+        Channels can be set using the `set_channels` method.
+
+        Args:
+            platforms: The list of platforms this lock file supports.
         """
-        self._lock_file = PyLockFile({name: env._env for (name, env) in envs.items()})
+        self._lock_file = PyLockFile([p._inner for p in platforms])
 
     @staticmethod
     def from_path(path: os.PathLike[str]) -> LockFile:
@@ -54,7 +64,7 @@ class LockFile:
         """
         return self._lock_file.to_path(path)
 
-    def environments(self) -> List[Tuple[str, Environment]]:
+    def environments(self) -> list[tuple[str, Environment]]:
         """
         Returns an iterator over all environments defined in the lock-file.
 
@@ -69,7 +79,7 @@ class LockFile:
         """
         return [(name, Environment._from_py_environment(e)) for (name, e) in self._lock_file.environments()]
 
-    def environment(self, name: str) -> Optional[Environment]:
+    def environment(self, name: str) -> Environment | None:
         """
         Returns the environment with the given name.
 
@@ -87,7 +97,7 @@ class LockFile:
             return Environment._from_py_environment(env)
         return None
 
-    def default_environment(self) -> Optional[Environment]:
+    def default_environment(self) -> Environment | None:
         """
         Returns the environment with the default name as defined by [`DEFAULT_ENVIRONMENT_NAME`].
 
@@ -101,6 +111,97 @@ class LockFile:
         ```
         """
         return Environment._from_py_environment(self._lock_file.default_environment())
+
+    def platforms(self) -> list[LockPlatform]:
+        """
+        Returns all platforms defined in the lock-file.
+
+        Examples
+        --------
+        ```python
+        >>> from rattler import LockFile, LockPlatform
+        >>> lock_file = LockFile([LockPlatform("linux-64"), LockPlatform("osx-arm64")])
+        >>> lock_file.platforms()
+        [LockPlatform(name='linux-64'), LockPlatform(name='osx-arm64')]
+        >>>
+        ```
+        """
+        from rattler.lock.platform import LockPlatform
+
+        return [LockPlatform._from_py_lock_platform(p) for p in self._lock_file.platforms()]
+
+    def set_channels(self, environment: str, channels: list[LockChannel]) -> None:
+        """
+        Sets the channels for the given environment.
+
+        Args:
+            environment: The name of the environment.
+            channels: The list of channels to set.
+
+        Examples
+        --------
+        ```python
+        >>> from rattler import LockFile, LockPlatform, LockChannel
+        >>> lock_file = LockFile([LockPlatform("linux-64")])
+        >>> lock_file.set_channels("default", [LockChannel("https://conda.anaconda.org/conda-forge/")])
+        >>>
+        ```
+        """
+        self._lock_file.set_channels(environment, [c._channel for c in channels])
+
+    def add_conda_package(self, environment: str, platform: LockPlatform, record: RepoDataRecord) -> None:
+        """
+        Adds a conda package to the lock file for the given environment and platform.
+
+        The platform must be one of the platforms specified when creating the lock file.
+
+        Args:
+            environment: The name of the environment.
+            platform: The platform to add the package for.
+            record: The repo data record of the package to add.
+
+        Raises:
+            Exception: If the platform is not one of the platforms in this lock file.
+
+        Examples
+        --------
+        ```python
+        >>> from rattler import LockFile, LockPlatform
+        >>> lock_file = LockFile([LockPlatform("linux-64")])
+        >>> # lock_file.add_conda_package("default", LockPlatform("linux-64"), some_record)
+        >>>
+        ```
+        """
+        self._lock_file.add_conda_package(environment, platform._inner, record._record)
+
+    def add_pypi_package(
+        self, environment: str, platform: LockPlatform, name: str, version: str, location: str
+    ) -> None:
+        """
+        Adds a pypi package to the lock file for the given environment and platform.
+
+        The platform must be one of the platforms specified when creating the lock file.
+
+        Args:
+            environment: The name of the environment.
+            platform: The platform to add the package for.
+            name: The name of the package.
+            version: The version of the package.
+            location: The URL or path where the package can be found.
+
+        Raises:
+            Exception: If the platform is not one of the platforms in this lock file.
+
+        Examples
+        --------
+        ```python
+        >>> from rattler import LockFile, LockPlatform
+        >>> lock_file = LockFile([LockPlatform("linux-64")])
+        >>> # lock_file.add_pypi_package("default", LockPlatform("linux-64"), "requests", "2.28.0", "https://...")
+        >>>
+        ```
+        """
+        self._lock_file.add_pypi_package(environment, platform._inner, name, version, location)
 
     @classmethod
     def _from_py_lock_file(cls, py_lock_file: PyLockFile) -> LockFile:

@@ -1,18 +1,21 @@
 use std::{path::Path, str::FromStr, sync::Arc, time::SystemTime};
 
-use super::{ShardedRepodata, REPODATA_SHARDS_FILENAME, SHARDS_CACHE_SUFFIX};
+use super::{REPODATA_SHARDS_FILENAME, SHARDS_CACHE_SUFFIX, ShardedRepodata};
 use crate::{
-    fetch::CacheAction,
-    gateway::{error::SubdirNotFoundError, sharded_subdir::decode_zst_bytes_async},
-    reporter::{DownloadReporter, ResponseReporterExt},
-    utils::url_to_cache_filename,
     GatewayError, Reporter,
+    fetch::CacheAction,
+    gateway::{
+        error::SubdirNotFoundError,
+        sharded_subdir::{decode_zst_bytes_async, is_missing_sharded_repodata_status},
+    },
+    reporter::{DownloadProgressGuard, ResponseReporterExt},
+    utils::url_to_cache_filename,
 };
 use async_fd_lock::{LockWrite, RwLockWriteGuard};
 use bytes::Bytes;
 use fs_err::tokio as tokio_fs;
-use futures::{future::OptionFuture, TryFutureExt};
-use http::{HeaderMap, Method, StatusCode, Uri};
+use futures::{TryFutureExt, future::OptionFuture};
+use http::{HeaderMap, Method, Uri};
 use http_cache_semantics::{AfterResponse, BeforeRequest, CachePolicy, RequestLike};
 use rattler_conda_types::Channel;
 use rattler_networking::LazyClient;
@@ -54,7 +57,7 @@ pub async fn fetch_index(
         cache_path: &Path,
         policy: CachePolicy,
         response: Response,
-        reporter: Option<(&dyn DownloadReporter, usize)>,
+        download: DownloadProgressGuard<'_>,
         permit: Option<tokio::sync::SemaphorePermit<'_>>,
     ) -> Result<ShardedRepodata, GatewayError> {
         let response = response.error_for_status()?;
@@ -74,11 +77,9 @@ pub async fn fetch_index(
 
         // Read the bytes of the response
         let response_url = response.url().clone();
-        let bytes = response.bytes_with_progress(reporter).await?;
+        let bytes = response.bytes_with_progress(download.reporter()).await?;
 
-        if let Some((reporter, index)) = reporter {
-            reporter.on_download_complete(&response_url, index);
-        }
+        download.finish(&response_url);
 
         // Decompress the bytes
         let decoded_bytes = Bytes::from(decode_zst_bytes_async(bytes, response_url.clone()).await?);
@@ -161,140 +162,159 @@ pub async fn fetch_index(
     let canonical_request = SimpleRequest::get(&canonical_shards_url);
 
     // Try reading the cached file
-    if cache_action != CacheAction::NoCache {
-        if let Ok(cache_header) = read_cached_index(&mut cache_reader).await {
-            // Check if the cache indicates the resource was not found (404)
-            if cache_header.not_found {
-                tracing::debug!("cached 404 for sharded index at {channel_base_url}");
-                return Err(create_subdir_not_found_error(channel_base_url));
+    if cache_action != CacheAction::NoCache
+        && let Ok(cache_header) = read_cached_index(&mut cache_reader).await
+    {
+        // Check if the cache indicates the resource was unavailable
+        // (404 or 501)
+        if cache_header.not_found {
+            tracing::debug!(
+                "cached not-available response for sharded index at {channel_base_url}"
+            );
+            return Err(create_subdir_not_found_error(channel_base_url));
+        }
+
+        // If we are in cache-only mode we can't fetch the index from the server
+        if cache_action == CacheAction::ForceCacheOnly {
+            if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
+                tracing::debug!("using locally cached shard index for {channel_base_url}");
+                return Ok(shard_index);
             }
-
-            // If we are in cache-only mode we can't fetch the index from the server
-            if cache_action == CacheAction::ForceCacheOnly {
-                if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
-                    tracing::debug!("using locally cached shard index for {channel_base_url}");
-                    return Ok(shard_index);
-                }
-            } else {
-                match cache_header
-                    .policy
-                    .before_request(&canonical_request, SystemTime::now())
-                {
-                    BeforeRequest::Fresh(_) => {
-                        if let Ok(shard_index) =
-                            read_shard_index_from_reader(&mut cache_reader).await
-                        {
-                            tracing::debug!("shard index cache hit");
-                            return Ok(shard_index);
-                        }
+        } else {
+            match cache_header
+                .policy
+                .before_request(&canonical_request, SystemTime::now())
+            {
+                BeforeRequest::Fresh(_) => {
+                    if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
+                        tracing::debug!("shard index cache hit");
+                        return Ok(shard_index);
                     }
-                    BeforeRequest::Stale {
-                        request: state_request,
-                        ..
-                    } => {
-                        if cache_action == CacheAction::UseCacheOnly {
-                            return Err(GatewayError::CacheError(
-                                format!("the sharded index cache for {channel_base_url} is stale and cache-only mode is enabled"),
-                            ));
-                        }
+                }
+                BeforeRequest::Stale {
+                    request: state_request,
+                    ..
+                } => {
+                    if cache_action == CacheAction::UseCacheOnly {
+                        // Cache-only and what we have may not be used, so this
+                        // subdir has no sharded index we can read. The caller
+                        // falls back to `repodata.json`.
+                        return Err(GatewayError::ShardedIndexNotCached(
+                            channel_base_url.clone().redact(),
+                        ));
+                    }
 
-                        // Determine the actual URL to use for the request
-                        let shards_url = channel_base_url
-                            .join(REPODATA_SHARDS_FILENAME)
-                            .expect("invalid shard base url");
+                    // Determine the actual URL to use for the request
+                    let shards_url = channel_base_url
+                        .join(REPODATA_SHARDS_FILENAME)
+                        .expect("invalid shard base url");
 
-                        // Construct the actual request that we will send
-                        let request = client
-                            .client()
-                            .get(shards_url.clone())
-                            .headers(state_request.headers().clone())
-                            .build()
-                            .expect("failed to build request for shard index");
+                    // Construct the actual request that we will send
+                    let request = client
+                        .client()
+                        .get(shards_url.clone())
+                        .headers(state_request.headers().clone())
+                        .build()
+                        .expect("failed to build request for shard index");
 
-                        // Acquire a permit to do a request
-                        let request_permit = OptionFuture::from(
-                            concurrent_requests_semaphore
-                                .as_deref()
-                                .map(tokio::sync::Semaphore::acquire),
-                        )
-                        .await
-                        .transpose()
-                        .expect("failed to acquire semaphore permit");
+                    // Acquire a permit to do a request
+                    let request_permit = OptionFuture::from(
+                        concurrent_requests_semaphore
+                            .as_deref()
+                            .map(tokio::sync::Semaphore::acquire),
+                    )
+                    .await
+                    .transpose()
+                    .expect("failed to acquire semaphore permit");
 
-                        // Send the request
-                        let download_reporter = reporter
-                            .and_then(Reporter::download_reporter)
-                            .map(|r| (r, r.on_download_start(&shards_url)));
-                        let response = client.client().execute(request).await?;
+                    // Send the request
+                    let download = DownloadProgressGuard::start(
+                        reporter.and_then(Reporter::download_reporter),
+                        &shards_url,
+                    );
+                    let response = client.client().execute(request).await?;
 
-                        // Check if the resource was not found (404)
-                        if response.status() == StatusCode::NOT_FOUND {
-                            tracing::debug!(
-                                "sharded index not found (404) at {channel_base_url}, caching this result"
-                            );
+                    // Check if the resource was not found (404) or not
+                    // implemented (501). Treat 501 the same as 404 so we
+                    // fall back to repodata.json when a server does not
+                    // support sharded repodata.
+                    if is_missing_sharded_repodata_status(response.status()) {
+                        tracing::debug!(
+                            "sharded index unavailable ({}) at {channel_base_url}, caching this result",
+                            response.status()
+                        );
 
-                            // Cache the 404 response
-                            let policy = CachePolicy::new(&canonical_request, &response);
-                            write_not_found_cache(cache_reader.into_inner().inner_mut(), policy)
-                                .await
-                                .map_err(|e| {
-                                    GatewayError::IoError(
-                                        format!(
-                                            "failed to write 404 cache for shard index to {}",
-                                            cache_path.display()
-                                        ),
-                                        e,
+                        // Cache the not-available response
+                        let policy = CachePolicy::new(&canonical_request, &response);
+                        write_not_found_cache(cache_reader.into_inner().inner_mut(), policy)
+                            .await
+                            .map_err(|e| {
+                                GatewayError::IoError(
+                                    format!(
+                                        "failed to write not-found cache for shard index to {}",
+                                        cache_path.display()
+                                    ),
+                                    e,
+                                )
+                            })?;
+
+                        download.finish(response.url());
+
+                        // Return SubdirNotFoundError to trigger fallback
+                        return Err(create_subdir_not_found_error(channel_base_url));
+                    }
+
+                    match cache_header.policy.after_response(
+                        &state_request,
+                        &response,
+                        SystemTime::now(),
+                    ) {
+                        AfterResponse::NotModified(policy, _) => {
+                            download.finish(response.url());
+
+                            match read_shard_index_with_bytes(&mut cache_reader).await {
+                                Ok((shard_index, bytes)) => {
+                                    // The 304 carries refreshed caching headers. Store them
+                                    // with the cached body so later loads treat the index as
+                                    // fresh instead of revalidating it again.
+                                    write_shard_index_cache(
+                                        cache_reader.get_mut().inner_mut(),
+                                        policy,
+                                        bytes,
                                     )
-                                })?;
-
-                            if let Some((reporter, index)) = download_reporter {
-                                reporter.on_download_complete(response.url(), index);
-                            }
-
-                            // Return SubdirNotFoundError to trigger fallback
-                            return Err(create_subdir_not_found_error(channel_base_url));
-                        }
-
-                        match cache_header.policy.after_response(
-                            &state_request,
-                            &response,
-                            SystemTime::now(),
-                        ) {
-                            AfterResponse::NotModified(_policy, _) => {
-                                // The cached file is still valid
-                                match read_shard_index_from_reader(&mut cache_reader).await {
-                                    Ok(shard_index) => {
-                                        tracing::debug!("shard index cache was not modified");
-                                        if let Some((reporter, index)) = download_reporter {
-                                            reporter.on_download_complete(response.url(), index);
-                                        }
-                                        // If reading the file failed for some reason we'll just
-                                        // fetch it again.
-                                        return Ok(shard_index);
-                                    }
-                                    Err(e) => {
-                                        tracing::warn!(
-                                            "the cached shard index has been corrupted: {e}"
-                                        );
-                                        if let Some((reporter, index)) = download_reporter {
-                                            reporter.on_download_complete(response.url(), index);
-                                        }
-                                    }
+                                    .await
+                                    .map_err(|e| {
+                                        GatewayError::IoError(
+                                            format!(
+                                                "failed to update shard index cache at {}",
+                                                cache_path.display()
+                                            ),
+                                            e,
+                                        )
+                                    })?;
+                                    tracing::debug!("shard index cache was not modified");
+                                    return Ok(shard_index);
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        %error,
+                                        "the cached shard index is corrupted, fetching it again"
+                                    );
                                 }
                             }
-                            AfterResponse::Modified(policy, _) => {
-                                // Close the old file so we can create a new one.
-                                tracing::debug!("shard index cache has become stale");
-                                return from_response(
-                                    cache_reader.into_inner(),
-                                    &cache_path,
-                                    policy,
-                                    response,
-                                    download_reporter,
-                                    request_permit,
-                                )
-                                .await;
-                            }
+                        }
+                        AfterResponse::Modified(policy, _) => {
+                            // Close the old file so we can create a new one.
+                            tracing::debug!("shard index cache has become stale");
+                            return from_response(
+                                cache_reader.into_inner(),
+                                &cache_path,
+                                policy,
+                                response,
+                                download,
+                                request_permit,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -303,9 +323,9 @@ pub async fn fetch_index(
     }
 
     if cache_action == CacheAction::ForceCacheOnly {
-        return Err(GatewayError::CacheError(format!(
-            "the sharded index cache for {channel_base_url} is not available"
-        )));
+        return Err(GatewayError::ShardedIndexNotCached(
+            channel_base_url.clone().redact(),
+        ));
     }
 
     tracing::debug!("fetching fresh shard index");
@@ -333,9 +353,8 @@ pub async fn fetch_index(
     .expect("failed to acquire semaphore permit");
 
     // Do a fresh requests
-    let reporter = reporter
-        .and_then(Reporter::download_reporter)
-        .map(|r| (r, r.on_download_start(&shards_url)));
+    let download =
+        DownloadProgressGuard::start(reporter.and_then(Reporter::download_reporter), &shards_url);
     let response = client
         .client()
         .execute(
@@ -345,18 +364,23 @@ pub async fn fetch_index(
         )
         .await?;
 
-    // Check if the resource was not found (404)
-    if response.status() == StatusCode::NOT_FOUND {
-        tracing::debug!("sharded index not found (404) at {channel_base_url}, caching this result");
+    // Check if the resource was not found (404) or not implemented (501).
+    // Treat 501 the same as 404 so we fall back to repodata.json when a
+    // server does not support sharded repodata.
+    if is_missing_sharded_repodata_status(response.status()) {
+        tracing::debug!(
+            "sharded index unavailable ({}) at {channel_base_url}, caching this result",
+            response.status()
+        );
 
-        // Cache the 404 response
+        // Cache the not-available response
         let policy = CachePolicy::new(&canonical_request, &response);
         write_not_found_cache(cache_reader.into_inner().inner_mut(), policy)
             .await
             .map_err(|e| {
                 GatewayError::IoError(
                     format!(
-                        "failed to write 404 cache for shard index to {}",
+                        "failed to write not-found cache for shard index to {}",
                         cache_path.display()
                     ),
                     e,
@@ -373,7 +397,7 @@ pub async fn fetch_index(
         &cache_path,
         policy,
         response,
-        reporter,
+        download,
         request_permit,
     )
     .await
@@ -434,7 +458,7 @@ pub async fn write_shard_index_cache(
     .await
 }
 
-/// Writes a 404 (not found) marker to the cache file.
+/// Writes a not-available marker (404 or 501) to the cache file.
 async fn write_not_found_cache(cache_file: &mut File, policy: CachePolicy) -> std::io::Result<()> {
     write_cache(
         cache_file,
@@ -451,14 +475,25 @@ async fn write_not_found_cache(cache_file: &mut File, policy: CachePolicy) -> st
 pub async fn read_shard_index_from_reader<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
 ) -> Result<ShardedRepodata, GatewayError> {
-    // Read the file to memory
+    Ok(read_shard_index_with_bytes(reader).await?.0)
+}
+
+/// Reads the shard index from a reader and deserializes it, also returning the
+/// raw bytes so the caller can write them back to the cache.
+async fn read_shard_index_with_bytes<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+) -> Result<(ShardedRepodata, Bytes), GatewayError> {
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
         .await
         .map_err(|e| GatewayError::IoError("failed to read shard index buffer".to_string(), e))?;
+    let bytes = Bytes::from(bytes);
+    Ok((parse_shard_index(bytes.clone()).await?, bytes))
+}
 
-    // Deserialize the bytes
+/// Deserializes a decoded (decompressed) shard index.
+async fn parse_shard_index(bytes: Bytes) -> Result<ShardedRepodata, GatewayError> {
     run_blocking_task(move || {
         rmp_serde::from_slice(&bytes)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
@@ -471,7 +506,8 @@ pub async fn read_shard_index_from_reader<R: AsyncRead + Unpin>(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CacheHeader {
     pub policy: CachePolicy,
-    /// Indicates whether the resource was not found (404) on the remote.
+    /// Indicates whether the resource was reported as unavailable (404 Not
+    /// Found or 501 Not Implemented) by the remote.
     #[serde(default)]
     pub not_found: bool,
 }

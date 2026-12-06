@@ -7,6 +7,368 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.11](https://github.com/conda/rattler/compare/rattler-v0.55.10...rattler-v0.55.11) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.55.10](https://github.com/conda/rattler/compare/rattler-v0.55.9...rattler-v0.55.10) - 2026-12-02
+
+### Fixed
+
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+- reject python_site_packages_path outside the prefix ([#3231](https://github.com/conda/rattler/pull/3231))
+
+### Other
+
+- *(ci)* Lock file maintenance ([#3216](https://github.com/conda/rattler/pull/3216))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.55.9](https://github.com/conda/rattler/compare/rattler-v0.55.8...rattler-v0.55.9) - 2026-11-16
+
+### Other
+
+- updated the following local packages: rattler_shell, rattler_menuinst
+
+## [0.55.8](https://github.com/conda/rattler/compare/rattler-v0.55.7...rattler-v0.55.8) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache, rattler_shell, rattler_menuinst, rattler_config, rattler_networking, rattler_package_streaming, rattler_sigstore
+
+## [0.55.7](https://github.com/conda/rattler/compare/rattler-v0.55.6...rattler-v0.55.7) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.55.6](https://github.com/conda/rattler/compare/rattler-v0.55.5...rattler-v0.55.6) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_menuinst, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache, rattler_shell, rattler_sigstore
+
+## [0.55.5](https://github.com/conda/rattler/compare/rattler-v0.55.4...rattler-v0.55.5) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.55.4](https://github.com/conda/rattler/compare/rattler-v0.55.3...rattler-v0.55.4) - 2026-10-30
+
+### Fixed
+
+- *(install)* do not record sha256_in_prefix for softlinks ([#2983](https://github.com/conda/rattler/pull/2983))
+
+## [0.55.3](https://github.com/conda/rattler/compare/rattler-v0.55.2...rattler-v0.55.3) - 2026-10-30
+
+### Fixed
+
+- support raw wheel script shebangs ([#3039](https://github.com/conda/rattler/pull/3039))
+
+## [0.55.2](https://github.com/conda/rattler/compare/rattler-v0.55.1...rattler-v0.55.2) - 2026-10-28
+
+### Added
+
+- *(cache)* download and cache wheels as extracted conda packages ([#2964](https://github.com/conda/rattler/pull/2964))
+
+## [0.55.1](https://github.com/conda/rattler/compare/rattler-v0.55.0...rattler-v0.55.1) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_config, rattler_cache, rattler_shell, rattler_menuinst, rattler_sigstore
+
+## [0.55.0](https://github.com/conda/rattler/compare/rattler-v0.54.2...rattler-v0.55.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** `Installer::with_attestation_policy` takes a `rattler_sigstore` 0.3 `VerificationPolicy` ([#2977](https://github.com/conda/rattler/pull/2977))
+
+### Added
+
+- add rattler_vfs crate ([#2566](https://github.com/conda/rattler/pull/2566))
+
+## [0.54.2](https://github.com/conda/rattler/compare/rattler-v0.54.1...rattler-v0.54.2) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_package_streaming, rattler_cache, rattler_config, rattler_networking, rattler_shell, rattler_menuinst, rattler_sigstore
+
+## [0.54.1](https://github.com/conda/rattler/compare/rattler-v0.54.0...rattler-v0.54.1) - 2026-10-13
+
+### Fixed
+
+- *(install)* preserve code signing identifier/requirements when re-signing on macOS ([#2930](https://github.com/conda/rattler/pull/2930))
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.54.0](https://github.com/conda/rattler/compare/rattler-v0.53.1...rattler-v0.54.0) - 2026-10-09
+
+### Added
+
+- *(auth)* expose OAuth audience through the login CLI ([#2921](https://github.com/conda/rattler/pull/2921))
+- *(auth)* [**breaking**] reuse host credentials for explicit API origins ([#2920](https://github.com/conda/rattler/pull/2920))
+
+## [0.53.1](https://github.com/conda/rattler/compare/rattler-v0.53.0...rattler-v0.53.1) - 2026-10-07
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [0.53.0](https://github.com/conda/rattler/compare/rattler-v0.52.1...rattler-v0.53.0) - 2026-10-06
+
+### Added
+
+- *(auth)* [**breaking**] Add RFC 8693 workload-identity login ([#2897](https://github.com/conda/rattler/pull/2897))
+
+### Other
+
+- Delete clippy overrides ([#2907](https://github.com/conda/rattler/pull/2907))
+
+## [0.52.1](https://github.com/conda/rattler/compare/rattler-v0.52.0...rattler-v0.52.1) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.52.0](https://github.com/conda/rattler/compare/rattler-v0.51.0...rattler-v0.52.0) - 2026-10-05
+
+### Added
+
+- *(auth)* support audiences in existing OAuth flows ([#2880](https://github.com/conda/rattler/pull/2880))
+- Implementation offsets in paths.json ([#2565](https://github.com/conda/rattler/pull/2565))
+
+## [0.51.0](https://github.com/conda/rattler/compare/rattler-v0.50.0...rattler-v0.51.0) - 2026-09-29
+
+### Fixed
+
+- replace existing files instead of overwriting them when copying ([#2827](https://github.com/conda/rattler/pull/2827))
+
+### Other
+
+- *(networking)* [**breaking**] replace anyhow with typed thiserror ([#2869](https://github.com/conda/rattler/pull/2869))
+- *(ci)* Update Rust crate generic-array to v0.14.9 ([#2747](https://github.com/conda/rattler/pull/2747))
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.50.0](https://github.com/conda/rattler/compare/rattler-v0.49.0...rattler-v0.50.0) - 2026-09-23
+
+### Added
+
+- integrate Sigstore verification into installation ([#2795](https://github.com/conda/rattler/pull/2795))
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [0.49.0](https://github.com/conda/rattler/compare/rattler-v0.48.7...rattler-v0.49.0) - 2026-09-17
+
+### Other
+
+- [**breaking**] remove Platform::Unknown, make Platform::current() return Option ([#2786](https://github.com/conda/rattler/pull/2786))
+
+## [0.48.7](https://github.com/conda/rattler/compare/rattler-v0.48.6...rattler-v0.48.7) - 2026-09-04
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_menuinst, rattler_cache
+
+## [0.48.6](https://github.com/conda/rattler/compare/rattler-v0.48.5...rattler-v0.48.6) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_conda_types, rattler_config, rattler_networking, rattler_cache, rattler_shell, rattler_menuinst
+
+## [0.48.5](https://github.com/conda/rattler/compare/rattler-v0.48.4...rattler-v0.48.5) - 2026-08-26
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_package_streaming, rattler_networking, rattler_cache, rattler_shell, rattler_menuinst
+
+## [0.48.4](https://github.com/conda/rattler/compare/rattler-v0.48.3...rattler-v0.48.4) - 2026-08-21
+
+### Other
+
+- *(ci)* Pin dependencies ([#2691](https://github.com/conda/rattler/pull/2691))
+
+## [0.48.3](https://github.com/conda/rattler/compare/rattler-v0.48.2...rattler-v0.48.3) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_config, rattler_package_streaming, rattler_cache, rattler_shell, rattler_menuinst
+
+## [0.48.2](https://github.com/conda/rattler/compare/rattler-v0.48.1...rattler-v0.48.2) - 2026-08-11
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache, rattler_shell, rattler_menuinst
+
+## [0.48.1](https://github.com/conda/rattler/compare/rattler-v0.48.0...rattler-v0.48.1) - 2026-08-03
+
+### Other
+
+- updated the following local packages: rattler_shell, rattler_menuinst
+
+## [0.48.0](https://github.com/conda/rattler/compare/rattler-v0.47.1...rattler-v0.48.0) - 2026-07-24
+
+### Added
+
+- add iOS and Android subdirs and __ios/__android virtual packages ([#2613](https://github.com/conda/rattler/pull/2613))
+- add `auth token` subcommand ([#2614](https://github.com/conda/rattler/pull/2614))
+
+## [0.47.1](https://github.com/conda/rattler/compare/rattler-v0.47.0...rattler-v0.47.1) - 2026-07-14
+
+### Other
+
+- update dependencies ([#2589](https://github.com/conda/rattler/pull/2589))
+
+## [0.47.0](https://github.com/conda/rattler/compare/rattler-v0.46.0...rattler-v0.47.0) - 2026-07-09
+
+### Added
+
+- nicer OAuth callback page with per-project override ([#2455](https://github.com/conda/rattler/pull/2455))
+
+### Fixed
+
+- rename auth status --verbose to --details to avoid clap clash ([#2551](https://github.com/conda/rattler/pull/2551))
+
+### Other
+
+- make the extension mechanism reliable and self-serving ([#2557](https://github.com/conda/rattler/pull/2557))
+
+## [0.46.0](https://github.com/conda/rattler/compare/rattler-v0.45.0...rattler-v0.46.0) - 2026-06-26
+
+### Added
+
+- add offline mode to rattler CLI ([#2537](https://github.com/conda/rattler/pull/2537))
+- default OAuth flow to device-code ([#2521](https://github.com/conda/rattler/pull/2521))
+
+## [0.45.0](https://github.com/conda/rattler/compare/rattler-v0.44.4...rattler-v0.45.0) - 2026-06-17
+
+### Added
+
+- use semaphore for concurrent downloads ([#2475](https://github.com/conda/rattler/pull/2475))
+- improved logout experience ([#2457](https://github.com/conda/rattler/pull/2457))
+- allow setting alternative target prefix on Installer ([#2484](https://github.com/conda/rattler/pull/2484))
+
+### Fixed
+
+- include sha256 in cache key for file:// packages ([#2507](https://github.com/conda/rattler/pull/2507))
+
+### Other
+
+- probe reflink support once per filesystem instead of per file ([#2508](https://github.com/conda/rattler/pull/2508))
+
+## [0.44.4](https://github.com/conda/rattler/compare/rattler-v0.44.3...rattler-v0.44.4) - 2026-06-09
+
+### Added
+
+- add signed entry-point launchers for win x86/x64/arm64 ([#2493](https://github.com/conda/rattler/pull/2493))
+
+## [0.44.3](https://github.com/conda/rattler/compare/rattler-v0.44.2...rattler-v0.44.3) - 2026-06-04
+
+### Other
+
+- updated the following local packages: rattler_cache, rattler_shell, rattler_menuinst
+
+## [0.44.2](https://github.com/conda/rattler/compare/rattler-v0.44.1...rattler-v0.44.2) - 2026-06-03
+
+### Added
+
+- *(rattler-bin)* Add inject-into-prefix and remove-from-prefix subcommands ([#2465](https://github.com/conda/rattler/pull/2465))
+
+## [0.44.1](https://github.com/conda/rattler/compare/rattler-v0.44.0...rattler-v0.44.1) - 2026-06-03
+
+### Other
+
+- updated the following local packages: rattler_shell, rattler_menuinst
+
+## [0.44.0](https://github.com/conda/rattler/compare/rattler-v0.43.2...rattler-v0.44.0) - 2026-06-02
+
+### Added
+
+- add auth status command and update to keyring-core ([#2448](https://github.com/conda/rattler/pull/2448))
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- Merge commit from fork
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.43.2](https://github.com/conda/rattler/compare/rattler-v0.43.1...rattler-v0.43.2) - 2026-05-19
+
+### Fixed
+
+- reject path traversal in python entrypoints ([#2445](https://github.com/conda/rattler/pull/2445))
+
+## [0.43.1](https://github.com/conda/rattler/compare/rattler-v0.43.0...rattler-v0.43.1) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.43.0](https://github.com/conda/rattler/compare/rattler-v0.42.0...rattler-v0.43.0) - 2026-05-13
+
+### Added
+
+- implement shell flavors and fix workspace-wide initialization ([#2259](https://github.com/conda/rattler/pull/2259))
+
+### Fixed
+
+- sort paths returned by link_package_sync ([#2418](https://github.com/conda/rattler/pull/2418))
+- accept full URL as oauth issuer host argument ([#2397](https://github.com/conda/rattler/pull/2397))
+- handle missing symlinks on Windows install path ([#2399](https://github.com/conda/rattler/pull/2399))
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+- upgrade reqwest to 0.13 and bump related crates ([#2419](https://github.com/conda/rattler/pull/2419))
+
+## [0.42.0](https://github.com/conda/rattler/compare/rattler-v0.41.0...rattler-v0.42.0) - 2026-05-07
+
+### Added
+
+- add oauth default login ([#2402](https://github.com/conda/rattler/pull/2402))
+
+### Fixed
+
+- copy symlinked files when symbolic linking is disabled ([#2409](https://github.com/conda/rattler/pull/2409))
+
+## [0.41.0](https://github.com/conda/rattler/compare/rattler-v0.40.7...rattler-v0.41.0) - 2026-05-01
+
+### Added
+
+- [**breaking**] lockfile v7 ([#2348](https://github.com/conda/rattler/pull/2348))
+
+## [0.40.7](https://github.com/conda/rattler/compare/rattler-v0.40.6...rattler-v0.40.7) - 2026-04-30
+
+### Other
+
+- revert lockfile-v7 ([#2339](https://github.com/conda/rattler/pull/2339))
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.40.6](https://github.com/conda/rattler/compare/rattler-v0.40.5...rattler-v0.40.6) - 2026-04-13
+
+### Other
+
+- lock-file v7 ([#2026](https://github.com/conda/rattler/pull/2026))
+
+## [0.40.5](https://github.com/conda/rattler/compare/rattler-v0.40.4...rattler-v0.40.5) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell, rattler_networking, rattler_package_streaming, rattler_cache, rattler_menuinst
+
+## [0.40.4](https://github.com/conda/rattler/compare/rattler-v0.40.3...rattler-v0.40.4) - 2026-04-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell, rattler_networking, rattler_package_streaming, rattler_cache, rattler_menuinst
+
 ## [0.40.3](https://github.com/conda/rattler/compare/rattler-v0.40.2...rattler-v0.40.3) - 2026-03-25
 
 ### Other

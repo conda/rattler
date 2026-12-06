@@ -1,7 +1,8 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING, Optional
-from rattler.channel.channel import Channel
 
+from typing import TYPE_CHECKING
+
+from rattler.channel.channel import Channel
 from rattler.rattler import PyNamelessMatchSpec
 
 if TYPE_CHECKING:
@@ -20,17 +21,19 @@ class NamelessMatchSpec:
         self,
         spec: str,
         strict: bool = False,
-        experimental_extras: bool = False,
-        experimental_conditionals: bool = False,
+        extras: bool = True,
+        conditionals: bool = True,
+        flags: bool = True,
     ) -> None:
         """
         Create a new version spec.
 
         When `strict` is `True`, some ambiguous version specs are rejected.
 
-        When `experimental_extras` is `True`, extras syntax is enabled (e.g., `[extras=[foo,bar]]`).
-
-        When `experimental_conditionals` is `True`, conditionals syntax is enabled (e.g., `>=1.0[when="python >=3.6"]`).
+        When `extras` is `True`, extras syntax (`[extras=[foo,bar]]`) is
+        allowed. When `conditionals` is `True`, conditionals syntax
+        (`>=1.0[when="python >=3.6"]`) is allowed. When `flags` is `True`,
+        flags syntax (`[flags=[cuda]]`) is allowed.
 
         ```python
         >>> NamelessMatchSpec(">=24.0")
@@ -42,7 +45,11 @@ class NamelessMatchSpec:
         """
         if isinstance(spec, str):
             self._nameless_match_spec = PyNamelessMatchSpec(
-                spec, strict, experimental_extras, experimental_conditionals
+                spec,
+                strict,
+                extras,
+                conditionals,
+                flags,
             )
         else:
             raise TypeError(
@@ -51,35 +58,35 @@ class NamelessMatchSpec:
             )
 
     @property
-    def version(self) -> Optional[str]:
+    def version(self) -> str | None:
         """
         The version spec of the package (e.g. `1.2.3`, `>=1.2.3`, `1.2.*`)
         """
         return self._nameless_match_spec.version
 
     @property
-    def build(self) -> Optional[str]:
+    def build(self) -> str | None:
         """
         The build string of the package (e.g. `py37_0`, `py37h6de7cb9_0`, `py*`)
         """
         return self._nameless_match_spec.build
 
     @property
-    def build_number(self) -> Optional[str]:
+    def build_number(self) -> str | None:
         """
         The build number of the package.
         """
         return self._nameless_match_spec.build_number
 
     @property
-    def file_name(self) -> Optional[str]:
+    def file_name(self) -> str | None:
         """
         Match the specific filename of the package.
         """
         return self._nameless_match_spec.file_name
 
     @property
-    def channel(self) -> Optional[Channel]:
+    def channel(self) -> Channel | None:
         """
         The channel of the package.
         """
@@ -87,40 +94,40 @@ class NamelessMatchSpec:
         return channel and Channel._from_py_channel(channel)
 
     @property
-    def subdir(self) -> Optional[str]:
+    def subdir(self) -> str | None:
         """
         The subdir of the channel.
         """
         return self._nameless_match_spec.subdir
 
     @property
-    def namespace(self) -> Optional[str]:
+    def namespace(self) -> str | None:
         """
         The namespace of the package.
         """
         return self._nameless_match_spec.namespace
 
     @property
-    def md5(self) -> Optional[bytes]:
+    def md5(self) -> bytes | None:
         """
         The md5 hash of the package.
         """
         return self._nameless_match_spec.md5
 
     @property
-    def sha256(self) -> Optional[bytes]:
+    def sha256(self) -> bytes | None:
         """
         The sha256 hash of the package.
         """
         return self._nameless_match_spec.sha256
 
     @property
-    def extras(self) -> Optional[list[str]]:
+    def extras(self) -> list[str] | None:
         """The extras (optional dependencies) of the package."""
         return self._nameless_match_spec.extras
 
     @property
-    def condition(self) -> Optional[str]:
+    def condition(self) -> str | None:
         """The condition under which this match spec applies."""
         return self._nameless_match_spec.condition
 

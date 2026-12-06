@@ -7,16 +7,16 @@ use std::sync::Arc;
 use rattler_prefix_guard::AsyncPrefixGuard;
 use tracing::debug;
 
+use crate::LazyClient;
 use crate::{
-    git::GitReference,
-    sha::GitSha,
-    source::{cache_digest, Fetch, GitSource},
-    url::RepositoryUrl,
     GitError, GitUrl, Reporter,
+    git::{CheckoutOptions, GitReference},
+    sha::GitSha,
+    source::{Fetch, GitSource, cache_digest},
+    url::RepositoryUrl,
 };
-use dashmap::mapref::one::Ref;
 use dashmap::DashMap;
-use reqwest_middleware::ClientWithMiddleware;
+use dashmap::mapref::one::Ref;
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -50,9 +50,10 @@ impl GitResolver {
     pub async fn fetch(
         &self,
         url: GitUrl,
-        client: ClientWithMiddleware,
+        client: impl Into<LazyClient>,
         cache: PathBuf,
         reporter: Option<Arc<dyn Reporter>>,
+        checkout_options: CheckoutOptions,
     ) -> Result<Fetch, GitError> {
         debug!("Fetching source distribution from Git: {url}");
 
@@ -80,7 +81,8 @@ impl GitResolver {
         write_guard.begin().await?;
 
         // Fetch the Git repository.
-        let source = GitSource::new(url.clone(), client, cache);
+        let source =
+            GitSource::new(url.clone(), client, cache).with_checkout_options(checkout_options);
         let source = if let Some(reporter) = reporter {
             source.with_reporter(reporter)
         } else {

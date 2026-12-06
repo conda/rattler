@@ -7,6 +7,251 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.13](https://github.com/conda/rattler/compare/rattler_shell-v0.29.12...rattler_shell-v0.29.13) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.12](https://github.com/conda/rattler/compare/rattler_shell-v0.29.11...rattler_shell-v0.29.12) - 2026-12-02
+
+### Other
+
+- *(shell)* speed up bash completion sourcing ([#3268](https://github.com/conda/rattler/pull/3268))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.29.11](https://github.com/conda/rattler/compare/rattler_shell-v0.29.10...rattler_shell-v0.29.11) - 2026-11-16
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.29.10](https://github.com/conda/rattler/compare/rattler_shell-v0.29.9...rattler_shell-v0.29.10) - 2026-11-12
+
+### Other
+
+- *(ci)* Update Rust crate sysinfo to 0.40 ([#3168](https://github.com/conda/rattler/pull/3168))
+
+## [0.29.9](https://github.com/conda/rattler/compare/rattler_shell-v0.29.8...rattler_shell-v0.29.9) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.8](https://github.com/conda/rattler/compare/rattler_shell-v0.29.7...rattler_shell-v0.29.8) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.7](https://github.com/conda/rattler/compare/rattler_shell-v0.29.6...rattler_shell-v0.29.7) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.6](https://github.com/conda/rattler/compare/rattler_shell-v0.29.5...rattler_shell-v0.29.6) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.5](https://github.com/conda/rattler/compare/rattler_shell-v0.29.4...rattler_shell-v0.29.5) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.4](https://github.com/conda/rattler/compare/rattler_shell-v0.29.3...rattler_shell-v0.29.4) - 2026-10-13
+
+### Fixed
+
+- *(shell)* support activation on older macOS ([#2866](https://github.com/conda/rattler/pull/2866))
+
+## [0.29.3](https://github.com/conda/rattler/compare/rattler_shell-v0.29.2...rattler_shell-v0.29.3) - 2026-10-07
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [0.29.2](https://github.com/conda/rattler/compare/rattler_shell-v0.29.1...rattler_shell-v0.29.2) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_shell-v0.29.0...rattler_shell-v0.29.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_shell-v0.28.1...rattler_shell-v0.29.0) - 2026-09-29
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.28.1](https://github.com/conda/rattler/compare/rattler_shell-v0.28.0...rattler_shell-v0.28.1) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_shell-v0.27.17...rattler_shell-v0.28.0) - 2026-09-17
+
+### Other
+
+- [**breaking**] remove Platform::Unknown, make Platform::current() return Option ([#2786](https://github.com/conda/rattler/pull/2786))
+
+## [0.27.17](https://github.com/conda/rattler/compare/rattler_shell-v0.27.16...rattler_shell-v0.27.17) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.16](https://github.com/conda/rattler/compare/rattler_shell-v0.27.15...rattler_shell-v0.27.16) - 2026-08-26
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.15](https://github.com/conda/rattler/compare/rattler_shell-v0.27.14...rattler_shell-v0.27.15) - 2026-08-21
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.14](https://github.com/conda/rattler/compare/rattler_shell-v0.27.13...rattler_shell-v0.27.14) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.13](https://github.com/conda/rattler/compare/rattler_shell-v0.27.12...rattler_shell-v0.27.13) - 2026-08-11
+
+### Fixed
+
+- *(shell)* escape env var values in activation script ([#2621](https://github.com/conda/rattler/pull/2621))
+
+## [0.27.12](https://github.com/conda/rattler/compare/rattler_shell-v0.27.11...rattler_shell-v0.27.12) - 2026-08-03
+
+### Other
+
+- updated the following local packages: rattler_pty
+
+## [0.27.11](https://github.com/conda/rattler/compare/rattler_shell-v0.27.10...rattler_shell-v0.27.11) - 2026-07-24
+
+### Fixed
+
+- *(shell)* preserve newlines in activation env vars ([#2591](https://github.com/conda/rattler/pull/2591))
+
+## [0.27.10](https://github.com/conda/rattler/compare/rattler_shell-v0.27.9...rattler_shell-v0.27.10) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.27.9](https://github.com/conda/rattler/compare/rattler_shell-v0.27.8...rattler_shell-v0.27.9) - 2026-07-09
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.8](https://github.com/conda/rattler/compare/rattler_shell-v0.27.7...rattler_shell-v0.27.8) - 2026-06-26
+
+### Other
+
+- updated the following local packages: rattler_pty
+
+## [0.27.7](https://github.com/conda/rattler/compare/rattler_shell-v0.27.6...rattler_shell-v0.27.7) - 2026-06-17
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.6](https://github.com/conda/rattler/compare/rattler_shell-v0.27.5...rattler_shell-v0.27.6) - 2026-06-09
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.5](https://github.com/conda/rattler/compare/rattler_shell-v0.27.4...rattler_shell-v0.27.5) - 2026-06-04
+
+### Added
+
+- add support for the brush shell ([#2480](https://github.com/conda/rattler/pull/2480))
+
+## [0.27.4](https://github.com/conda/rattler/compare/rattler_shell-v0.27.3...rattler_shell-v0.27.4) - 2026-06-03
+
+### Fixed
+
+- loop over completion files instead of using glob operator ([#2474](https://github.com/conda/rattler/pull/2474))
+
+## [0.27.3](https://github.com/conda/rattler/compare/rattler_shell-v0.27.2...rattler_shell-v0.27.3) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+## [0.27.2](https://github.com/conda/rattler/compare/rattler_shell-v0.27.1...rattler_shell-v0.27.2) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.27.1](https://github.com/conda/rattler/compare/rattler_shell-v0.27.0...rattler_shell-v0.27.1) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.27.0](https://github.com/conda/rattler/compare/rattler_shell-v0.26.12...rattler_shell-v0.27.0) - 2026-05-13
+
+### Added
+
+- implement shell flavors and fix workspace-wide initialization ([#2259](https://github.com/conda/rattler/pull/2259))
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [0.26.12](https://github.com/conda/rattler/compare/rattler_shell-v0.26.11...rattler_shell-v0.26.12) - 2026-05-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.26.11](https://github.com/conda/rattler/compare/rattler_shell-v0.26.10...rattler_shell-v0.26.11) - 2026-05-01
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.26.10](https://github.com/conda/rattler/compare/rattler_shell-v0.26.9...rattler_shell-v0.26.10) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.26.9](https://github.com/conda/rattler/compare/rattler_shell-v0.26.8...rattler_shell-v0.26.9) - 2026-04-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.26.8](https://github.com/conda/rattler/compare/rattler_shell-v0.26.7...rattler_shell-v0.26.8) - 2026-04-08
+
+### Fixed
+
+- handle all shells in run_in_environment ([#2315](https://github.com/conda/rattler/pull/2315))
+
+## [0.26.7](https://github.com/conda/rattler/compare/rattler_shell-v0.26.6...rattler_shell-v0.26.7) - 2026-04-07
+
+### Added
+
+- Add CLI run command ([#2263](https://github.com/conda/rattler/pull/2263))
+
 ## [0.26.6](https://github.com/conda/rattler/compare/rattler_shell-v0.26.5...rattler_shell-v0.26.6) - 2026-03-25
 
 ### Other

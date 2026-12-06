@@ -2,12 +2,11 @@
 use crate::match_spec::condition::MatchSpecCondition;
 use crate::package::CondaArchiveIdentifier;
 use crate::{
-    build_spec::BuildNumberSpec, GenericVirtualPackage, PackageName, PackageRecord, RepoDataRecord,
-    VersionSpec,
+    GenericVirtualPackage, PackageName, PackageRecord, RepoDataRecord, RepodataRevision,
+    VersionSpec, build_spec::BuildNumberSpec,
 };
-use itertools::Itertools;
-use rattler_digest::{parse_digest_from_hex, Md5, Sha256};
-use rattler_digest::{serde::SerializableHash, Md5Hash, Sha256Hash};
+use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
+use rattler_digest::{Md5Hash, Sha256Hash, serde::SerializableHash};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::{serde_as, skip_serializing_none};
 use std::fmt::{Debug, Display, Formatter};
@@ -20,6 +19,8 @@ use crate::ChannelConfig;
 
 /// Experimental conditionals for match specs.
 pub mod condition;
+/// The single renderer behind every textual representation of a match spec.
+pub(crate) mod format;
 /// Match a given string either by exact match, glob or regex
 pub mod matcher;
 /// Match package names either by exact match, glob or regex
@@ -27,9 +28,9 @@ pub mod package_name_matcher;
 /// Parse a match spec from a string
 pub mod parse;
 
+use format::{DisplayContext, FormatError, SpecView};
 use matcher::StringMatcher;
 use package_name_matcher::PackageNameMatcher;
-use parse::escape_bracket_value;
 
 /// A [`MatchSpec`] is, fundamentally, a query language for conda packages. Any of the fields that
 /// comprise a [`crate::PackageRecord`] can be used to compose a [`MatchSpec`].
@@ -45,36 +46,17 @@ use parse::escape_bracket_value;
 /// the positional argument. Conda has historically had several string representations for equivalent
 /// `MatchSpecs`.
 ///
-/// A series of rules are now followed for creating the canonical string representation of a
-/// `MatchSpec` instance. The canonical string representation can generically be
-/// represented by
+/// [`Display`] preserves a historic, positional representation for backwards
+/// compatibility. It is not a stable serialization format. Use
+/// [`MatchSpec::to_canonical_string`] for deterministic, unambiguous output:
+/// the package name is first, every populated non-name field is represented
+/// in a single bracket section, and the same spec always renders to the same
+/// string.
 ///
-/// (channel(/subdir):(namespace):)name(version(build))[key1=value1,key2=value2]
-///
-/// where `()` indicate optional fields.
-///
-/// The rules for constructing a canonical string representation are:
-///
-/// 1. `name` (i.e. "package name") is required, but its value can be '*'. Its position is always
-///    outside the key-value brackets.
-/// 2. If `version` is an exact version, it goes outside the key-value brackets and is prepended
-///    by `==`. If `version` is a "fuzzy" value (e.g. `1.11.*`), it goes outside the key-value
-///    brackets with the `.*` left off and is prepended by `=`. Otherwise `version` is included
-///    inside key-value brackets.
-/// 3. If `version` is an exact version, and `build` is an exact value, `build` goes outside
-///    key-value brackets prepended by a `=`.  Otherwise, `build` goes inside key-value brackets.
-///    `build_string` is an alias for `build`.
-/// 4. The `namespace` position is being held for a future feature. It is currently ignored.
-/// 5. If `channel` is included and is an exact value, a `::` separator is used between `channel`
-///    and `name`.  `channel` can either be a canonical channel name or a channel url.  In the
-///    canonical string representation, the canonical channel name will always be used.
-/// 6. If `channel` is an exact value and `subdir` is an exact value, `subdir` is appended to
-///    `channel` with a `/` separator.  Otherwise, `subdir` is included in the key-value brackets.
-/// 7. Key-value brackets can be delimited by comma, space, or comma+space.  Value can optionally
-///    be wrapped in single or double quotes, but must be wrapped if `value` contains a comma,
-///    space, or equal sign.  The canonical format uses comma delimiters and single quotes.
-/// 8. When constructing a `MatchSpec` instance from a string, any key-value pair given
-///    inside the key-value brackets overrides any matching parameter given outside the brackets.
+/// Neither form renders credentials: userinfo, an HTTP(S) `/t/<token>/` path
+/// segment, query strings, and fragments other than a package digest are
+/// removed from channel and package URLs. A spec carrying them therefore does
+/// not round-trip through its string form.
 ///
 /// When `MatchSpec` attribute values are simple strings, the are interpreted using the
 /// following conventions:
@@ -150,6 +132,8 @@ pub struct MatchSpec {
     pub file_name: Option<String>,
     /// The selected optional features of the package
     pub extras: Option<Vec<String>>,
+    /// Plain string flags used to select package variants.
+    pub flags: Option<Vec<StringMatcher>>,
     /// The channel of the package
     pub channel: Option<Arc<Channel>>,
     /// The subdir of the channel
@@ -166,90 +150,99 @@ pub struct MatchSpec {
     pub url: Option<Url>,
     /// The license of the package
     pub license: Option<String>,
+    /// The license family of the package (e.g. `MIT`, `GPL`, `BSD`)
+    pub license_family: Option<String>,
     /// The condition under which this match spec applies.
     pub condition: Option<MatchSpecCondition>,
     /// The track features of the package
     pub track_features: Option<Vec<String>>,
 }
 
+/// An error returned when a [`MatchSpec`] cannot be represented canonically.
+#[derive(Debug, Clone, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CanonicalMatchSpecError {
+    /// A `when` condition contains a nested `when` condition, which `MatchSpec`
+    /// grammar cannot represent.
+    #[error("nested `when` conditions cannot be represented in canonical MatchSpec syntax")]
+    NestedWhen,
+
+    /// An extra cannot be represented by the canonical extras grammar.
+    #[error("extra '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableExtra(String),
+
+    /// A flag matcher cannot be represented by the canonical flags grammar.
+    #[error("flag matcher '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableFlag(String),
+
+    /// A track feature contains a delimiter used by the canonical grammar.
+    #[error("track feature '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableTrackFeature(String),
+
+    /// A package-name matcher would be parsed as a bracket field section.
+    #[error("package-name matcher '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableName(String),
+
+    /// A scalar contains both quote delimiters in forms the legacy parser
+    /// cannot distinguish without changing its escape semantics.
+    #[error("scalar '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableScalar(String),
+
+    /// A build matcher would parse as a different matcher variant or value.
+    #[error("build matcher '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableBuild(String),
+
+    /// An explicit empty channel-platform selector cannot be distinguished from
+    /// an omitted selector by the parser.
+    #[error("an explicit empty channel-platform selector cannot be represented canonically")]
+    EmptyChannelPlatforms,
+
+    /// A condition leaf would be tokenized as a logical expression.
+    #[error("condition leaf '{0}' cannot be represented in canonical MatchSpec syntax")]
+    UnrepresentableConditionLeaf(String),
+}
+
 impl Display for MatchSpec {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if let Some(channel) = &self.channel {
-            let name = channel.name();
-            write!(f, "{name}")?;
-
-            if let Some(subdir) = &self.subdir {
-                write!(f, "/{subdir}")?;
-            }
-        }
-
-        if let Some(namespace) = &self.namespace {
-            write!(f, ":{namespace}:")?;
-        } else if self.channel.is_some() || self.subdir.is_some() {
-            write!(f, "::")?;
-        }
-
-        write!(f, "{}", self.name)?;
-
-        if let Some(version) = &self.version {
-            write!(f, " {version}")?;
-        }
-
-        if let Some(build) = &self.build {
-            write!(f, " {build}")?;
-        }
-
-        let mut keys = Vec::new();
-
-        if let Some(extras) = &self.extras {
-            keys.push(format!("extras=[{}]", extras.iter().format(", ")));
-        }
-
-        if let Some(md5) = &self.md5 {
-            keys.push(format!("md5=\"{md5:x}\""));
-        }
-
-        if let Some(sha256) = &self.sha256 {
-            keys.push(format!("sha256=\"{sha256:x}\""));
-        }
-
-        if let Some(build_number) = &self.build_number {
-            keys.push(format!("build_number=\"{build_number}\""));
-        }
-
-        if let Some(file_name) = &self.file_name {
-            keys.push(format!("fn=\"{file_name}\""));
-        }
-
-        if let Some(url) = &self.url {
-            keys.push(format!("url=\"{url}\""));
-        }
-
-        if let Some(license) = &self.license {
-            keys.push(format!("license=\"{license}\""));
-        }
-
-        if let Some(track_features) = &self.track_features {
-            keys.push(format!(
-                "track_features=\"{}\"",
-                track_features.iter().format(" ")
-            ));
-        }
-
-        if let Some(condition) = &self.condition {
-            let condition_str = condition.to_string();
-            keys.push(format!("when=\"{}\"", escape_bracket_value(&condition_str)));
-        }
-
-        if !keys.is_empty() {
-            write!(f, "[{}]", keys.join(", "))?;
-        }
-
-        Ok(())
+        // The legacy dialect cannot fail; see `SpecView::fmt`.
+        SpecView::from(self)
+            .fmt(f, DisplayContext::LEGACY)
+            .map_err(FormatError::into_fmt_error)
     }
 }
 
 impl MatchSpec {
+    /// Returns the stable, square-bracket representation of this match spec.
+    ///
+    /// The package name comes first; every other populated field is emitted
+    /// in a single bracket section, in this order: `version`, `build`,
+    /// `build_number`, `fn`, `extras`, `flags`, `channel`, `subdir`,
+    /// `namespace`, `md5`, `sha256`, `url`, `license`, `license_family`,
+    /// `when`, and `track_features`. Unlike [`Display`], nothing is
+    /// positional besides the name.
+    ///
+    /// States the grammar cannot represent are refused while rendering, with
+    /// the error attributed to the offending field as the matching
+    /// [`CanonicalMatchSpecError`] variant. Round-trip fidelity is enforced
+    /// by the property tests in `tests/matchspec_proptest.rs`.
+    ///
+    /// Channel and package URLs are reduced to what another user can fetch:
+    /// userinfo, a `/t/<token>/` path prefix, the query string, and any
+    /// fragment other than a package digest are removed. URLs carrying such
+    /// data therefore do not round-trip with exact equality.
+    pub fn to_canonical_string(&self) -> Result<String, CanonicalMatchSpecError> {
+        format::to_canonical_string(self)
+    }
+
+    /// Returns the repodata revision required to represent this matchspec.
+    pub fn required_repodata_revision(&self) -> RepodataRevision {
+        if self.extras.is_some() || self.condition.is_some() || self.flags.is_some() {
+            RepodataRevision::V3
+        } else {
+            RepodataRevision::Legacy
+        }
+    }
+
     /// Decomposes this instance into a [`NamelessMatchSpec`] and a name.
     pub fn into_nameless(self) -> (PackageNameMatcher, NamelessMatchSpec) {
         (
@@ -260,6 +253,7 @@ impl MatchSpec {
                 build_number: self.build_number,
                 file_name: self.file_name,
                 extras: self.extras,
+                flags: self.flags,
                 channel: self.channel,
                 subdir: self.subdir,
                 namespace: self.namespace,
@@ -267,6 +261,7 @@ impl MatchSpec {
                 sha256: self.sha256,
                 url: self.url,
                 license: self.license,
+                license_family: self.license_family,
                 condition: self.condition,
                 track_features: self.track_features,
             },
@@ -312,6 +307,8 @@ pub struct NamelessMatchSpec {
     pub file_name: Option<String>,
     /// Optional extra dependencies to select for the package
     pub extras: Option<Vec<String>>,
+    /// Plain string flags used to select package variants.
+    pub flags: Option<Vec<StringMatcher>>,
     /// The channel of the package
     #[serde(deserialize_with = "deserialize_channel", default)]
     pub channel: Option<Arc<Channel>>,
@@ -329,6 +326,8 @@ pub struct NamelessMatchSpec {
     pub url: Option<Url>,
     /// The license of the package
     pub license: Option<String>,
+    /// The license family of the package (e.g. `MIT`, `GPL`, `BSD`)
+    pub license_family: Option<String>,
     /// The condition under which this match spec applies.
     pub condition: Option<MatchSpecCondition>,
     /// The track features of the package
@@ -337,35 +336,10 @@ pub struct NamelessMatchSpec {
 
 impl Display for NamelessMatchSpec {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match &self.version {
-            Some(version) => write!(f, "{version}")?,
-            None => write!(f, "*")?,
-        }
-
-        if let Some(build) = &self.build {
-            write!(f, " {build}")?;
-        }
-
-        let mut keys = Vec::new();
-
-        if let Some(md5) = &self.md5 {
-            keys.push(format!("md5=\"{md5:x}\""));
-        }
-
-        if let Some(sha256) = &self.sha256 {
-            keys.push(format!("sha256=\"{sha256:x}\""));
-        }
-
-        if let Some(condition) = &self.condition {
-            let condition_str = condition.to_string();
-            keys.push(format!("when=\"{}\"", escape_bracket_value(&condition_str)));
-        }
-
-        if !keys.is_empty() {
-            write!(f, "[{}]", keys.join(", "))?;
-        }
-
-        Ok(())
+        // The legacy dialect cannot fail; see `SpecView::fmt`.
+        SpecView::from(self)
+            .fmt(f, DisplayContext::LEGACY)
+            .map_err(FormatError::into_fmt_error)
     }
 }
 
@@ -377,6 +351,7 @@ impl From<MatchSpec> for NamelessMatchSpec {
             build_number: spec.build_number,
             file_name: spec.file_name,
             extras: spec.extras,
+            flags: spec.flags,
             channel: spec.channel,
             subdir: spec.subdir,
             namespace: spec.namespace,
@@ -384,6 +359,7 @@ impl From<MatchSpec> for NamelessMatchSpec {
             sha256: spec.sha256,
             url: spec.url,
             license: spec.license,
+            license_family: spec.license_family,
             condition: spec.condition,
             track_features: spec.track_features,
         }
@@ -400,6 +376,7 @@ impl MatchSpec {
             build_number: spec.build_number,
             file_name: spec.file_name,
             extras: spec.extras,
+            flags: spec.flags,
             channel: spec.channel,
             subdir: spec.subdir,
             namespace: spec.namespace,
@@ -407,6 +384,7 @@ impl MatchSpec {
             sha256: spec.sha256,
             url: spec.url,
             license: spec.license,
+            license_family: spec.license_family,
             condition: spec.condition,
             track_features: spec.track_features,
         }
@@ -424,9 +402,11 @@ where
 
     match s {
         Some(str_val) => {
-            let config = ChannelConfig::default_with_root_dir(
-                std::env::current_dir().expect("Could not determine current directory"),
-            );
+            // The root directory only resolves relative path channels. With
+            // an empty-root fallback those fail with an error instead of
+            // panicking when the current directory is unavailable.
+            let config =
+                ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap_or_default());
 
             Channel::from_str(str_val, &config)
                 .map(|channel| Some(Arc::new(channel)))
@@ -446,45 +426,63 @@ pub trait Matches<T> {
 impl Matches<PackageRecord> for NamelessMatchSpec {
     /// Match a [`NamelessMatchSpec`] against a [`PackageRecord`]
     fn matches(&self, other: &PackageRecord) -> bool {
-        if let Some(spec) = self.version.as_ref() {
-            if !spec.matches(&other.version) {
-                return false;
-            }
+        if let Some(spec) = self.version.as_ref()
+            && !spec.matches(&other.version)
+        {
+            return false;
         }
 
-        if let Some(build_string) = self.build.as_ref() {
-            if !build_string.matches(&other.build) {
-                return false;
-            }
+        if let Some(build_string) = self.build.as_ref()
+            && !build_string.matches(other.build.as_str())
+        {
+            return false;
         }
 
-        if let Some(build_number) = self.build_number.as_ref() {
-            if !build_number.matches(&other.build_number) {
-                return false;
-            }
+        if let Some(build_number) = self.build_number.as_ref()
+            && !build_number.matches(&other.build_number)
+        {
+            return false;
         }
 
-        if let Some(md5_spec) = self.md5.as_ref() {
-            if Some(md5_spec) != other.md5.as_ref() {
-                return false;
-            }
+        if let Some(md5_spec) = self.md5.as_ref()
+            && Some(md5_spec) != other.md5.as_ref()
+        {
+            return false;
         }
 
-        if let Some(sha256_spec) = self.sha256.as_ref() {
-            if Some(sha256_spec) != other.sha256.as_ref() {
-                return false;
-            }
+        if let Some(sha256_spec) = self.sha256.as_ref()
+            && Some(sha256_spec) != other.sha256.as_ref()
+        {
+            return false;
         }
 
-        if let Some(license) = self.license.as_ref() {
-            if Some(license) != other.license.as_ref() {
-                return false;
-            }
+        if let Some(license) = self.license.as_ref()
+            && Some(license) != other.license.as_ref()
+        {
+            return false;
+        }
+
+        if let Some(license_family) = self.license_family.as_ref()
+            && Some(license_family) != other.license_family.as_ref()
+        {
+            return false;
         }
 
         if let Some(track_features) = self.track_features.as_ref() {
             for feature in track_features {
                 if !other.track_features.contains(feature) {
+                    return false;
+                }
+            }
+        }
+
+        if let Some(flags) = self.flags.as_ref() {
+            for flag in flags {
+                if !other
+                    .flags
+                    .iter()
+                    .any(|record_flag| flag.matches(record_flag.as_str()))
+                {
                     return false;
                 }
             }
@@ -501,45 +499,63 @@ impl Matches<PackageRecord> for MatchSpec {
             return false;
         }
 
-        if let Some(spec) = self.version.as_ref() {
-            if !spec.matches(&other.version) {
-                return false;
-            }
+        if let Some(spec) = self.version.as_ref()
+            && !spec.matches(&other.version)
+        {
+            return false;
         }
 
-        if let Some(build_string) = self.build.as_ref() {
-            if !build_string.matches(&other.build) {
-                return false;
-            }
+        if let Some(build_string) = self.build.as_ref()
+            && !build_string.matches(other.build.as_str())
+        {
+            return false;
         }
 
-        if let Some(build_number) = self.build_number.as_ref() {
-            if !build_number.matches(&other.build_number) {
-                return false;
-            }
+        if let Some(build_number) = self.build_number.as_ref()
+            && !build_number.matches(&other.build_number)
+        {
+            return false;
         }
 
-        if let Some(md5_spec) = self.md5.as_ref() {
-            if Some(md5_spec) != other.md5.as_ref() {
-                return false;
-            }
+        if let Some(md5_spec) = self.md5.as_ref()
+            && Some(md5_spec) != other.md5.as_ref()
+        {
+            return false;
         }
 
-        if let Some(sha256_spec) = self.sha256.as_ref() {
-            if Some(sha256_spec) != other.sha256.as_ref() {
-                return false;
-            }
+        if let Some(sha256_spec) = self.sha256.as_ref()
+            && Some(sha256_spec) != other.sha256.as_ref()
+        {
+            return false;
         }
 
-        if let Some(license) = self.license.as_ref() {
-            if Some(license) != other.license.as_ref() {
-                return false;
-            }
+        if let Some(license) = self.license.as_ref()
+            && Some(license) != other.license.as_ref()
+        {
+            return false;
+        }
+
+        if let Some(license_family) = self.license_family.as_ref()
+            && Some(license_family) != other.license_family.as_ref()
+        {
+            return false;
         }
 
         if let Some(track_features) = self.track_features.as_ref() {
             for feature in track_features {
                 if !other.track_features.contains(feature) {
+                    return false;
+                }
+            }
+        }
+
+        if let Some(flags) = self.flags.as_ref() {
+            for flag in flags {
+                if !other
+                    .flags
+                    .iter()
+                    .any(|record_flag| flag.matches(record_flag.as_str()))
+                {
                     return false;
                 }
             }
@@ -552,34 +568,26 @@ impl Matches<PackageRecord> for MatchSpec {
 impl Matches<RepoDataRecord> for MatchSpec {
     /// Match a [`MatchSpec`] against a [`RepoDataRecord`]
     fn matches(&self, other: &RepoDataRecord) -> bool {
-        if let Some(url_spec) = self.url.as_ref() {
-            if url_spec != &other.url {
-                return false;
-            }
-        }
-
-        if !self.matches(&other.package_record) {
+        if let Some(url_spec) = self.url.as_ref()
+            && url_spec != &other.url
+        {
             return false;
         }
 
-        true
+        self.matches(&other.package_record)
     }
 }
 
 impl Matches<RepoDataRecord> for NamelessMatchSpec {
     /// Match a [`NamelessMatchSpec`] against a [`RepoDataRecord`]
     fn matches(&self, other: &RepoDataRecord) -> bool {
-        if let Some(url_spec) = self.url.as_ref() {
-            if url_spec != &other.url {
-                return false;
-            }
-        }
-
-        if !self.matches(&other.package_record) {
+        if let Some(url_spec) = self.url.as_ref()
+            && url_spec != &other.url
+        {
             return false;
         }
 
-        true
+        self.matches(&other.package_record)
     }
 }
 
@@ -590,16 +598,16 @@ impl Matches<GenericVirtualPackage> for MatchSpec {
             return false;
         }
 
-        if let Some(spec) = self.version.as_ref() {
-            if !spec.matches(&other.version) {
-                return false;
-            }
+        if let Some(spec) = self.version.as_ref()
+            && !spec.matches(&other.version)
+        {
+            return false;
         }
 
-        if let Some(build_string) = self.build.as_ref() {
-            if !build_string.matches(&other.build_string) {
-                return false;
-            }
+        if let Some(build_string) = self.build.as_ref()
+            && !build_string.matches(other.build_string.as_str())
+        {
+            return false;
         }
         true
     }
@@ -679,13 +687,16 @@ mod tests {
     use rstest::rstest;
     use std::str::FromStr;
 
-    use rattler_digest::{parse_digest_from_hex, Md5, Sha256};
+    use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 
     use crate::{
-        match_spec::Matches, package::DistArchiveIdentifier,
-        parse_mode::ParseStrictnessWithNameMatcher, MatchSpec, NamelessMatchSpec, PackageName,
-        PackageRecord, ParseMatchSpecError, ParseStrictness::*, RepoDataRecord, StringMatcher,
-        Version,
+        Flag, MatchSpec, NamelessMatchSpec, PackageName, PackageRecord, ParseMatchSpecError,
+        ParseMatchSpecOptions,
+        ParseStrictness::*,
+        RepoDataRecord, RepodataRevision, StringMatcher, Version,
+        match_spec::Matches,
+        package::{BuildString, DistArchiveIdentifier},
+        parse_mode::ParseStrictnessWithNameMatcher,
     };
     use insta::assert_snapshot;
     use std::hash::{Hash, Hasher};
@@ -806,7 +817,7 @@ mod tests {
             ..PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
                 Version::from_str("1.0").unwrap(),
-                String::from("foo_bar_py310_1"),
+                "foo_bar_py310_1".parse::<BuildString>().unwrap(),
             )
         };
 
@@ -858,6 +869,48 @@ mod tests {
     }
 
     #[test]
+    fn test_flags_match() {
+        let options = ParseMatchSpecOptions::strict().with_repodata_revision(RepodataRevision::V3);
+        let spec = MatchSpec::from_str("mamba[flags=[cuda, blas:*]]", options).unwrap();
+
+        assert_eq!(spec.required_repodata_revision(), RepodataRevision::V3);
+        assert_eq!(
+            spec.flags,
+            Some(vec![
+                StringMatcher::from_str("cuda").unwrap(),
+                StringMatcher::from_str("blas:*").unwrap(),
+            ])
+        );
+        assert_eq!(spec.to_string(), "mamba[flags=[cuda, blas:*]]");
+        assert_eq!(
+            MatchSpec::from_str(&spec.to_string(), options).unwrap(),
+            spec
+        );
+
+        let matching_record = PackageRecord {
+            flags: vec![Flag::new_unchecked("cuda"), Flag::new_unchecked("blas:mkl")],
+            ..PackageRecord::new(
+                PackageName::new_unchecked("mamba"),
+                Version::from_str("1.0").unwrap(),
+                "foo_bar_py310_1".parse::<BuildString>().unwrap(),
+            )
+        };
+        assert!(spec.matches(&matching_record));
+
+        let missing_blas_record = PackageRecord {
+            flags: vec![Flag::new_unchecked("cuda")],
+            ..matching_record.clone()
+        };
+        assert!(!spec.matches(&missing_blas_record));
+
+        let legacy_err = MatchSpec::from_str("mamba[flags=[cuda]]", Strict).unwrap_err();
+        assert_eq!(
+            legacy_err,
+            ParseMatchSpecError::InvalidBracketKey("flags".to_string())
+        );
+    }
+
+    #[test]
     fn precedence_version_build() {
         let spec =
             MatchSpec::from_str("foo 3.0.* [version=1.2.3, build='foobar']", Lenient).unwrap();
@@ -900,20 +953,22 @@ mod tests {
 
         let spec = MatchSpec::from_str("foo 3.0.* foo[build='foobar']", Strict);
         assert!(spec.is_err());
-        assert!(spec
-            .unwrap_err()
-            .to_string()
-            .contains("multiple values for: build"));
+        assert!(
+            spec.unwrap_err()
+                .to_string()
+                .contains("multiple values for: build")
+        );
 
         let spec = MatchSpec::from_str(
             "foo 3.0.* [build=baz, fn='/home/foo.tar.bz2', build='foobar']",
             Strict,
         );
         assert!(spec.is_err());
-        assert!(spec
-            .unwrap_err()
-            .to_string()
-            .contains("multiple values for: build"));
+        assert!(
+            spec.unwrap_err()
+                .to_string()
+                .contains("multiple values for: build")
+        );
     }
 
     #[test]
@@ -922,7 +977,7 @@ mod tests {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
                 Version::from_str("1.0").unwrap(),
-                String::from(""),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -958,7 +1013,7 @@ mod tests {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
                 Version::from_str("1.0").unwrap(),
-                String::from(""),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -987,7 +1042,7 @@ mod tests {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
                 Version::from_str("1.0").unwrap(),
-                String::from(""),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -1004,36 +1059,44 @@ mod tests {
 
     #[test]
     fn test_serialize_matchspec() {
-        let specs = ["mamba 1.0.* py37_0",
+        let specs = [
+            "mamba 1.0.* py37_0",
             "conda-forge::pytest[version='==1.0', sha256=aaac4bc9c6916ecc0e33137431645b029ade22190c7144eead61446dcbcc6f97, md5=dede6252c964db3f3e41c7d30d07f6bf]",
             "conda-forge/linux-64::pytest",
             "conda-forge/linux-64::pytest[version=1.0.*]",
             "conda-forge/linux-64::pytest[version=1.0.*, build=py37_0, license=MIT]",
-            "conda-forge/linux-64::pytest ==1.2.3"];
+            "conda-forge/linux-64::pytest ==1.2.3",
+        ];
 
-        assert_snapshot!(specs
-            .into_iter()
-            .map(|s| MatchSpec::from_str(s, Strict).unwrap())
-            .map(|s| s.to_string())
-            .format("\n")
-            .to_string());
+        assert_snapshot!(
+            specs
+                .into_iter()
+                .map(|s| MatchSpec::from_str(s, Strict).unwrap())
+                .map(|s| s.to_string())
+                .format("\n")
+                .to_string()
+        );
     }
 
     #[test]
     fn test_serialize_json_matchspec() {
-        let specs = ["mamba 1.0.* py37_0",
+        let specs = [
+            "mamba 1.0.* py37_0",
             "conda-forge::pytest[version='==1.0', sha256=aaac4bc9c6916ecc0e33137431645b029ade22190c7144eead61446dcbcc6f97, md5=dede6252c964db3f3e41c7d30d07f6bf]",
             "conda-forge/linux-64::pytest",
             "conda-forge/linux-64::pytest[version=1.0.*]",
             "conda-forge/linux-64::pytest[version=1.0.*, build=py37_0]",
-            "conda-forge/linux-64::pytest ==1.2.3"];
+            "conda-forge/linux-64::pytest ==1.2.3",
+        ];
 
-        assert_snapshot!(specs
-            .into_iter()
-            .map(|s| MatchSpec::from_str(s, Strict).unwrap())
-            .map(|s| serde_json::to_string(&s).unwrap())
-            .format("\n")
-            .to_string());
+        assert_snapshot!(
+            specs
+                .into_iter()
+                .map(|s| MatchSpec::from_str(s, Strict).unwrap())
+                .map(|s| serde_json::to_string(&s).unwrap())
+                .format("\n")
+                .to_string()
+        );
     }
 
     #[rstest]
@@ -1050,7 +1113,7 @@ mod tests {
         let virtual_package = crate::GenericVirtualPackage {
             name: PackageName::new_unchecked("foo"),
             version: Version::from_str("1.0").unwrap(),
-            build_string: String::from("py37_0"),
+            build_string: "py37_0".parse::<BuildString>().unwrap(),
         };
 
         let spec = MatchSpec::from_str(spec_str, Strict).unwrap();
@@ -1133,17 +1196,17 @@ mod tests {
         assert!(spec.matches(&PackageRecord::new(
             PackageName::from_str("foo").unwrap(),
             Version::from_str("13.0").unwrap(),
-            String::from(""),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(!spec.matches(&PackageRecord::new(
             PackageName::from_str("foo").unwrap(),
             Version::from_str("11.0").unwrap(),
-            String::from(""),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(spec.matches(&PackageRecord::new(
             PackageName::from_str("foo-bar").unwrap(),
             Version::from_str("12.0").unwrap(),
-            String::from(""),
+            "0".parse::<BuildString>().unwrap(),
         )));
 
         let spec = MatchSpec::from_str(
@@ -1157,13 +1220,13 @@ mod tests {
         assert!(!spec.matches(&PackageRecord::new(
             PackageName::from_str("foo-bar").unwrap(),
             Version::from_str("12.0").unwrap(),
-            String::from(""),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(spec.matches(&{
             let mut record = PackageRecord::new(
                 PackageName::from_str("foo-bar").unwrap(),
                 Version::from_str("12.0").unwrap(),
-                String::from(""),
+                "0".parse::<BuildString>().unwrap(),
             );
             record.license = Some("MIT".into());
             record

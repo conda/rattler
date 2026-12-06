@@ -6,6 +6,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2](https://github.com/conda/rattler/compare/rattler_macros-v1.3.1...rattler_macros-v1.3.2) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [1.3.1](https://github.com/conda/rattler/compare/rattler_macros-v1.3.0...rattler_macros-v1.3.1) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [1.3.0](https://github.com/conda/rattler/compare/rattler_macros-v1.2.0...rattler_macros-v1.3.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [1.2.0](https://github.com/conda/rattler/compare/rattler_macros-v1.1.2...rattler_macros-v1.2.0) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [1.1.2](https://github.com/conda/rattler/compare/rattler_macros-v1.1.1...rattler_macros-v1.1.2) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [1.1.1](https://github.com/conda/rattler/compare/rattler_macros-v1.1.0...rattler_macros-v1.1.1) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+## [1.1.0](https://github.com/conda/rattler/compare/rattler_macros-v1.0.14...rattler_macros-v1.1.0) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [1.0.14](https://github.com/conda/rattler/compare/rattler_macros-v1.0.13...rattler_macros-v1.0.14) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [1.0.13](https://github.com/conda/rattler/compare/rattler_macros-v1.0.12...rattler_macros-v1.0.13) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
 ## [1.0.12](https://github.com/conda/rattler/compare/rattler_macros-v1.0.11...rattler_macros-v1.0.12) - 2025-12-18
 
 ### Other

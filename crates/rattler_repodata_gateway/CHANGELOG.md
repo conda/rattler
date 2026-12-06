@@ -7,6 +7,361 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.6...rattler_repodata_gateway-v0.38.7) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.38.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.5...rattler_repodata_gateway-v0.38.6) - 2026-12-02
+
+### Fixed
+
+- *(repodata_gateway)* prevent channel name prefix collisions in ChannelConfig::get ([#3237](https://github.com/conda/rattler/pull/3237))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.38.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.4...rattler_repodata_gateway-v0.38.5) - 2026-11-16
+
+### Other
+
+- add missing `windows` feature, make test robust to dep update ([#3192](https://github.com/conda/rattler/pull/3192))
+
+## [0.38.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.3...rattler_repodata_gateway-v0.38.4) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache, rattler_config, rattler_networking, rattler_package_streaming
+
+## [0.38.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.2...rattler_repodata_gateway-v0.38.3) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.38.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.1...rattler_repodata_gateway-v0.38.2) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.38.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.0...rattler_repodata_gateway-v0.38.1) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.38.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.37.2...rattler_repodata_gateway-v0.38.0) - 2026-10-30
+
+### Fixed
+
+- *(gateway)* return only the requested package from a shard ([#3059](https://github.com/conda/rattler/pull/3059))
+- verify shards against the hash in the shard index ([#3060](https://github.com/conda/rattler/pull/3060))
+
+## [0.37.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.37.1...rattler_repodata_gateway-v0.37.2) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_cache
+
+## [0.37.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.37.0...rattler_repodata_gateway-v0.37.1) - 2026-10-28
+
+### Added
+
+- *(cache)* download and cache wheels as extracted conda packages ([#2964](https://github.com/conda/rattler/pull/2964))
+
+## [0.37.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.6...rattler_repodata_gateway-v0.37.0) - 2026-10-27
+
+### Added
+
+- *(repodata_gateway)* [**breaking**] select package formats the same way for every source ([#2887](https://github.com/conda/rattler/pull/2887))
+
+## [0.36.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.5...rattler_repodata_gateway-v0.36.6) - 2026-10-23
+
+### Other
+
+- *(gateway)* Fix progress bar being redrawn after child is spawned ([#2969](https://github.com/conda/rattler/pull/2969))
+
+## [0.36.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.4...rattler_repodata_gateway-v0.36.5) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_package_streaming, rattler_cache, rattler_config, rattler_networking
+
+## [0.36.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.3...rattler_repodata_gateway-v0.36.4) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.36.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.2...rattler_repodata_gateway-v0.36.3) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.36.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.1...rattler_repodata_gateway-v0.36.2) - 2026-10-07
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [0.36.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.36.0...rattler_repodata_gateway-v0.36.1) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.36.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.35.0...rattler_repodata_gateway-v0.36.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+- *(repodata-gateway)* discover virtual package detectors ([#2860](https://github.com/conda/rattler/pull/2860))
+
+### Fixed
+
+- Preserve discovered-channel fetch failures as warnings when resolving detector origins, without discarding unrelated registrations.
+
+## [0.35.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.34.0...rattler_repodata_gateway-v0.35.0) - 2026-10-05
+
+### Added
+
+- *(conda-types)* parse virtual package detector registrations ([#2859](https://github.com/conda/rattler/pull/2859))
+- [**breaking**] query multichannels through the gateway ([#2882](https://github.com/conda/rattler/pull/2882))
+
+### Fixed
+
+- refresh sharded index cache policy after 304 ([#2724](https://github.com/conda/rattler/pull/2724))
+
+## [0.34.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.6...rattler_repodata_gateway-v0.34.0) - 2026-09-29
+
+### Fixed
+
+- resolve extras from sparse repodata ([#2830](https://github.com/conda/rattler/pull/2830))
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.33.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.5...rattler_repodata_gateway-v0.33.6) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+- Add attestations to PackageRecord and rattler-index/upload ([#2773](https://github.com/conda/rattler/pull/2773))
+
+## [0.33.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.4...rattler_repodata_gateway-v0.33.5) - 2026-09-17
+
+### Added
+
+- *(rattler_conda_types)* Add indexed_timestamp ([#2790](https://github.com/conda/rattler/pull/2790))
+
+## [0.33.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.3...rattler_repodata_gateway-v0.33.4) - 2026-09-08
+
+### Added
+
+- report removed packages from repodata gateway queries ([#2751](https://github.com/conda/rattler/pull/2751))
+
+### Fixed
+
+- Automatically disable sharded in whoneeds queries ([#2776](https://github.com/conda/rattler/pull/2776))
+
+## [0.33.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.2...rattler_repodata_gateway-v0.33.3) - 2026-09-04
+
+### Added
+
+- add repodata whoneeds for reverse dependency lookup ([#2738](https://github.com/conda/rattler/pull/2738))
+
+## [0.33.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.1...rattler_repodata_gateway-v0.33.2) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_redaction, rattler_package_streaming, rattler_conda_types, rattler_config, rattler_networking, rattler_cache
+
+## [0.33.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.33.0...rattler_repodata_gateway-v0.33.1) - 2026-08-26
+
+### Fixed
+
+- prefer newest repodata revision ([#2720](https://github.com/conda/rattler/pull/2720))
+
+### Other
+
+- rename CEP 146 to CEP 48 ([#2717](https://github.com/conda/rattler/pull/2717))
+
+## [0.33.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.32.1...rattler_repodata_gateway-v0.33.0) - 2026-08-21
+
+### Added
+
+- *(js)* support custom fetch and record queries in the gateway ([#2687](https://github.com/conda/rattler/pull/2687))
+- Accept sparse repodata in solve ([#2627](https://github.com/conda/rattler/pull/2627))
+- *(py)* expose pip injection for solve APIs ([#2677](https://github.com/conda/rattler/pull/2677))
+- add the CEP 48 repodata wire model ([#2669](https://github.com/conda/rattler/pull/2669))
+
+## [0.32.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.32.0...rattler_repodata_gateway-v0.32.1) - 2026-08-15
+
+### Fixed
+
+- honor max-age without public cache directive ([#2664](https://github.com/conda/rattler/pull/2664))
+
+## [0.32.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.31.0...rattler_repodata_gateway-v0.32.0) - 2026-08-11
+
+### Added
+
+- add CEP-6 channel notice support ([#2639](https://github.com/conda/rattler/pull/2639))
+
+### Fixed
+
+- *(repodata-gateway)* limit concurrent shard cache reads ([#2163](https://github.com/conda/rattler/pull/2163))
+- *(repodata_gateway)* test remote run_exports against a local server ([#2648](https://github.com/conda/rattler/pull/2648))
+- Failing test ([#2647](https://github.com/conda/rattler/pull/2647))
+
+## [0.31.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.30.1...rattler_repodata_gateway-v0.31.0) - 2026-07-24
+
+### Added
+
+- let callers restrict which candidates a solve may pick ([#2609](https://github.com/conda/rattler/pull/2609))
+
+## [0.30.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.30.0...rattler_repodata_gateway-v0.30.1) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.30.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.7...rattler_repodata_gateway-v0.30.0) - 2026-07-09
+
+### Added
+
+- *(channel)* add non-panicking Channel::try_from_directory ([#2556](https://github.com/conda/rattler/pull/2556))
+- support CEP-42 in gateway ([#2462](https://github.com/conda/rattler/pull/2462))
+
+### Other
+
+- make the extension mechanism reliable and self-serving ([#2557](https://github.com/conda/rattler/pull/2557))
+
+### Added
+
+- `GatewayBuilder::with_config`/`set_config` (feature `rattler_config`) apply the shared rattler configuration (repodata source config and `concurrency.downloads`). `ChannelConfig` now also implements `From<&CommonConfig>`.
+
+## [0.29.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.6...rattler_repodata_gateway-v0.29.7) - 2026-06-26
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.29.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.5...rattler_repodata_gateway-v0.29.6) - 2026-06-17
+
+### Added
+
+- use semaphore for concurrent downloads ([#2475](https://github.com/conda/rattler/pull/2475))
+
+### Fixed
+
+- disable sharded repodata in run_exports remote test ([#2514](https://github.com/conda/rattler/pull/2514))
+
+## [0.29.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.4...rattler_repodata_gateway-v0.29.5) - 2026-06-09
+
+### Fixed
+
+- (de)serialize `info.repodata_revisions` as dictionary ([#2485](https://github.com/conda/rattler/pull/2485))
+
+## [0.29.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.3...rattler_repodata_gateway-v0.29.4) - 2026-06-04
+
+### Other
+
+- updated the following local packages: rattler_cache
+
+## [0.29.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.2...rattler_repodata_gateway-v0.29.3) - 2026-06-02
+
+### Added
+
+- only walk active extras when fetching repodata ([#2447](https://github.com/conda/rattler/pull/2447))
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- graduate extras, conditionals, and flags from experimental ([#2450](https://github.com/conda/rattler/pull/2450))
+- replace `chrono` with `jiff` ([#1905](https://github.com/conda/rattler/pull/1905))
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.29.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.1...rattler_repodata_gateway-v0.29.2) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.29.0...rattler_repodata_gateway-v0.29.1) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.28.2...rattler_repodata_gateway-v0.29.0) - 2026-05-13
+
+### Fixed
+
+- repodata fallback path ([#2425](https://github.com/conda/rattler/pull/2425))
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+- upgrade reqwest to 0.13 and bump related crates ([#2419](https://github.com/conda/rattler/pull/2419))
+
+## [0.28.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.28.1...rattler_repodata_gateway-v0.28.2) - 2026-05-07
+
+### Fixed
+
+- don't assume path is a file:// url ([#2411](https://github.com/conda/rattler/pull/2411))
+
+## [0.28.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.28.0...rattler_repodata_gateway-v0.28.1) - 2026-05-04
+
+### Added
+
+- Handle 501 in sharded repodata ([#2401](https://github.com/conda/rattler/pull/2401))
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.7...rattler_repodata_gateway-v0.28.0) - 2026-05-01
+
+### Added
+
+- [**breaking**] lockfile v7 ([#2348](https://github.com/conda/rattler/pull/2348))
+
+## [0.27.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.6...rattler_repodata_gateway-v0.27.7) - 2026-04-30
+
+### Added
+
+- implement simplified variant selection with `flags` ([#2381](https://github.com/conda/rattler/pull/2381))
+- add repodata revisions as proposed in CEP ([#2379](https://github.com/conda/rattler/pull/2379))
+- add support for CEP-42 channel relations in repodata ([#2370](https://github.com/conda/rattler/pull/2370))
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.27.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.5...rattler_repodata_gateway-v0.27.6) - 2026-04-13
+
+### Other
+
+- updated the following local packages: file_url, rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_config, rattler_cache
+
+## [0.27.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.4...rattler_repodata_gateway-v0.27.5) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.27.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.3...rattler_repodata_gateway-v0.27.4) - 2026-04-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
 ## [0.27.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.27.2...rattler_repodata_gateway-v0.27.3) - 2026-03-25
 
 ### Other

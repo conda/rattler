@@ -1,17 +1,17 @@
 use futures::future::try_join_all;
-use pyo3::{pyfunction, types::PyTuple, Bound, Py, PyAny, PyResult, Python};
+use pyo3::{Bound, Py, PyAny, PyResult, Python, pyfunction, types::PyTuple};
 use pyo3_async_runtimes::tokio::future_into_py;
 
 use rattler_repodata_gateway::fetch::{
-    fetch_repo_data, CachedRepoData, FetchRepoDataError, FetchRepoDataOptions,
+    CachedRepoData, FetchRepoDataError, FetchRepoDataOptions, fetch_repo_data,
 };
 use url::Url;
 
 use std::{path::PathBuf, str::FromStr, sync::Arc};
 
 use crate::{
-    channel::PyChannel, error::PyRattlerError, platform::PyPlatform,
-    repo_data::gateway::PyFetchRepoDataOptions, repo_data::sparse::PySparseRepoData,
+    channel::PyChannel, error::PyRattlerError, repo_data::gateway::PyFetchRepoDataOptions,
+    repo_data::sparse::PySparseRepoData, subdir::PySubdir,
 };
 use client::PyClientWithMiddleware;
 use rattler_repodata_gateway::{DownloadReporter, Reporter};
@@ -27,7 +27,7 @@ pub mod middleware;
 pub fn py_fetch_repo_data<'a>(
     py: Python<'a>,
     channels: Vec<PyChannel>,
-    platforms: Vec<PyPlatform>,
+    platforms: Vec<PySubdir>,
     cache_path: PathBuf,
     callback: Option<Bound<'a, PyAny>>,
     client: Option<PyClientWithMiddleware>,
@@ -91,7 +91,7 @@ impl DownloadReporter for ProgressReporter {
         bytes_downloaded: usize,
         total_bytes: Option<usize>,
     ) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let args = PyTuple::new(py, [Some(bytes_downloaded), total_bytes])
                 .expect("Failed to create tuple");
             self.callback.call1(py, args).expect("Callback failed!");
@@ -108,8 +108,8 @@ impl Reporter for ProgressReporter {
 /// Creates a subdir urls out of channels and channels.
 fn get_subdir_urls(
     channels: Vec<PyChannel>,
-    platforms: Vec<PyPlatform>,
-) -> PyResult<Vec<(Url, PyChannel, PyPlatform)>> {
+    platforms: Vec<PySubdir>,
+) -> PyResult<Vec<(Url, PyChannel, PySubdir)>> {
     let mut urls = Vec::new();
 
     for c in channels {

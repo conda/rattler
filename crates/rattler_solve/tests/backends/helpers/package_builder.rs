@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rattler_conda_types::{
-    package::{ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType},
-    NoArchType, PackageRecord, RepoDataRecord, Version,
+    Flag, NoArchType, PackageRecord, RepoDataRecord, Version,
+    package::{
+        ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
+    },
 };
 use url::Url;
 
@@ -32,25 +34,28 @@ impl PackageBuilder {
                     archive_type: DistArchiveType::Conda(archive_type),
                 },
                 package_record: PackageRecord {
+                    attestations_sha256: None,
                     name: name.parse().unwrap(),
                     version: Version::from_str("0.0.0").unwrap().into(),
-                    build: "h123456_0".to_string(),
+                    build: "h123456_0".parse::<BuildString>().unwrap(),
                     build_number: 0,
                     subdir: "linux-64".to_string(),
                     md5: Some(dummy_md5_hash()),
                     sha256: Some(dummy_sha256_hash()),
                     size: None,
                     arch: None,
-                    experimental_extra_depends: BTreeMap::new(),
+                    extra_depends: BTreeMap::new(),
                     platform: None,
                     depends: Vec::new(),
                     constrains: Vec::new(),
                     track_features: Vec::new(),
                     features: None,
+                    flags: Vec::new(),
                     noarch: NoArchType::default(),
                     license: None,
                     license_family: None,
                     timestamp: None,
+                    indexed_timestamp: None,
                     legacy_bz2_size: None,
                     legacy_bz2_md5: None,
                     purls: None,
@@ -68,7 +73,7 @@ impl PackageBuilder {
             identifier: ArchiveIdentifier {
                 name: self.record.package_record.name.as_normalized().to_string(),
                 version: self.record.package_record.version.as_str().to_string(),
-                build_string: self.record.package_record.build.clone(),
+                build_string: self.record.package_record.build.to_string(),
             },
             archive_type: DistArchiveType::Conda(self.archive_type),
         };
@@ -96,7 +101,7 @@ impl PackageBuilder {
     }
 
     pub fn build_string(mut self, build: &str) -> Self {
-        self.record.package_record.build = build.to_string();
+        self.record.package_record.build = BuildString::new_unchecked(build);
         self.update_filename();
         self
     }
@@ -118,19 +123,24 @@ impl PackageBuilder {
         extra: &str,
         deps: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
-        self.record
-            .package_record
-            .experimental_extra_depends
-            .insert(
-                extra.to_string(),
-                deps.into_iter().map(Into::into).collect(),
-            );
+        self.record.package_record.extra_depends.insert(
+            extra.to_string(),
+            deps.into_iter().map(Into::into).collect(),
+        );
+        self
+    }
+
+    pub fn flags(mut self, flags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.record.package_record.flags = flags
+            .into_iter()
+            .map(|flag| Flag::new_unchecked(flag.into()))
+            .collect();
         self
     }
 
     pub fn timestamp(mut self, timestamp: &str) -> Self {
-        let dt: DateTime<Utc> = timestamp.parse().expect("invalid timestamp format");
-        self.record.package_record.timestamp = Some(dt.into());
+        let ts: Timestamp = timestamp.parse().expect("invalid timestamp format");
+        self.record.package_record.timestamp = Some(ts.into());
         self
     }
 

@@ -1,21 +1,20 @@
 [package]
+exclude = ["tests/**", "benches/**"]
 name = "rattler_solve"
-version = "5.1.0"
+version = "14.0.0"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "A crate to solve conda environments"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
 
 [dependencies]
 rattler_conda_types = { workspace = true, default-features = false }
-rattler_digest = { workspace = true, default-features = false }
+hex = { workspace = true }
 libc = { workspace = true, optional = true }
-chrono = { workspace = true, features = ["clock"] }
-humantime = { workspace = true }
+jiff = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 itertools = { workspace = true }
@@ -24,11 +23,19 @@ rattler_libsolv_c = { workspace = true, default-features = false, optional = tru
 resolvo = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+url = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
 insta = { workspace = true, features = ["yaml"] }
+jiff = { workspace = true }
 once_cell = { workspace = true }
+# Path-only so `cargo publish` strips it: rattler_cache transitively depends on
+# rattler_solve (via rattler_config), so a versioned dev-dependency would require
+# publishing rattler_cache first, which in turn requires rattler_solve.
+rattler_cache = { path = "../rattler_cache", default-features = false }
+rattler_digest = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 rattler_repodata_gateway = { path = "../rattler_repodata_gateway", default-features = false, features = [
     "sparse",
 ] }
@@ -50,6 +57,10 @@ harness = false
 
 [[bench]]
 name = "sorting_bench"
+harness = false
+
+[[bench]]
+name = "exclusions_bench"
 harness = false
 
 [package.metadata.docs.rs]

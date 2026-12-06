@@ -3,7 +3,7 @@ use std::fmt::{Debug, Display, Formatter};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{utils::url_with_trailing_slash::UrlWithTrailingSlash, Platform};
+use crate::{Subdir, utils::url_with_trailing_slash::UrlWithTrailingSlash};
 
 /// Represents a channel base url. This is a wrapper around an url that is
 /// normalized:
@@ -11,7 +11,7 @@ use crate::{utils::url_with_trailing_slash::UrlWithTrailingSlash, Platform};
 /// * The URL always contains a trailing `/`.
 ///
 /// This is useful to be able to compare different channels.
-#[derive(Clone, Hash, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Hash, Eq, PartialEq, Deserialize, Ord, PartialOrd)]
 #[serde(transparent)]
 pub struct ChannelUrl(UrlWithTrailingSlash);
 
@@ -27,7 +27,7 @@ impl ChannelUrl {
     }
 
     /// Append the platform to the base url.
-    pub fn platform_url(&self, platform: Platform) -> Url {
+    pub fn platform_url(&self, platform: Subdir) -> Url {
         self.0
             .join(&format!("{}/", platform.as_str())) // trailing slash is important here as this signifies a directory
             .expect("platform is a valid url fragment")
@@ -73,6 +73,6 @@ impl AsRef<Url> for ChannelUrl {
 
 impl Display for ChannelUrl {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", &self.0)
+        write!(f, "{}", self.0)
     }
 }

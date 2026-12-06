@@ -1,39 +1,40 @@
 [package]
+exclude = ["**/snapshots/**", "benches/**"]
 name = "rattler_conda_types"
-version = "0.44.3"
+version = "0.59.1"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Rust data types for common types used within the Conda ecosystem"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
 
 [features]
 default = ["rayon"]
+semver = ["rattler_conda_version/semver"]
 
 [package.metadata.docs.rs]
 all-features = true
 
 [dependencies]
 ahash = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 file_url = { workspace = true }
 glob = { workspace = true }
 hex = { workspace = true }
 itertools = { workspace = true }
 lazy-regex = { workspace = true }
 nom = { workspace = true }
-nom-language = { workspace = true }
+percent-encoding = { workspace = true }
 purl = { workspace = true, features = ["serde"] }
 rattler_digest = { workspace = true, default-features = false, features = [
   "serde",
 ] }
+rattler_conda_version = { workspace = true }
 rattler_macros = { workspace = true, default-features = false }
 rattler_redaction = { workspace = true, default-features = false }
 fancy-regex = { workspace = true }
-regex = { workspace = true }
 simd-json = { workspace = true, features = ["serde_impl"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }
@@ -56,11 +57,12 @@ url = { workspace = true, features = ["serde"] }
 indexmap = { workspace = true }
 dirs = { workspace = true }
 rayon = { workspace = true, optional = true }
+proptest = { workspace = true, optional = true }
 fs-err = { workspace = true }
 memmap2 = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = { version = "0.10.0" }
+core-foundation = { version = "0.10" }
 
 [dev-dependencies]
 rand = { workspace = true }
@@ -72,14 +74,18 @@ insta = { workspace = true, features = [
   "filters",
 ] }
 rattler_package_streaming = { path = "../rattler_package_streaming", default-features = false, features = [
-  "rustls-tls",
+  "rustls",
 ] }
 rstest = { workspace = true }
 assert_matches = { workspace = true }
+proptest = { workspace = true }
+# Enables the `proptest` feature for this crate's own tests.
+rattler_conda_types = { path = ".", features = ["proptest"] }
 hex-literal = { workspace = true }
 criterion = { workspace = true, features = ["html_reports"] }
 pathdiff = { workspace = true }
 dunce = { workspace = true }
+rmp-serde = { workspace = true }
 tools = { path = "../tools" }
 
 [[bench]]
@@ -92,4 +98,8 @@ harness = false
 
 [[bench]]
 name = "matchspec_parse"
+harness = false
+
+[[bench]]
+name = "string_matcher"
 harness = false

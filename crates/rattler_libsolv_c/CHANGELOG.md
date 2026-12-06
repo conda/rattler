@@ -6,6 +6,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.6.0...rattler_libsolv_c-v1.6.1) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [1.6.0](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.5.0...rattler_libsolv_c-v1.6.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [1.5.0](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.4.3...rattler_libsolv_c-v1.5.0) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [1.4.3](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.4.2...rattler_libsolv_c-v1.4.3) - 2026-09-17
+
+### Fixed
+
+- support Ubuntu 24.04 in the Linux musl build ([#2805](https://github.com/conda/rattler/pull/2805))
+
+## [1.4.2](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.4.1...rattler_libsolv_c-v1.4.2) - 2026-09-08
+
+### Other
+
+- add zizmor to lefthook pre-commit and fix high-severity findings ([#2769](https://github.com/conda/rattler/pull/2769))
+
+## [1.4.1](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.4.0...rattler_libsolv_c-v1.4.1) - 2026-07-14
+
+### Other
+
+- update dependencies ([#2589](https://github.com/conda/rattler/pull/2589))
+
+## [1.4.0](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.3.3...rattler_libsolv_c-v1.4.0) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [1.3.3](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.3.2...rattler_libsolv_c-v1.3.3) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [1.3.2](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.3.1...rattler_libsolv_c-v1.3.2) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
 ## [1.3.1](https://github.com/conda/rattler/compare/rattler_libsolv_c-v1.3.0...rattler_libsolv_c-v1.3.1) - 2025-12-18
 
 ### Other

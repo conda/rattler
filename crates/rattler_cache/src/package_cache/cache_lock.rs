@@ -6,12 +6,51 @@ use std::{
     time::Duration,
 };
 
-use digest::generic_array::GenericArray;
-use fs4::fs_std::FileExt;
+use fs4::FileExt;
 use rattler_conda_types::package::{IndexJson, PathsJson};
 use rattler_digest::Sha256Hash;
 
 use crate::package_cache::PackageCacheLayerError;
+
+/// Layout of a cache metadata file: a big-endian `u64` revision, optionally
+/// followed by a 32-byte sha256. Everything that reads or writes the file goes
+/// through this module so the layout is described in exactly one place.
+const REVISION_LEN: usize = 8;
+const SHA256_LEN: usize = 32;
+
+/// Returns the path of the metadata file belonging to a cache entry.
+///
+/// The suffix is appended to the raw `OsString` rather than through
+/// `set_extension`, which would replace a suffix the directory name already
+/// has.
+pub(crate) fn metadata_path(cache_path: &Path) -> PathBuf {
+    let mut path = cache_path.as_os_str().to_owned();
+    path.push(".lock");
+    PathBuf::from(path)
+}
+
+/// Reads the sha256 recorded for a cache entry without taking a handle on it.
+///
+/// Meant for taking a point-in-time snapshot of many entries at once, where
+/// coordinating with writers is neither possible nor useful. A missing, short
+/// or half-written file simply yields `None`, which every caller has to handle
+/// anyway because entries written before hashes were recorded have none.
+pub(crate) fn peek_sha256(cache_path: &Path) -> Option<Sha256Hash> {
+    let bytes = fs_err::read(metadata_path(cache_path)).ok()?;
+    let hash = bytes.get(REVISION_LEN..REVISION_LEN + SHA256_LEN)?;
+    Sha256Hash::try_from(hash).ok()
+}
+
+/// Whether a cache entry recorded with `cached` can serve a request for
+/// `wanted`.
+///
+/// A request that carries no hash of its own accepts any entry. A request
+/// with a hash only accepts an entry recorded with the same hash: an entry
+/// without one (e.g. one that predates hash recording) may hold a different
+/// package with the same name, version and build string.
+pub(crate) fn sha256_satisfies(wanted: Option<&Sha256Hash>, cached: Option<&Sha256Hash>) -> bool {
+    wanted.is_none_or(|wanted| cached == Some(wanted))
+}
 
 /// A validated cache entry with its associated metadata.
 ///
@@ -44,8 +83,8 @@ impl CacheMetadata {
         &self.path
     }
 
-    /// Returns the revision of the cache entry. This revision indicates the
-    /// number of times the cache entry has been updated.
+    /// Returns the revision of the cache entry. The revision increases
+    /// whenever the cache entry changes.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -78,7 +117,7 @@ impl Debug for CacheGlobalLock {
 impl Drop for CacheGlobalLock {
     fn drop(&mut self) {
         // Ensure that the lock is released when the lock is dropped.
-        let _ = fs4::fs_std::FileExt::unlock(&self.file);
+        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -106,7 +145,7 @@ impl CacheGlobalLock {
                     )
                 })?;
 
-            file.lock_exclusive().map_err(move |e| {
+            file.lock().map_err(move |e| {
                 PackageCacheLayerError::LockError(
                     format!(
                         "failed to acquire write lock on global cache lock file: '{}'",
@@ -138,6 +177,23 @@ pub struct CacheMetadataFile {
 }
 
 impl CacheMetadataFile {
+    /// Opens existing metadata without creating files or requesting write access.
+    /// Legacy cache entries may have no metadata sidecar.
+    pub async fn open_existing(path: &Path) -> Result<Option<Self>, PackageCacheLayerError> {
+        let path = path.to_path_buf();
+        simple_spawn_blocking::tokio::run_blocking_task(move || match std::fs::File::open(&path) {
+            Ok(file) => Ok(Some(Self {
+                file: Arc::new(file),
+            })),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(PackageCacheLayerError::LockError(
+                format!("failed to read cache metadata file: '{}'", path.display()),
+                error,
+            )),
+        })
+        .await
+    }
+
     /// Acquires a handle to the cache metadata file.
     ///
     /// Opens the file with both read and write permissions. Since concurrent access
@@ -243,7 +299,7 @@ impl CacheMetadataFile {
                 e,
             )
         })?;
-        let mut buf = [0; 8];
+        let mut buf = [0; REVISION_LEN];
         match (&*self.file).read_exact(&mut buf) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
@@ -261,8 +317,6 @@ impl CacheMetadataFile {
 
     /// Reads the sha256 hash from the cache metadata file.
     pub fn read_sha256(&mut self) -> Result<Option<Sha256Hash>, PackageCacheLayerError> {
-        const SHA256_LEN: usize = 32;
-        const REVISION_LEN: u64 = 8;
         (&*self.file).rewind().map_err(|e| {
             PackageCacheLayerError::LockError(
                 "failed to rewind cache lock for reading sha256".to_string(),
@@ -271,7 +325,7 @@ impl CacheMetadataFile {
         })?;
         let mut buf = [0; SHA256_LEN];
         let _ = (&*self.file)
-            .seek(SeekFrom::Start(REVISION_LEN))
+            .seek(SeekFrom::Start(REVISION_LEN as u64))
             .map_err(|e| {
                 PackageCacheLayerError::LockError(
                     "failed to seek to sha256 in cache lock".to_string(),
@@ -290,7 +344,7 @@ impl CacheMetadataFile {
                 ));
             }
         }
-        Ok(Some(GenericArray::clone_from_slice(&buf)))
+        Ok(Some(Sha256Hash::from(buf)))
     }
 }
 
@@ -303,7 +357,7 @@ async fn warn_timeout_future(message: String) {
 
 #[cfg(test)]
 mod tests {
-    use rattler_digest::{parse_digest_from_hex, Sha256};
+    use rattler_digest::{Sha256, parse_digest_from_hex};
 
     use super::CacheMetadataFile;
 

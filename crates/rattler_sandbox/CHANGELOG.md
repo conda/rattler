@@ -7,6 +7,157 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.39](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.38...rattler_sandbox-v0.2.39) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.2.38](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.37...rattler_sandbox-v0.2.38) - 2026-11-16
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.37](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.36...rattler_sandbox-v0.2.37) - 2026-11-12
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.36](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.35...rattler_sandbox-v0.2.36) - 2026-11-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.35](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.34...rattler_sandbox-v0.2.35) - 2026-10-27
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.34](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.33...rattler_sandbox-v0.2.34) - 2026-10-16
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.33](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.32...rattler_sandbox-v0.2.33) - 2026-10-07
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.32](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.31...rattler_sandbox-v0.2.32) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.2.31](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.30...rattler_sandbox-v0.2.31) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [0.2.30](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.29...rattler_sandbox-v0.2.30) - 2026-09-08
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.29](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.28...rattler_sandbox-v0.2.29) - 2026-08-27
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.28](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.27...rattler_sandbox-v0.2.28) - 2026-08-21
+
+### Other
+
+- *(ci)* Pin dependencies ([#2691](https://github.com/conda/rattler/pull/2691))
+
+## [0.2.27](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.26...rattler_sandbox-v0.2.27) - 2026-08-11
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.26](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.25...rattler_sandbox-v0.2.26) - 2026-07-28
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.25](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.24...rattler_sandbox-v0.2.25) - 2026-07-14
+
+### Other
+
+- update dependencies ([#2589](https://github.com/conda/rattler/pull/2589))
+
+## [0.2.24](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.23...rattler_sandbox-v0.2.24) - 2026-07-09
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.23](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.22...rattler_sandbox-v0.2.23) - 2026-06-17
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.22](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.21...rattler_sandbox-v0.2.22) - 2026-06-09
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.2.21](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.20...rattler_sandbox-v0.2.21) - 2026-06-03
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.20](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.19...rattler_sandbox-v0.2.20) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+## [0.2.19](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.18...rattler_sandbox-v0.2.19) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.2.18](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.17...rattler_sandbox-v0.2.18) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [0.2.17](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.16...rattler_sandbox-v0.2.17) - 2026-05-07
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.2.16](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.15...rattler_sandbox-v0.2.16) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.2.15](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.14...rattler_sandbox-v0.2.15) - 2026-04-08
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [0.2.14](https://github.com/conda/rattler/compare/rattler_sandbox-v0.2.13...rattler_sandbox-v0.2.14) - 2026-03-18
 
 ### Other

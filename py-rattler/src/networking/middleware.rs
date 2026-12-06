@@ -1,10 +1,13 @@
 use pyo3::{
+    FromPyObject, Py, PyAny, PyResult, Python,
+    exceptions::PyValueError,
     pyclass, pymethods,
     types::{PyAnyMethods, PyDict, PyDictMethods, PyTypeMethods},
-    FromPyObject, Py, PyAny, PyResult, Python,
 };
 use rattler_networking::{
-    mirror_middleware::Mirror, s3_middleware::S3Config, GCSMiddleware, MirrorMiddleware,
+    GCSMiddleware, MirrorMiddleware,
+    mirror_middleware::Mirror,
+    s3_middleware::{S3AddressingStyle, S3Config},
 };
 use reqwest::{Request, Response};
 use reqwest_middleware::{Middleware, Next};
@@ -25,7 +28,7 @@ pub enum PyMiddleware {
     AddHeaders(PyAddHeadersMiddleware),
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyMirrorMiddleware {
@@ -65,7 +68,7 @@ impl From<PyMirrorMiddleware> for MirrorMiddleware {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyAuthenticationMiddleware {}
@@ -78,7 +81,7 @@ impl PyAuthenticationMiddleware {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyRetryMiddleware {
     pub(crate) max_retries: u32,
@@ -93,7 +96,7 @@ impl PyRetryMiddleware {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyOciMiddleware {}
@@ -106,7 +109,7 @@ impl PyOciMiddleware {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyGCSMiddleware {}
@@ -126,7 +129,7 @@ impl From<PyGCSMiddleware> for GCSMiddleware {
 }
 
 #[derive(Clone)]
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct PyS3Config {
     // non-trivial enums are not supported by pyo3 as pyclasses
     pub(crate) custom: Option<PyS3ConfigCustom>,
@@ -136,27 +139,37 @@ pub struct PyS3Config {
 pub(crate) struct PyS3ConfigCustom {
     pub(crate) endpoint_url: Url,
     pub(crate) region: String,
-    pub(crate) force_path_style: bool,
+    pub(crate) addressing_style: S3AddressingStyle,
 }
 
 #[pymethods]
 impl PyS3Config {
     #[new]
-    #[pyo3(signature = (endpoint_url=None, region=None, force_path_style=None))]
+    #[pyo3(signature = (endpoint_url=None, region=None, addressing_style=None))]
     pub fn __init__(
         endpoint_url: Option<String>,
         region: Option<String>,
-        force_path_style: Option<bool>,
+        addressing_style: Option<String>,
     ) -> PyResult<Self> {
-        match (endpoint_url, region, force_path_style) {
-            (Some(endpoint_url), Some(region), Some(force_path_style)) => Ok(Self {
+        let addressing_style = match addressing_style.as_deref() {
+            None => S3AddressingStyle::default(),
+            Some("virtual-host") => S3AddressingStyle::VirtualHost,
+            Some("path") => S3AddressingStyle::Path,
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "invalid addressing_style '{other}', expected 'virtual-host' or 'path'"
+                )));
+            }
+        };
+        match (endpoint_url, region) {
+            (Some(endpoint_url), Some(region)) => Ok(Self {
                 custom: Some(PyS3ConfigCustom {
                     endpoint_url: Url::parse(&endpoint_url).map_err(PyRattlerError::from)?,
                     region,
-                    force_path_style,
+                    addressing_style,
                 }),
             }),
-            (None, None, None) => Ok(Self { custom: None }),
+            (None, None) => Ok(Self { custom: None }),
             _ => unreachable!("Case handled in python"),
         }
     }
@@ -169,13 +182,16 @@ impl From<PyS3Config> for S3Config {
             Some(custom) => S3Config::Custom {
                 endpoint_url: custom.endpoint_url,
                 region: custom.region,
-                force_path_style: custom.force_path_style,
+                addressing_style: custom.addressing_style,
+                // Python callers configure credentials through the
+                // authentication storage, not through a provider.
+                credentials_provider: None,
             },
         }
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyS3Middleware {
     pub(crate) s3_config: HashMap<String, PyS3Config>,
@@ -193,14 +209,14 @@ impl PyS3Middleware {
 ///
 /// The callback receives (host, path) and should return a dict of headers to add,
 /// or None to add no headers.
-#[pyclass]
+#[pyclass(from_py_object)]
 pub struct PyAddHeadersMiddleware {
     pub(crate) callback: Py<PyAny>,
 }
 
 impl Clone for PyAddHeadersMiddleware {
     fn clone(&self) -> Self {
-        Python::with_gil(|py| Self {
+        Python::attach(|py| Self {
             callback: self.callback.clone_ref(py),
         })
     }
@@ -251,7 +267,7 @@ impl Middleware for AddHeadersMiddleware {
 
         // Call the Python callback with host and path
         let callback = self.callback.clone();
-        let headers_to_add: Option<HashMap<String, String>> = Python::with_gil(
+        let headers_to_add: Option<HashMap<String, String>> = Python::attach(
             |py| -> reqwest_middleware::Result<Option<HashMap<String, String>>> {
                 let result = callback
                     .call1(py, (host.as_str(), path.as_str()))
@@ -267,7 +283,7 @@ impl Middleware for AddHeadersMiddleware {
                 }
 
                 // Try to extract as a dictionary
-                let dict = result.downcast_bound::<PyDict>(py).map_err(|_e| {
+                let dict = result.cast_bound::<PyDict>(py).map_err(|_e| {
                     let type_name = result
                         .bind(py)
                         .get_type()

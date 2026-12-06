@@ -1,23 +1,27 @@
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    str::FromStr,
+};
 
 use pyo3::{
-    exceptions::PyValueError, pyclass, pymethods, Bound, Py, PyAny, PyErr, PyResult, Python,
+    Bound, Py, PyAny, PyErr, PyResult, Python, exceptions::PyValueError, pyclass, pymethods,
 };
 use pyo3_async_runtimes::tokio::future_into_py;
 use rattler_conda_types::{
+    Flag, PackageUrl, RepodataRevision, VersionWithSource,
     package::{IndexJson, PackageFile},
     utils::TimestampMs,
-    VersionWithSource,
 };
 use rattler_package_streaming::seek::read_package_file;
 use url::Url;
 
 use crate::{
-    error::PyRattlerError, networking::client::PyClientWithMiddleware, package_name::PyPackageName,
-    version::PyVersion,
+    build_string::PyBuildString, error::PyRattlerError, networking::client::PyClientWithMiddleware,
+    no_arch_type::PyNoArchType, package_name::PyPackageName, version::PyVersion,
 };
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyIndexJson {
@@ -98,11 +102,13 @@ impl PyIndexJson {
                 rattler_package_streaming::reqwest::fetch::fetch_package_file_from_remote_url::<
                     IndexJson,
                 >(client.into(), url)
-                .await
-                .map(PyIndexJson::from)
-                .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
+                .await;
 
-            Python::with_gil(|py| Ok(Py::new(py, index_json)?.into_any()))
+            Python::attach(|py| match index_json {
+                Ok(r) => Ok(Some(Py::new(py, PyIndexJson::from(r))?.into_any())),
+                Err(rattler_package_streaming::ExtractError::MissingComponent) => Ok(None),
+                Err(e) => Err(PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string())),
+            })
         })
     }
 
@@ -127,13 +133,15 @@ impl PyIndexJson {
 
     /// The build string of the package.
     #[getter]
-    pub fn build(&self) -> String {
-        self.inner.build.clone()
+    pub fn build(&self) -> PyBuildString {
+        PyBuildString {
+            inner: self.inner.build.clone(),
+        }
     }
 
     #[setter]
-    pub fn set_build(&mut self, build: String) {
-        self.inner.build = build;
+    pub fn set_build(&mut self, build: PyBuildString) {
+        self.inner.build = build.inner;
     }
 
     /// The build number of the package. This is also included in the build string.
@@ -169,6 +177,18 @@ impl PyIndexJson {
         self.inner.depends = depends;
     }
 
+    /// Extra dependency groups that can be selected using `foobar[extras=["scientific"]]`.
+    /// The implementation is specified in this CEP: <https://github.com/conda/ceps/pull/111>
+    #[getter]
+    pub fn extra_depends(&self) -> BTreeMap<String, Vec<String>> {
+        self.inner.extra_depends.clone()
+    }
+
+    #[setter]
+    pub fn set_extra_depends(&mut self, extra_depends: BTreeMap<String, Vec<String>>) {
+        self.inner.extra_depends = extra_depends;
+    }
+
     /// Features are a deprecated way to specify different feature sets for the conda solver. This is not
     /// supported anymore and should not be used. Instead, `mutex` packages should be used to specify
     /// mutually exclusive features.
@@ -180,6 +200,17 @@ impl PyIndexJson {
     #[setter]
     pub fn set_features(&mut self, features: Option<String>) {
         self.inner.features = features;
+    }
+
+    /// Plain string flags used to select package variants.
+    #[getter]
+    pub fn flags(&self) -> Vec<String> {
+        self.inner.flags.iter().map(ToString::to_string).collect()
+    }
+
+    #[setter]
+    pub fn set_flags(&mut self, flags: Vec<String>) {
+        self.inner.flags = flags.into_iter().map(Flag::new_unchecked).collect();
     }
 
     /// Optionally, the license
@@ -215,6 +246,17 @@ impl PyIndexJson {
         self.inner.name = name.into();
     }
 
+    /// If this package is independent of architecture this field specifies in what way.
+    #[getter]
+    pub fn noarch(&self) -> PyNoArchType {
+        self.inner.noarch.into()
+    }
+
+    #[setter]
+    pub fn set_noarch(&mut self, noarch: PyNoArchType) {
+        self.inner.noarch = noarch.into();
+    }
+
     /// Optionally, the OS the package is build for.
     #[getter]
     pub fn platform(&self) -> Option<String> {
@@ -224,6 +266,66 @@ impl PyIndexJson {
     #[setter]
     pub fn set_platform(&mut self, platform: Option<String>) {
         self.inner.platform = platform;
+    }
+
+    /// A list of Package URLs identifying this package.
+    /// See this CEP: <https://github.com/conda/ceps/pull/63>
+    #[getter]
+    pub fn purls(&self) -> Option<Vec<String>> {
+        self.inner
+            .purls
+            .as_ref()
+            .map(|purls| purls.iter().map(ToString::to_string).collect())
+    }
+
+    #[setter]
+    pub fn set_purls(&mut self, purls: Option<Vec<String>>) -> PyResult<()> {
+        self.inner.purls = purls
+            .map(|purls| {
+                purls
+                    .iter()
+                    .map(|purl| {
+                        PackageUrl::from_str(purl).map_err(|err| {
+                            PyValueError::new_err(format!("Invalid package URL '{purl}': {err}"))
+                        })
+                    })
+                    .collect::<PyResult<BTreeSet<_>>>()
+            })
+            .transpose()?;
+        Ok(())
+    }
+
+    /// Optionally a path within the environment of the site-packages directory.
+    /// This field is only present for python interpreter packages.
+    /// This field was introduced with <https://github.com/conda/ceps/blob/main/cep-17.md>.
+    #[getter]
+    pub fn python_site_packages_path(&self) -> Option<String> {
+        self.inner.python_site_packages_path.clone()
+    }
+
+    #[setter]
+    pub fn set_python_site_packages_path(&mut self, python_site_packages_path: Option<String>) {
+        self.inner.python_site_packages_path = python_site_packages_path;
+    }
+
+    /// The repodata revision required by this package record, formatted as `vN`.
+    #[getter]
+    pub fn repodata_revision(&self) -> Option<String> {
+        self.inner
+            .repodata_revision
+            .map(|revision| revision.to_string())
+    }
+
+    #[setter]
+    pub fn set_repodata_revision(&mut self, repodata_revision: Option<String>) -> PyResult<()> {
+        self.inner.repodata_revision = repodata_revision
+            .map(|revision| {
+                RepodataRevision::from_str(&revision).map_err(|err| {
+                    PyValueError::new_err(format!("Invalid repodata revision '{revision}': {err}"))
+                })
+            })
+            .transpose()?;
+        Ok(())
     }
 
     /// The subdirectory that contains this package
@@ -246,9 +348,9 @@ impl PyIndexJson {
     #[setter]
     pub fn set_timestamp(&mut self, timestamp: Option<i64>) -> PyResult<()> {
         if let Some(ts) = timestamp {
-            self.inner.timestamp = Some(TimestampMs::from_datetime_millis(
-                chrono::DateTime::from_timestamp_millis(ts)
-                    .ok_or_else(|| PyValueError::new_err("Invalid timestamp"))?,
+            self.inner.timestamp = Some(TimestampMs::from_timestamp_millis(
+                jiff::Timestamp::from_millisecond(ts)
+                    .map_err(|err| PyValueError::new_err(format!("Invalid timestamp: {err}")))?,
             ));
         } else {
             self.inner.timestamp = None;
@@ -282,5 +384,12 @@ impl PyIndexJson {
     pub fn set_version(&mut self, version_and_source: (PyVersion, String)) {
         self.inner.version =
             VersionWithSource::new(version_and_source.0.inner, version_and_source.1);
+    }
+
+    /// Returns a JSON string representation of the object.
+    pub fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string_pretty(&self.inner).map_err(|e| {
+            PyValueError::new_err(format!("Failed to serialize IndexJson to JSON: {e}"))
+        })
     }
 }

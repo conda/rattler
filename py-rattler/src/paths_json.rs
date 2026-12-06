@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
 use pyo3::{
-    exceptions::PyValueError, pyclass, pymethods, types::PyBytes, Bound, Py, PyAny, PyErr,
-    PyResult, Python,
+    Bound, Py, PyAny, PyErr, PyResult, Python,
+    exceptions::PyValueError,
+    pyclass, pymethods,
+    types::{PyBytes, PyDict, PyDictMethods, PyList, PyListMethods},
 };
 use pyo3_async_runtimes::tokio::future_into_py;
 use rattler_conda_types::package::{
-    FileMode, PackageFile, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+    FileMode, OffsetRanges, PackageFile, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
 };
 use rattler_package_streaming::seek::read_package_file;
 use url::Url;
@@ -18,7 +20,7 @@ use crate::{
 /// A representation of the `paths.json` file found in package archives.
 ///
 /// The `paths.json` file contains information about every file included with the package.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyPathsJson {
@@ -104,11 +106,13 @@ impl PyPathsJson {
                 rattler_package_streaming::reqwest::fetch::fetch_package_file_from_remote_url::<
                     PathsJson,
                 >(client.into(), url)
-                .await
-                .map(PyPathsJson::from)
-                .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
+                .await;
 
-            Python::with_gil(|py| Ok(Py::new(py, paths_json)?.into_any()))
+            Python::attach(|py| match paths_json {
+                Ok(r) => Ok(Some(Py::new(py, PyPathsJson::from(r))?.into_any())),
+                Err(rattler_package_streaming::ExtractError::MissingComponent) => Ok(None),
+                Err(e) => Err(PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string())),
+            })
         })
     }
 
@@ -173,10 +177,24 @@ impl PyPathsJson {
     pub fn set_paths_version(&mut self, version: u64) {
         self.inner.paths_version = version;
     }
+
+    /// Returns a JSON string representation of the object.
+    pub fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string_pretty(&self.inner).map_err(|e| {
+            PyValueError::new_err(format!("Failed to serialize PathsJson to JSON: {e}"))
+        })
+    }
+
+    /// Sorts the entries in `paths` by their `relative_path` (`_path`).
+    pub fn sort(&mut self) {
+        self.inner
+            .paths
+            .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    }
 }
 
 /// A single entry in the `paths.json` file.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyPathsEntry {
@@ -304,7 +322,7 @@ impl PyPathsEntry {
 
 /// The path type of the path entry
 // TODO: Expose this properly later.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyPathType {
@@ -365,7 +383,7 @@ impl PyPathType {
 
 /// Description off a placeholder text found in a file that must be replaced when installing the
 /// file into the prefix.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyPrefixPlaceholder {
@@ -393,6 +411,7 @@ impl PyPrefixPlaceholder {
             inner: PrefixPlaceholder {
                 file_mode: file_mode.into(),
                 placeholder: placeholder.to_string(),
+                experimental_offsets: None,
             },
         })
     }
@@ -404,10 +423,11 @@ impl PyPrefixPlaceholder {
         self.inner.file_mode.into()
     }
 
-    /// Set the file mode
+    /// Set the file mode. The recorded offsets no longer describe the file and are removed.
     #[setter]
     pub fn set_file_mode(&mut self, mode: PyFileMode) {
         self.inner.file_mode = mode.into();
+        self.inner.experimental_offsets = None;
     }
 
     /// The placeholder prefix used in the file. This is the path of the prefix when the package
@@ -417,15 +437,54 @@ impl PyPrefixPlaceholder {
         self.inner.placeholder.clone()
     }
 
-    /// Set the placeholder prefix
+    /// Set the placeholder prefix. The recorded offsets no longer describe the file and are
+    /// removed.
     #[setter]
     pub fn set_placeholder(&mut self, placeholder: String) {
         self.inner.placeholder = placeholder;
+        self.inner.experimental_offsets = None;
+    }
+
+    /// The placeholder's occurrences in the file, recorded per encoding.
+    ///
+    /// Returns `None` when the field is absent or invalid, or a list of offset groups mirroring
+    /// the JSON: `[{"encoding": str, "ranges": list[int] | list[list[int]]}]`. `ranges` is a
+    /// `list[int]` for text-mode files and a `list[list[int]]` for binary-mode files (grouped by
+    /// c-string). Occurrences inside the shebang region (see `shebang_length`) are excluded.
+    #[getter]
+    pub fn experimental_offsets<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Some(Ok(offsets)) = &self.inner.experimental_offsets else {
+            return Ok(None);
+        };
+        let list = PyList::empty(py);
+        for group in offsets.groups() {
+            let entry = PyDict::new(py);
+            entry.set_item("encoding", group.encoding().as_str())?;
+            match group.ranges() {
+                OffsetRanges::Text(positions) => entry.set_item("ranges", positions.clone())?,
+                OffsetRanges::Binary(cstrings) => entry.set_item("ranges", cstrings.clone())?,
+            }
+            list.append(entry)?;
+        }
+        Ok(Some(list.into_any()))
+    }
+
+    /// The length in bytes of the file's shebang region (first line including its newline), or
+    /// `None` when the file has no recorded shebang region or the recorded offsets are invalid.
+    #[getter]
+    pub fn experimental_shebang_length(&self) -> Option<usize> {
+        match &self.inner.experimental_offsets {
+            Some(Ok(offsets)) => offsets.shebang_length(),
+            Some(Err(_)) | None => None,
+        }
     }
 }
 
 /// The file mode of the entry
-#[pyclass]
+#[pyclass(from_py_object)]
 #[repr(transparent)]
 #[derive(Clone)]
 pub struct PyFileMode {

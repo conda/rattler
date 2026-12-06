@@ -1,15 +1,17 @@
 use std::{path::Path, sync::Arc};
 
-use rattler_conda_types::{Channel, PackageName};
+use rattler_conda_types::{
+    Channel, ChannelRelations, DetectorRegistrationMetadata, PackageName, RepodataRevisions,
+};
 
 use crate::{
-    gateway::{
-        error::SubdirNotFoundError,
-        subdir::{extract_unique_deps, PackageRecords, SubdirClient},
-        GatewayError,
-    },
-    sparse::{PackageFormatSelection, SparseRepoData},
     Reporter,
+    gateway::{
+        GatewayError,
+        error::SubdirNotFoundError,
+        subdir::{FetchedPackage, SubdirClient},
+    },
+    sparse::{FormatBucketSet, PackageFormatSelection, SparsePackage, SparseRepoData},
 };
 
 /// A client that can be used to fetch repodata for a specific subdirectory from
@@ -22,6 +24,12 @@ pub struct LocalSubdirClient {
 }
 
 impl LocalSubdirClient {
+    /// Create a client directly from an already-loaded [`SparseRepoData`],
+    /// without parsing anything from disk.
+    pub fn new(sparse: Arc<SparseRepoData>) -> Self {
+        Self { sparse }
+    }
+
     pub fn from_file(
         repodata_path: &Path,
         channel: Channel,
@@ -72,25 +80,22 @@ impl SubdirClient for LocalSubdirClient {
     async fn fetch_package_records(
         &self,
         name: &PackageName,
+        buckets: FormatBucketSet,
         _reporter: Option<&dyn Reporter>,
-    ) -> Result<PackageRecords, GatewayError> {
+    ) -> Result<FetchedPackage, GatewayError> {
         let sparse_repodata = self.sparse.clone();
         let name = name.clone();
 
-        let load_records = move || match sparse_repodata
-            .load_records(&name, PackageFormatSelection::PreferConda)
-        {
-            Ok(records) => {
-                let unique_deps = extract_unique_deps(&records);
-                Ok(PackageRecords {
-                    records: records.into_iter().map(Arc::new).collect(),
-                    unique_deps,
-                })
-            }
-            Err(err) => Err(GatewayError::IoError(
-                "failed to extract repodata records from sparse repodata".to_string(),
-                err,
-            )),
+        let load_records = move || {
+            let SparsePackage { records, removed } = sparse_repodata
+                .load_package_buckets(&name, buckets)
+                .map_err(|err| {
+                    GatewayError::IoError(
+                        "failed to extract repodata records from sparse repodata".to_string(),
+                        err,
+                    )
+                })?;
+            Ok(FetchedPackage::from_buckets(buckets, records, removed))
         };
 
         #[cfg(target_arch = "wasm32")]
@@ -99,11 +104,22 @@ impl SubdirClient for LocalSubdirClient {
         simple_spawn_blocking::tokio::run_blocking_task(load_records).await
     }
 
-    fn package_names(&self) -> Vec<String> {
-        let sparse_repodata: Arc<SparseRepoData> = self.sparse.clone();
-        sparse_repodata
-            .package_names(PackageFormatSelection::PreferConda)
-            .map(std::convert::Into::into)
+    fn package_names(&self, selection: PackageFormatSelection) -> Vec<String> {
+        self.sparse
+            .package_names(selection)
+            .map(Into::into)
             .collect()
+    }
+
+    fn repodata_revisions(&self) -> &RepodataRevisions {
+        self.sparse.repodata_revisions()
+    }
+
+    fn channel_relations(&self) -> Option<&ChannelRelations> {
+        self.sparse.channel_relations()
+    }
+
+    fn virtual_package_detectors(&self) -> Option<&DetectorRegistrationMetadata> {
+        self.sparse.virtual_package_detectors()
     }
 }

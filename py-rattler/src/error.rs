@@ -1,18 +1,19 @@
 use std::{error::Error, io};
 
-use pyo3::exceptions::PyValueError;
 use pyo3::PyErr;
+use pyo3::exceptions::PyValueError;
 use rattler::install::TransactionError;
 use rattler_conda_types::{
-    version_spec::ParseVersionSpecError, ConvertSubdirError, InvalidPackageNameError,
+    CanonicalMatchSpecError, ConvertSubdirError, InvalidPackageNameError,
     PackageNameMatcherParseError, ParseArchError, ParseChannelError, ParseMatchSpecError,
-    ParsePlatformError, ParseVersionError, ValidatePackageRecordsError, VersionBumpError,
-    VersionExtendError,
+    ParseSubdirError, ParseVersionError, ValidatePackageRecordsError, VersionBumpError,
+    VersionExtendError, version_spec::ParseVersionSpecError,
 };
 use rattler_lock::{ConversionError, ParseCondaLockError};
 use rattler_networking::authentication_storage::AuthenticationStorageError;
 use rattler_package_streaming::ExtractError;
-use rattler_repodata_gateway::{fetch::FetchRepoDataError, GatewayError};
+use rattler_package_streaming::fs::LocalPackageRecordError;
+use rattler_repodata_gateway::{GatewayError, fetch::FetchRepoDataError};
 use rattler_shell::activation::ActivationError;
 use rattler_solve::SolveError;
 use rattler_virtual_packages::DetectVirtualPackageError;
@@ -28,6 +29,8 @@ pub enum PyRattlerError {
     #[error(transparent)]
     InvalidMatchSpec(#[from] ParseMatchSpecError),
     #[error(transparent)]
+    CanonicalMatchSpec(#[from] CanonicalMatchSpecError),
+    #[error(transparent)]
     InvalidPackageName(#[from] InvalidPackageNameError),
     #[error(transparent)]
     PackageNameMatcherParseError(#[from] PackageNameMatcherParseError),
@@ -38,7 +41,7 @@ pub enum PyRattlerError {
     #[error(transparent)]
     ActivationError(#[from] ActivationError),
     #[error(transparent)]
-    ParsePlatformError(#[from] ParsePlatformError),
+    ParseSubdirError(#[from] ParseSubdirError),
     #[error(transparent)]
     ParseArchError(#[from] ParseArchError),
     #[error(transparent)]
@@ -69,14 +72,20 @@ pub enum PyRattlerError {
     RequirementError(String),
     #[error("{0}")]
     EnvironmentCreationError(String),
+    #[error("{0}")]
+    LockFileError(String),
     #[error(transparent)]
     ExtractError(#[from] ExtractError),
+    #[error(transparent)]
+    LocalPackageRecordError(#[from] LocalPackageRecordError),
     #[error(transparent)]
     ShellError(#[from] rattler_shell::shell::ShellError),
     #[error(transparent)]
     GatewayError(#[from] GatewayError),
     #[error(transparent)]
     InstallerError(#[from] rattler::install::InstallerError),
+    #[error(transparent)]
+    AttestationError(#[from] rattler_sigstore::SigstoreError),
     #[error(transparent)]
     ParseExplicitEnvironmentSpecError(
         #[from] rattler_conda_types::ParseExplicitEnvironmentSpecError,
@@ -93,6 +102,10 @@ pub enum PyRattlerError {
     InvalidHeaderValueError(#[from] reqwest::header::InvalidHeaderValue),
     #[error(transparent)]
     FromSdkError(#[from] rattler_s3::FromSDKError),
+    #[error(transparent)]
+    ConfigLoadError(#[from] rattler_config::config::LoadError),
+    #[error(transparent)]
+    VirtualPackageOverrideError(#[from] rattler_virtual_package_detectors::OverrideError),
 }
 
 fn pretty_print_error(mut err: &dyn Error) -> String {
@@ -116,6 +129,9 @@ impl From<PyRattlerError> for PyErr {
             PyRattlerError::InvalidMatchSpec(err) => {
                 crate::exceptions::InvalidMatchSpecError::new_err(pretty_print_error(&err))
             }
+            PyRattlerError::CanonicalMatchSpec(err) => {
+                crate::exceptions::CanonicalMatchSpecError::new_err(pretty_print_error(&err))
+            }
             PyRattlerError::InvalidPackageName(err) => {
                 crate::exceptions::InvalidPackageNameError::new_err(pretty_print_error(&err))
             }
@@ -131,8 +147,8 @@ impl From<PyRattlerError> for PyErr {
             PyRattlerError::ActivationError(err) => {
                 crate::exceptions::ActivationError::new_err(pretty_print_error(&err))
             }
-            PyRattlerError::ParsePlatformError(err) => {
-                crate::exceptions::ParsePlatformError::new_err(pretty_print_error(&err))
+            PyRattlerError::ParseSubdirError(err) => {
+                crate::exceptions::ParseSubdirError::new_err(pretty_print_error(&err))
             }
             PyRattlerError::ParseArchError(err) => {
                 crate::exceptions::ParseArchError::new_err(pretty_print_error(&err))
@@ -177,7 +193,11 @@ impl From<PyRattlerError> for PyErr {
             PyRattlerError::EnvironmentCreationError(err) => {
                 crate::exceptions::EnvironmentCreationError::new_err(err)
             }
+            PyRattlerError::LockFileError(err) => crate::exceptions::LockFileError::new_err(err),
             PyRattlerError::ExtractError(err) => {
+                crate::exceptions::ExtractError::new_err(pretty_print_error(&err))
+            }
+            PyRattlerError::LocalPackageRecordError(err) => {
                 crate::exceptions::ExtractError::new_err(pretty_print_error(&err))
             }
             PyRattlerError::GatewayError(err) => {
@@ -185,6 +205,9 @@ impl From<PyRattlerError> for PyErr {
             }
             PyRattlerError::InstallerError(err) => {
                 crate::exceptions::InstallerError::new_err(pretty_print_error(&err))
+            }
+            PyRattlerError::AttestationError(err) => {
+                crate::exceptions::AttestationError::new_err(pretty_print_error(&err))
             }
             PyRattlerError::ParseExplicitEnvironmentSpecError(err) => {
                 crate::exceptions::ParseExplicitEnvironmentSpecError::new_err(pretty_print_error(
@@ -210,6 +233,12 @@ impl From<PyRattlerError> for PyErr {
                 crate::exceptions::InvalidHeaderValueError::new_err(pretty_print_error(&err))
             }
             PyRattlerError::FromSdkError(err) => PyValueError::new_err(pretty_print_error(&err)),
+            PyRattlerError::VirtualPackageOverrideError(err) => {
+                crate::exceptions::VirtualPackageOverrideError::new_err(pretty_print_error(&err))
+            }
+            PyRattlerError::ConfigLoadError(err) => {
+                crate::exceptions::ConfigError::new_err(pretty_print_error(&err))
+            }
         }
     }
 }

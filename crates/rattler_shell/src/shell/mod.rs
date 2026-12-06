@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fmt::Write,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use std::{
 use enum_dispatch::enum_dispatch;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 use thiserror::Error;
 
 use crate::activation::PathModificationBehavior;
@@ -30,7 +30,7 @@ use crate::activation::PathModificationBehavior;
 /// use rattler_shell::shell::Shell;
 ///
 /// let mut script = String::new();
-/// let shell = Bash;
+/// let shell = Bash::default();
 /// shell.set_env_var(&mut script, "FOO", "bar").unwrap();
 ///
 /// assert_eq!(script, "export FOO=bar\n");
@@ -86,7 +86,7 @@ pub trait Shell {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         let mut paths_vec = paths
             .iter()
@@ -116,18 +116,14 @@ pub trait Shell {
     fn create_run_script_command(&self, path: &Path) -> Command;
 
     /// Path separator
-    fn path_separator(&self, platform: &Platform) -> &str {
-        if platform.is_unix() {
-            ":"
-        } else {
-            ";"
-        }
+    fn path_separator(&self, platform: &Subdir) -> &str {
+        if platform.is_unix() { ":" } else { ";" }
     }
 
     /// Returns the name of the PATH variable for the given platform. On
     /// Windows, path variables are case-insensitive but not all shells treat
     /// them case-insensitive.
-    fn path_var(&self, platform: &Platform) -> &str {
+    fn path_var(&self, platform: &Subdir) -> &str {
         if platform.is_windows() {
             "Path"
         } else {
@@ -146,8 +142,23 @@ pub trait Shell {
     }
 
     /// Emits writing all current environment variables to stdout.
+    ///
+    /// Records are NUL-separated so that values which themselves contain
+    /// newlines survive the round-trip through [`Shell::parse_env`]. Older
+    /// macOS versions fall back to newline-separated records because their
+    /// `/usr/bin/env` does not support `-0`.
     fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
-        writeln!(f, "/usr/bin/env")
+        #[cfg(target_os = "macos")]
+        {
+            writeln!(
+                f,
+                r#"/bin/sh -c '/usr/bin/env -0 2>/dev/null || /usr/bin/env'"#
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            writeln!(f, "/usr/bin/env -0")
+        }
     }
 
     /// Write the script to the writer and do some post-processing for
@@ -156,14 +167,19 @@ pub trait Shell {
         f.write_all(script.as_bytes())
     }
 
-    /// Parses environment variables emitted by the `Shell::env` command.
+    /// Parses environment variables emitted by [`Shell::print_env`].
+    ///
+    /// NUL-separated records preserve values containing newlines. The
+    /// newline separator supports older macOS versions where `env -0` is
+    /// unavailable.
     fn parse_env<'i>(&self, env: &'i str) -> HashMap<&'i str, &'i str> {
-        env.lines()
-            .filter_map(|line| {
-                line.split_once('=')
-                    // Trim " as CmdExe could add this to its variables.
-                    .map(|(key, value)| (key, value.trim_matches('"')))
-            })
+        let separator = if env.contains('\0') { '\0' } else { '\n' };
+        env.split(separator)
+            .filter_map(|record| record.split_once('='))
+            // A record can carry a leading newline echoed just before the
+            // environment dump; variable names never do, so trimming the
+            // key is safe while the value is left untouched.
+            .map(|(key, value)| (key.trim_start_matches(['\n', '\r'].as_slice()), value))
             .collect()
     }
 
@@ -266,9 +282,38 @@ fn validate_env_var_name(name: &str) -> Result<(), ShellError> {
 
 type ShellResult = Result<(), ShellError>;
 
-/// A [`Shell`] implementation for the Bash shell.
+/// Selects which POSIX-compatible sh-family shell is in use.
+///
+/// All flavors share Bash's script generation logic (POSIX-compatible dot
+/// sourcing, `export`, `unset`, etc.).  The differences are:
+/// - `executable()` returns the correct binary name per flavor.
+/// - Bash-specific features like completion sourcing are only enabled for
+///   Bash-compatible flavors (`BashFlavor::Bash` and `BashFlavor::Brush`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum BashFlavor {
+    /// Standard GNU Bash – default.
+    #[default]
+    Bash,
+    /// POSIX `/bin/sh`.
+    Sh,
+    /// Debian Almquist Shell.
+    Dash,
+    /// `KornShell`.
+    Ksh,
+    /// `BusyBox` `sh` (identifies itself as `sh`).
+    BusyBox,
+    /// Brush, a Bash-compatible shell written in Rust (<https://brush.sh>).
+    Brush,
+}
+
+/// A [`Shell`] implementation for the Bash shell and compatible sh-family
+/// shells (`sh`, `dash`, `ksh`, `busybox`).
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Bash;
+pub struct Bash {
+    /// Which flavour of sh-compatible shell this instance represents.
+    pub flavor: BashFlavor,
+}
 
 impl Shell for Bash {
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
@@ -304,7 +349,7 @@ impl Shell for Bash {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         // Put paths in a vector of the correct format.
         let paths_vec = paths
@@ -331,7 +376,7 @@ impl Shell for Bash {
         let combined_paths_string: String = match modification_behavior {
             PathModificationBehavior::Replace => paths_string,
             PathModificationBehavior::Prepend => {
-                format!("{paths_string}:{}", &self.format_env_var(path_var))
+                format!("{paths_string}:{}", self.format_env_var(path_var))
             }
             PathModificationBehavior::Append => {
                 format!("{}:{paths_string}", self.format_env_var(path_var))
@@ -346,7 +391,7 @@ impl Shell for Bash {
     }
 
     /// For Bash, the path variable is always all capital PATH, even on Windows.
-    fn path_var(&self, _platform: &Platform) -> &str {
+    fn path_var(&self, _platform: &Subdir) -> &str {
         "PATH"
     }
 
@@ -355,10 +400,20 @@ impl Shell for Bash {
     }
 
     fn completion_script_location(&self) -> Option<&'static Path> {
-        Some(Path::new("share/bash-completion/completions"))
+        // Only Bash-compatible flavors have the bash-completion infrastructure.
+        match self.flavor {
+            BashFlavor::Bash | BashFlavor::Brush => {
+                Some(Path::new("share/bash-completion/completions"))
+            }
+            _ => None,
+        }
     }
 
     fn source_completions(&self, f: &mut impl Write, completions_dir: &Path) -> ShellResult {
+        // The `source dir/*` glob pattern is a bashism – skip for POSIX shells.
+        if !matches!(self.flavor, BashFlavor::Bash | BashFlavor::Brush) {
+            return Ok(());
+        }
         if completions_dir.exists() {
             // check if we are on Windows, and if yes, convert native path to unix for (Git)
             // Bash
@@ -375,13 +430,40 @@ impl Shell for Bash {
             } else {
                 completions_dir.to_string_lossy().to_string()
             };
-            writeln!(f, "source {completions_dir_str}/*")?;
+            let scripts = unique_completion_scripts(completions_dir);
+            if scripts.is_empty() {
+                return Ok(());
+            }
+            let quoted_scripts = scripts
+                .iter()
+                .map(|name| {
+                    let path = format!("{completions_dir_str}/{name}");
+                    shlex::try_quote(&path).map(Cow::into_owned).unwrap_or(path)
+                })
+                .join(" ");
+
+            // bash-completion >= 2.12 (which defines `_comp_load`) lazily loads
+            // completions from `<prefix>/share/bash-completion/completions` for
+            // every `<prefix>/bin` on `PATH`, so sourcing them eagerly only slows
+            // down shell startup.
+            writeln!(f, "if ! declare -F _comp_load >/dev/null 2>&1; then")?;
+            writeln!(f, "    for _pixi_f in {quoted_scripts}; do")?;
+            writeln!(f, "        [ -r \"$_pixi_f\" ] && . \"$_pixi_f\"")?;
+            writeln!(f, "    done")?;
+            writeln!(f, "    unset _pixi_f")?;
+            writeln!(f, "fi")?;
         }
         Ok(())
     }
 
     fn executable(&self) -> &str {
-        "bash"
+        match self.flavor {
+            BashFlavor::Bash => "bash",
+            BashFlavor::Sh | BashFlavor::BusyBox => "sh",
+            BashFlavor::Dash => "dash",
+            BashFlavor::Ksh => "ksh",
+            BashFlavor::Brush => "brush",
+        }
     }
 
     fn create_run_script_command(&self, path: &Path) -> Command {
@@ -420,6 +502,7 @@ pub struct Zsh;
 impl Shell for Zsh {
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
+        let value = escape_double_quoted(value);
         Ok(writeln!(f, "export {env_var}=\"{value}\"")?)
     }
 
@@ -481,6 +564,7 @@ pub struct Xonsh;
 impl Shell for Xonsh {
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
+        let value = escape_double_quoted(value);
         Ok(writeln!(f, "${env_var} = \"{value}\"")?)
     }
 
@@ -536,6 +620,19 @@ impl Shell for Xonsh {
                 del $env[{key}]"#
         )?)
     }
+}
+
+/// Parses newline-separated `KEY=VALUE` output, as emitted by the
+/// `print_env` of shells whose environment dump is line-based
+/// (`cmd.exe`'s `@SET`, `PowerShell`'s `dir env:`).
+fn parse_env_lines(env: &str) -> HashMap<&str, &str> {
+    env.lines()
+        .filter_map(|line| {
+            line.split_once('=')
+                // Trim " as CmdExe could add this to its variables.
+                .map(|(key, value)| (key, value.trim_matches('"')))
+        })
+        .collect()
 }
 
 /// A [`Shell`] implementation for the cmd.exe shell.
@@ -608,6 +705,10 @@ impl Shell for CmdExe {
         writeln!(f, "@SET")
     }
 
+    fn parse_env<'i>(&self, env: &'i str) -> HashMap<&'i str, &'i str> {
+        parse_env_lines(env)
+    }
+
     fn line_ending(&self) -> &str {
         "\r\n"
     }
@@ -661,6 +762,7 @@ impl Shell for PowerShell {
 
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
+        let value = escape_powershell_double_quoted(value);
         Ok(writeln!(f, "${{Env:{env_var}}} = \"{value}\"")?)
     }
 
@@ -696,6 +798,10 @@ impl Shell for PowerShell {
         writeln!(f, r##"dir env: | %{{"{{0}}={{1}}" -f $_.Name,$_.Value}}"##)
     }
 
+    fn parse_env<'i>(&self, env: &'i str) -> HashMap<&'i str, &'i str> {
+        parse_env_lines(env)
+    }
+
     fn restore_env_var(&self, f: &mut impl Write, key: &str, backup_key: &str) -> ShellResult {
         validate_env_var_name(key)?;
         validate_env_var_name(backup_key)?;
@@ -718,6 +824,7 @@ pub struct Fish;
 impl Shell for Fish {
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
+        let value = escape_double_quoted(value);
         Ok(writeln!(f, "set -gx {env_var} \"{value}\"")?)
     }
 
@@ -779,8 +886,48 @@ impl Shell for Fish {
     }
 }
 
+/// Returns the names of the completion scripts in `completions_dir`, sorted,
+/// keeping only the first name for each distinct file.
+///
+/// Symlinks in a bash-completion directory let the lazy loader find one
+/// script under each command name it covers (GDAL installs over 50). Such a
+/// script registers completions for all of those commands when sourced, so
+/// sourcing it once is enough. This assumes the script does not derive the
+/// command name from its own path (`BASH_SOURCE`); such a script would lose
+/// completions for its other names.
+fn unique_completion_scripts(completions_dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs_err::read_dir(completions_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+
+    let mut seen = HashSet::new();
+    names.retain(|name| match completions_dir.join(name).canonicalize() {
+        Ok(target) => target.is_file() && seen.insert(target),
+        Err(_) => false,
+    });
+    names
+}
+
 fn escape_backslashes(s: &str) -> String {
     s.replace('\\', "\\\\")
+}
+
+/// Escapes `value` for inclusion inside a double-quoted string in shells that
+/// use backslash escaping (zsh, fish, xonsh, nushell). Backslashes are escaped
+/// first so the escapes added for the double quotes are not themselves doubled.
+fn escape_double_quoted(s: &str) -> String {
+    escape_backslashes(s).replace('"', "\\\"")
+}
+
+/// Escapes `value` for a `PowerShell` double-quoted string, where the backtick is
+/// the escape character rather than the backslash.
+fn escape_powershell_double_quoted(s: &str) -> String {
+    s.replace('`', "``").replace('"', "`\"")
 }
 fn quote_if_required(s: &str) -> Cow<'_, str> {
     if s.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-') {
@@ -796,13 +943,13 @@ pub struct NuShell;
 
 impl Shell for NuShell {
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
-        // escape backslashes for Windows (make them double backslashes)
+        // escape backslashes and double quotes so the value stays inside the string
         validate_env_var_name(env_var)?;
         Ok(writeln!(
             f,
             "$env.{} = \"{}\"",
             quote_if_required(env_var),
-            escape_backslashes(value)
+            escape_double_quoted(value)
         )?)
     }
 
@@ -820,7 +967,7 @@ impl Shell for NuShell {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         let path = paths
             .iter()
@@ -895,7 +1042,7 @@ impl Default for ShellEnum {
         if cfg!(windows) {
             CmdExe.into()
         } else {
-            Bash.into()
+            Bash::default().into()
         }
     }
 }
@@ -928,7 +1075,7 @@ impl ShellEnum {
     pub fn from_parent_process() -> Option<Self> {
         use sysinfo::get_current_pid;
 
-        let mut system_info = sysinfo::System::new();
+        let mut system_info = sysinfo::System::new().ok()?;
 
         // Get current process information
         let mut current_pid = get_current_pid().ok()?;
@@ -944,8 +1091,20 @@ impl ShellEnum {
             let parent_process = system_info.process(parent_process_id)?;
             let parent_process_name = parent_process.name().to_string_lossy().to_lowercase();
 
-            let shell: Option<ShellEnum> = if parent_process_name.contains("bash") {
-                Some(Bash.into())
+            let shell: Option<ShellEnum> = if parent_process_name.contains("brush") {
+                Some(
+                    Bash {
+                        flavor: BashFlavor::Brush,
+                    }
+                    .into(),
+                )
+            } else if parent_process_name.contains("bash") {
+                Some(
+                    Bash {
+                        flavor: BashFlavor::Bash,
+                    }
+                    .into(),
+                )
             } else if parent_process_name.contains("zsh") {
                 Some(Zsh.into())
             } else if parent_process_name.contains("xonsh")
@@ -972,6 +1131,36 @@ impl ShellEnum {
                 )
             } else if parent_process_name.contains("cmd.exe") {
                 Some(CmdExe.into())
+            } else if parent_process_name == "dash" {
+                Some(
+                    Bash {
+                        flavor: BashFlavor::Dash,
+                    }
+                    .into(),
+                )
+            } else if parent_process_name == "ksh" || parent_process_name.starts_with("ksh") {
+                Some(
+                    Bash {
+                        flavor: BashFlavor::Ksh,
+                    }
+                    .into(),
+                )
+            } else if parent_process_name == "busybox" {
+                Some(
+                    Bash {
+                        flavor: BashFlavor::BusyBox,
+                    }
+                    .into(),
+                )
+            } else if parent_process_name == "sh" {
+                // Generic POSIX sh – must come last so more specific shells
+                // (bash, dash, ksh) are matched first.
+                Some(
+                    Bash {
+                        flavor: BashFlavor::Sh,
+                    }
+                    .into(),
+                )
             } else {
                 None
             };
@@ -1003,7 +1192,30 @@ impl FromStr for ShellEnum {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "bash" => Ok(Bash.into()),
+            "bash" => Ok(Bash {
+                flavor: BashFlavor::Bash,
+            }
+            .into()),
+            "sh" => Ok(Bash {
+                flavor: BashFlavor::Sh,
+            }
+            .into()),
+            "dash" => Ok(Bash {
+                flavor: BashFlavor::Dash,
+            }
+            .into()),
+            "ksh" => Ok(Bash {
+                flavor: BashFlavor::Ksh,
+            }
+            .into()),
+            "busybox" => Ok(Bash {
+                flavor: BashFlavor::BusyBox,
+            }
+            .into()),
+            "brush" => Ok(Bash {
+                flavor: BashFlavor::Brush,
+            }
+            .into()),
             "zsh" => Ok(Zsh.into()),
             "xonsh" => Ok(Xonsh.into()),
             "fish" => Ok(Fish.into()),
@@ -1030,12 +1242,12 @@ pub struct ShellScript<T: Shell> {
     /// The contents of the script.
     contents: String,
     /// The platform for which the script will be generated
-    platform: Platform,
+    platform: Subdir,
 }
 
 impl<T: Shell + 'static> ShellScript<T> {
     /// Create a new [`ShellScript`] for the given shell.
-    pub fn new(shell: T, platform: Platform) -> Self {
+    pub fn new(shell: T, platform: Subdir) -> Self {
         Self {
             shell,
             contents: String::new(),
@@ -1157,8 +1369,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_set_env_var_escapes_special_chars() {
+        // A value containing a literal double quote (or backslash) must stay inside
+        // the generated string rather than terminating it early, which would break
+        // the activation script or allow command injection. Bash is the reference.
+        fn line<S: Shell>(sh: S, value: &str) -> String {
+            let mut out = String::new();
+            sh.set_env_var(&mut out, "FOO", value).unwrap();
+            out.trim_end().to_string()
+        }
+        let val = r#"a"b\c"#;
+        assert_eq!(line(Zsh, val), r#"export FOO="a\"b\\c""#);
+        assert_eq!(line(Fish, val), r#"set -gx FOO "a\"b\\c""#);
+        assert_eq!(line(Xonsh, val), r#"$FOO = "a\"b\\c""#);
+        assert_eq!(line(NuShell, val), r#"$env.FOO = "a\"b\\c""#);
+        // PowerShell uses the backtick as its escape character; backslash is literal.
+        assert_eq!(line(PowerShell::default(), val), r#"${Env:FOO} = "a`"b\c""#);
+    }
+
+    #[test]
     fn test_bash() {
-        let mut script = ShellScript::new(Bash, Platform::Linux64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
 
         let paths = vec![PathBuf::from("bar"), PathBuf::from("a/b")];
 
@@ -1189,7 +1420,7 @@ mod tests {
 
     #[test]
     fn test_fish() {
-        let mut script = ShellScript::new(Fish, Platform::Linux64);
+        let mut script = ShellScript::new(Fish, Subdir::Linux64);
 
         script
             .set_env_var("FOO", "bar")
@@ -1204,7 +1435,7 @@ mod tests {
 
     #[test]
     fn test_xonsh_bash() {
-        let mut script = ShellScript::new(Xonsh, Platform::Linux64);
+        let mut script = ShellScript::new(Xonsh, Subdir::Linux64);
 
         script
             .run_script(&PathBuf::from_str("foo.sh").unwrap())
@@ -1215,7 +1446,7 @@ mod tests {
 
     #[test]
     fn test_xonsh_xsh() {
-        let mut script = ShellScript::new(Xonsh, Platform::Linux64);
+        let mut script = ShellScript::new(Xonsh, Subdir::Linux64);
         script
             .set_env_var("FOO", "bar")
             .unwrap()
@@ -1242,7 +1473,7 @@ mod tests {
 
     #[test]
     fn test_path_separator() {
-        let mut script = ShellScript::new(Bash, Platform::Linux64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
         script
             .set_path(
                 &[PathBuf::from("/foo"), PathBuf::from("/bar")],
@@ -1251,7 +1482,7 @@ mod tests {
             .unwrap();
         assert!(script.contents.contains("/foo:/bar"));
 
-        let mut script = ShellScript::new(Bash, Platform::Win64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Win64);
         script
             .set_path(
                 &[PathBuf::from("/foo"), PathBuf::from("/bar")],
@@ -1259,6 +1490,142 @@ mod tests {
             )
             .unwrap();
         assert!(script.contents.contains("/foo:/bar"));
+    }
+
+    #[test]
+    fn test_bash_flavor_from_str() {
+        use std::str::FromStr;
+        // Standard bash
+        let s = ShellEnum::from_str("bash").unwrap();
+        assert_eq!(s.executable(), "bash");
+        // POSIX sh
+        let s = ShellEnum::from_str("sh").unwrap();
+        assert_eq!(s.executable(), "sh");
+        // dash
+        let s = ShellEnum::from_str("dash").unwrap();
+        assert_eq!(s.executable(), "dash");
+        // ksh
+        let s = ShellEnum::from_str("ksh").unwrap();
+        assert_eq!(s.executable(), "ksh");
+        // busybox
+        let s = ShellEnum::from_str("busybox").unwrap();
+        assert_eq!(s.executable(), "sh");
+        // brush
+        let s = ShellEnum::from_str("brush").unwrap();
+        assert_eq!(s.executable(), "brush");
+    }
+
+    #[test]
+    fn test_bash_flavor_script_generation() {
+        // All sh-family shells share the exact same script generation logic,
+        // so their output should be identical.
+        let flavors = [
+            BashFlavor::Bash,
+            BashFlavor::Sh,
+            BashFlavor::Dash,
+            BashFlavor::Ksh,
+            BashFlavor::BusyBox,
+            BashFlavor::Brush,
+        ];
+        let paths = vec![PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")];
+        let reference = {
+            let mut s = ShellScript::new(
+                Bash {
+                    flavor: BashFlavor::Bash,
+                },
+                Subdir::Linux64,
+            );
+            s.set_env_var("FOO", "bar").unwrap();
+            s.set_path(&paths, PathModificationBehavior::Prepend)
+                .unwrap();
+            s.contents
+        };
+        for flavor in flavors {
+            let mut s = ShellScript::new(Bash { flavor }, Subdir::Linux64);
+            s.set_env_var("FOO", "bar").unwrap();
+            s.set_path(&paths, PathModificationBehavior::Prepend)
+                .unwrap();
+            assert_eq!(
+                s.contents, reference,
+                "Script mismatch for flavor {flavor:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn test_bash_completion_location_only_for_bash_flavor() {
+        assert!(
+            Bash {
+                flavor: BashFlavor::Bash
+            }
+            .completion_script_location()
+            .is_some()
+        );
+        // Brush is Bash-compatible and shares the bash-completion infrastructure.
+        assert!(
+            Bash {
+                flavor: BashFlavor::Brush
+            }
+            .completion_script_location()
+            .is_some()
+        );
+        assert!(
+            Bash {
+                flavor: BashFlavor::Sh
+            }
+            .completion_script_location()
+            .is_none()
+        );
+        assert!(
+            Bash {
+                flavor: BashFlavor::Dash
+            }
+            .completion_script_location()
+            .is_none()
+        );
+        assert!(
+            Bash {
+                flavor: BashFlavor::Ksh
+            }
+            .completion_script_location()
+            .is_none()
+        );
+        assert!(
+            Bash {
+                flavor: BashFlavor::BusyBox
+            }
+            .completion_script_location()
+            .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_bash_source_completions_skips_duplicate_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let completions = dir.path().join("completions");
+        fs_err::create_dir(&completions).unwrap();
+        fs_err::write(completions.join("gdalinfo"), "").unwrap();
+        fs_err::write(completions.join("git"), "").unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("gdal")).unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("ogr2ogr")).unwrap();
+        std::os::unix::fs::symlink("missing", completions.join("dangling")).unwrap();
+        fs_err::create_dir(completions.join("subdir")).unwrap();
+
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
+        script.source_completions(&completions).unwrap();
+        let contents = script
+            .contents
+            .replace(&completions.to_string_lossy().into_owned(), "$DIR");
+
+        insta::assert_snapshot!(contents, @r#"
+        if ! declare -F _comp_load >/dev/null 2>&1; then
+            for _pixi_f in $DIR/gdal $DIR/git; do
+                [ -r "$_pixi_f" ] && . "$_pixi_f"
+            done
+            unset _pixi_f
+        fi
+        "#);
     }
 
     #[test]
@@ -1279,7 +1646,7 @@ mod tests {
 
     #[test]
     fn test_parse_env() {
-        let script = ShellScript::new(CmdExe, Platform::Win64);
+        let script = ShellScript::new(CmdExe, Subdir::Win64);
         let input = "VAR1=\"value1\"\nNUM=1\nNUM2=\"2\"";
         let parsed_env = script.shell.parse_env(input);
 
@@ -1289,5 +1656,16 @@ mod tests {
                 .collect();
 
         assert_eq!(parsed_env, expected_env);
+    }
+
+    #[test]
+    fn test_parse_env_with_newline_separator() {
+        let input = "\nVAR1=value1\nVAR2=value2\n";
+        let parsed_env = Bash::default().parse_env(input);
+
+        assert_eq!(
+            parsed_env,
+            HashMap::from([("VAR1", "value1"), ("VAR2", "value2")])
+        );
     }
 }

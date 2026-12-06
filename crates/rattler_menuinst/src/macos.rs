@@ -8,24 +8,46 @@ use std::{
 use fs_err as fs;
 use fs_err::File;
 use plist::{Dictionary, Value};
-use rattler_conda_types::{menuinst::MacOsTracker, Platform};
+use rattler_conda_types::{Subdir, menuinst::MacOsTracker, utils::ensure_safe_path_component};
 use rattler_shell::{
-    activation::{ActivationError, ActivationVariables, Activator, PathModificationBehavior},
+    activation::{ActivationVariables, Activator, PathModificationBehavior},
     shell,
 };
 use sha2::{Digest as _, Sha256};
 
-use crate::{render::replace_placeholders, utils::slugify};
 use crate::{
+    MenuInstError, MenuMode,
     render::{BaseMenuItemPlaceholders, MenuItemPlaceholders, PlaceholderString},
     schema::{
         CFBundleDocumentTypesModel, CFBundleTypeRole, CFBundleURLTypesModel, LSHandlerRank, MacOS,
         MacOSVersion, MenuItemCommand, UTTypeDeclarationModel,
     },
     utils::{log_output, run_pre_create_command},
-    MenuInstError, MenuMode,
 };
+use crate::{render::replace_placeholders, utils::slugify};
 use std::collections::HashMap;
+
+/// Lexically resolves `..` and `.` components in `path`, without touching
+/// the filesystem (the path may not exist yet). Unlike `Path::join` +
+/// `Path::starts_with`, which never resolve `..`, this makes a containment
+/// check against the result meaningful: a `..`-laden path can no longer
+/// masquerade as a descendant of its base directory just because their
+/// unresolved component prefixes happen to match.
+fn lexically_normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !result.pop() {
+                    result.push(component);
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => result.push(other),
+        }
+    }
+    result
+}
 
 pub fn quote_args<I, S>(args: I) -> Vec<String>
 where
@@ -319,6 +341,8 @@ fn lsregister(args: &[&str], directory: &Path) -> Result<(), MenuInstError> {
 }
 
 impl MacOSMenu {
+    /// Fails if the resolved item name cannot be used as a single file or
+    /// directory name, because it names the `.app` bundle directory.
     fn new_impl(
         prefix: &Path,
         item: MacOS,
@@ -326,24 +350,25 @@ impl MacOSMenu {
         menu_mode: MenuMode,
         placeholders: &BaseMenuItemPlaceholders,
         directories: Option<Directories>,
-    ) -> Self {
+    ) -> Result<Self, MenuInstError> {
         let name = command
             .name
             .resolve(crate::schema::Environment::Base, placeholders);
+        ensure_safe_path_component(&name)?;
 
         let bundle_name = format!("{name}.app");
         let directories = directories.unwrap_or(Directories::new(menu_mode, &bundle_name));
         tracing::info!("Editing menu item for {bundle_name}");
 
         let refined_placeholders = placeholders.refine(&directories.location);
-        Self {
+        Ok(Self {
             name,
             prefix: prefix.to_path_buf(),
             item,
             command,
             directories,
             placeholders: refined_placeholders,
-        }
+        })
     }
 
     #[cfg(test)]
@@ -354,7 +379,7 @@ impl MacOSMenu {
         menu_mode: MenuMode,
         placeholders: &BaseMenuItemPlaceholders,
         directories: Directories,
-    ) -> Self {
+    ) -> Result<Self, MenuInstError> {
         Self::new_impl(
             prefix,
             item,
@@ -371,7 +396,7 @@ impl MacOSMenu {
         command: MenuItemCommand,
         menu_mode: MenuMode,
         placeholders: &BaseMenuItemPlaceholders,
-    ) -> Self {
+    ) -> Result<Self, MenuInstError> {
         Self::new_impl(prefix, item, command, menu_mode, placeholders, None)
     }
 
@@ -402,7 +427,7 @@ impl MacOSMenu {
         for (src, dest) in link_in_bundle {
             let src = src.resolve(&self.placeholders);
             let dest = dest.resolve(&self.placeholders);
-            let dest = self.directories.location.join(&dest);
+            let dest = lexically_normalize(&self.directories.location.join(&dest));
             if !dest.starts_with(&self.directories.location) {
                 return Err(MenuInstError::InstallError(format!(
                     "'link_in_bundle' destinations MUST be created inside the .app bundle ({}), but it points to '{}'.",
@@ -467,7 +492,7 @@ impl MacOSMenu {
         let name = self.name.clone();
         let slugname = slugify(&name);
         let shortname = if slugname.len() > 16 {
-            let hashed = format!("{:x}", Sha256::digest(slugname.as_bytes()));
+            let hashed = hex::encode(Sha256::digest(slugname.as_bytes()));
             format!("{}{}", &slugname[..10], &hashed[..6])
         } else {
             slugname.clone()
@@ -687,7 +712,7 @@ impl MacOSMenu {
         Ok(())
     }
 
-    fn command(&self) -> Result<String, ActivationError> {
+    fn command(&self) -> Result<String, MenuInstError> {
         let mut lines = vec!["#!/bin/sh".to_string()];
 
         if self.command.terminal.unwrap_or(false) {
@@ -712,7 +737,8 @@ impl MacOSMenu {
         // Run a cached activation
         if self.command.activate.unwrap_or(false) {
             // create a bash activation script and emit it into the script
-            let activator = Activator::from_path(&self.prefix, shell::Bash, Platform::current())?;
+            let platform = Subdir::current().ok_or(MenuInstError::UnknownHostPlatform)?;
+            let activator = Activator::from_path(&self.prefix, shell::Bash::default(), platform)?;
             let activation_variables = ActivationVariables {
                 path_modification_behavior: PathModificationBehavior::Prepend,
                 ..Default::default()
@@ -851,7 +877,7 @@ pub(crate) fn install_menu_item(
     placeholders: &BaseMenuItemPlaceholders,
     menu_mode: MenuMode,
 ) -> Result<MacOsTracker, MenuInstError> {
-    let menu = MacOSMenu::new(prefix, macos_item, command, menu_mode, placeholders);
+    let menu = MacOSMenu::new(prefix, macos_item, command, menu_mode, placeholders)?;
     let mut tracker = MacOsTracker::default();
     menu.install(&mut tracker)?;
     Ok(tracker)
@@ -899,7 +925,7 @@ fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use crate::{schema::MenuInstSchema, test::test_data, MenuMode};
+    use crate::{MenuMode, schema::MenuInstSchema, test::test_data};
     use rattler_conda_types::menuinst::MacOsTracker;
     use std::{
         collections::HashMap,
@@ -923,6 +949,27 @@ mod tests {
         let dirs = super::Directories::new_test();
         assert!(dirs.location.exists());
         assert!(dirs.nested_location.exists());
+    }
+
+    #[test]
+    fn test_lexically_normalize() {
+        use super::lexically_normalize;
+
+        assert_eq!(
+            lexically_normalize(Path::new("/a/b/./c")),
+            PathBuf::from("/a/b/c")
+        );
+        assert_eq!(
+            lexically_normalize(Path::new("/a/b/../c")),
+            PathBuf::from("/a/c")
+        );
+        // A `link_in_bundle` destination that escapes the bundle directory
+        // must no longer look contained after normalization.
+        let location = PathBuf::from("/Users/victim/Applications/MyApp.app");
+        let dest = location.join("../../../../.ssh/authorized_keys");
+        let normalized = lexically_normalize(&dest);
+        assert!(!normalized.starts_with(&location));
+        assert_eq!(normalized, PathBuf::from("/.ssh/authorized_keys"));
     }
 
     struct FakePlaceholders {
@@ -999,7 +1046,7 @@ mod tests {
         let placeholders = super::BaseMenuItemPlaceholders::new(
             fake_prefix.prefix(),
             fake_prefix.prefix(),
-            rattler_conda_types::Platform::current(),
+            rattler_conda_types::Subdir::current().expect("host platform"),
         );
 
         let item = fake_prefix.schema.menu_items[0].clone();
@@ -1013,7 +1060,8 @@ mod tests {
             MenuMode::User,
             &placeholders,
             dirs.clone(),
-        );
+        )
+        .unwrap();
         let mut tracker = MacOsTracker::default();
         menu.install(&mut tracker).unwrap();
 
@@ -1024,6 +1072,33 @@ mod tests {
         insta::assert_snapshot!(
             fs::read_to_string(dirs.location.join("Contents/Info.plist")).unwrap()
         );
+    }
+
+    #[test]
+    fn test_rejects_traversing_name() {
+        let fake_prefix = FakePrefix::new(Path::new("spyder/menu.json"));
+        let placeholders = super::BaseMenuItemPlaceholders::new(
+            fake_prefix.prefix(),
+            fake_prefix.prefix(),
+            rattler_conda_types::Subdir::current().expect("host platform"),
+        );
+
+        let item = fake_prefix.schema.menu_items[0].clone();
+        let macos = item.platforms.osx.unwrap();
+        let mut command = item.command.merge(macos.base);
+        command.name = serde_json::from_value(serde_json::json!("../../escape")).unwrap();
+
+        let result = super::MacOSMenu::new(
+            fake_prefix.prefix(),
+            macos.specific,
+            command,
+            MenuMode::User,
+            &placeholders,
+        );
+        assert!(matches!(
+            result,
+            Err(crate::MenuInstError::InvalidMenuName(_))
+        ));
     }
 
     /// Test macOS version parsing

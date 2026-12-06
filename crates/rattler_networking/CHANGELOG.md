@@ -7,6 +7,280 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_networking-v0.34.10...rattler_networking-v0.34.11) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_networking-v0.34.9...rattler_networking-v0.34.10) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_networking-v0.34.8...rattler_networking-v0.34.9) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.8](https://github.com/conda/rattler/compare/rattler_networking-v0.34.7...rattler_networking-v0.34.8) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.7](https://github.com/conda/rattler/compare/rattler_networking-v0.34.6...rattler_networking-v0.34.7) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.6](https://github.com/conda/rattler/compare/rattler_networking-v0.34.5...rattler_networking-v0.34.6) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.5](https://github.com/conda/rattler/compare/rattler_networking-v0.34.4...rattler_networking-v0.34.5) - 2026-10-30
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.4](https://github.com/conda/rattler/compare/rattler_networking-v0.34.3...rattler_networking-v0.34.4) - 2026-10-28
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.3](https://github.com/conda/rattler/compare/rattler_networking-v0.34.2...rattler_networking-v0.34.3) - 2026-10-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.2](https://github.com/conda/rattler/compare/rattler_networking-v0.34.1...rattler_networking-v0.34.2) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.1](https://github.com/conda/rattler/compare/rattler_networking-v0.34.0...rattler_networking-v0.34.1) - 2026-10-13
+
+### Added
+
+- *(rattler_networking)* fetch sharded repodata from OCI mirrors ([#2855](https://github.com/conda/rattler/pull/2855))
+
+## [0.34.0](https://github.com/conda/rattler/compare/rattler_networking-v0.33.1...rattler_networking-v0.34.0) - 2026-10-09
+
+### Added
+
+- *(auth)* [**breaking**] reuse host credentials for explicit API origins ([#2920](https://github.com/conda/rattler/pull/2920))
+
+## [0.33.1](https://github.com/conda/rattler/compare/rattler_networking-v0.33.0...rattler_networking-v0.33.1) - 2026-10-07
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [0.33.0](https://github.com/conda/rattler/compare/rattler_networking-v0.32.1...rattler_networking-v0.33.0) - 2026-10-06
+
+### Added
+
+- *(auth)* [**breaking**] Add RFC 8693 workload-identity login ([#2897](https://github.com/conda/rattler/pull/2897))
+
+## [0.32.1](https://github.com/conda/rattler/compare/rattler_networking-v0.32.0...rattler_networking-v0.32.1) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.32.0](https://github.com/conda/rattler/compare/rattler_networking-v0.31.0...rattler_networking-v0.32.0) - 2026-10-05
+
+### Added
+
+- *(auth)* support audiences in existing OAuth flows ([#2880](https://github.com/conda/rattler/pull/2880))
+
+## [0.31.0](https://github.com/conda/rattler/compare/rattler_networking-v0.30.10...rattler_networking-v0.31.0) - 2026-09-29
+
+### Added
+
+- *(networking)* [**breaking**] let the S3 middleware sign with a credential provider ([#2848](https://github.com/conda/rattler/pull/2848))
+
+### Fixed
+
+- *(rattler_networking)* report sharded repodata as a 404 instead of erroring ([#2733](https://github.com/conda/rattler/pull/2733))
+
+### Other
+
+- *(networking)* [**breaking**] replace anyhow with typed thiserror ([#2869](https://github.com/conda/rattler/pull/2869))
+- *(s3)* [**breaking**] replace force_path_style with addressing_style ([#2843](https://github.com/conda/rattler/pull/2843))
+
+## [0.30.10](https://github.com/conda/rattler/compare/rattler_networking-v0.30.9...rattler_networking-v0.30.10) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [0.30.9](https://github.com/conda/rattler/compare/rattler_networking-v0.30.8...rattler_networking-v0.30.9) - 2026-09-17
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.30.8](https://github.com/conda/rattler/compare/rattler_networking-v0.30.7...rattler_networking-v0.30.8) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.30.7](https://github.com/conda/rattler/compare/rattler_networking-v0.30.6...rattler_networking-v0.30.7) - 2026-08-26
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.30.6](https://github.com/conda/rattler/compare/rattler_networking-v0.30.5...rattler_networking-v0.30.6) - 2026-08-21
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.30.5](https://github.com/conda/rattler/compare/rattler_networking-v0.30.4...rattler_networking-v0.30.5) - 2026-08-15
+
+### Fixed
+
+- *(rattler_networking)* retry a digest-addressed OCI blob 404 through the manifest ([#2653](https://github.com/conda/rattler/pull/2653))
+
+## [0.30.4](https://github.com/conda/rattler/compare/rattler_networking-v0.30.3...rattler_networking-v0.30.4) - 2026-08-11
+
+### Fixed
+
+- *(rattler_networking)* report a missing OCI manifest as a 404 instead of erroring ([#2651](https://github.com/conda/rattler/pull/2651))
+- follow the OCI registry's WWW-Authenticate challenge ([#2628](https://github.com/conda/rattler/pull/2628))
+
+## [0.30.3](https://github.com/conda/rattler/compare/rattler_networking-v0.30.2...rattler_networking-v0.30.3) - 2026-07-24
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.30.2](https://github.com/conda/rattler/compare/rattler_networking-v0.30.1...rattler_networking-v0.30.2) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.30.1](https://github.com/conda/rattler/compare/rattler_networking-v0.30.0...rattler_networking-v0.30.1) - 2026-07-09
+
+### Fixed
+
+- make Windows keyring credential search use a valid regex ([#2564](https://github.com/conda/rattler/pull/2564))
+
+### Other
+
+- make the extension mechanism reliable and self-serving ([#2557](https://github.com/conda/rattler/pull/2557))
+
+### Added
+
+- `MirrorMiddleware::from_config`, `s3_middleware::compute_s3_config_from_config` and the new `proxy::proxies_from_config` helper (feature `rattler_config`) build middlewares / reqwest proxies directly from the shared rattler configuration (`CommonConfig`; any `&ConfigBase<T>` coerces into it).
+
+## [0.30.0](https://github.com/conda/rattler/compare/rattler_networking-v0.29.0...rattler_networking-v0.30.0) - 2026-06-26
+
+### Added
+
+- add offline mode to rattler CLI ([#2537](https://github.com/conda/rattler/pull/2537))
+
+### Fixed
+
+- coalesce concurrent OAuth token refresh ([#2522](https://github.com/conda/rattler/pull/2522))
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_networking-v0.28.1...rattler_networking-v0.29.0) - 2026-06-17
+
+### Added
+
+- [**breaking**] challenge-reactive AuthChallengeMiddleware with prefix.dev OIDC wiring ([#2504](https://github.com/conda/rattler/pull/2504))
+- improved logout experience ([#2457](https://github.com/conda/rattler/pull/2457))
+
+## [0.28.1](https://github.com/conda/rattler/compare/rattler_networking-v0.28.0...rattler_networking-v0.28.1) - 2026-06-09
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_networking-v0.27.2...rattler_networking-v0.28.0) - 2026-06-02
+
+### Added
+
+- add auth status command and update to keyring-core ([#2448](https://github.com/conda/rattler/pull/2448))
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.27.2](https://github.com/conda/rattler/compare/rattler_networking-v0.27.1...rattler_networking-v0.27.2) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.27.1](https://github.com/conda/rattler/compare/rattler_networking-v0.27.0...rattler_networking-v0.27.1) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+- add trusted publisher middleware in rattler_networking ([#2426](https://github.com/conda/rattler/pull/2426))
+
+## [0.27.0](https://github.com/conda/rattler/compare/rattler_networking-v0.26.12...rattler_networking-v0.27.0) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+- upgrade reqwest to 0.13 and bump related crates ([#2419](https://github.com/conda/rattler/pull/2419))
+
+## [0.26.12](https://github.com/conda/rattler/compare/rattler_networking-v0.26.11...rattler_networking-v0.26.12) - 2026-05-07
+
+### Added
+
+- add oauth default login ([#2402](https://github.com/conda/rattler/pull/2402))
+
+## [0.26.11](https://github.com/conda/rattler/compare/rattler_networking-v0.26.10...rattler_networking-v0.26.11) - 2026-05-01
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.26.10](https://github.com/conda/rattler/compare/rattler_networking-v0.26.9...rattler_networking-v0.26.10) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.26.9](https://github.com/conda/rattler/compare/rattler_networking-v0.26.8...rattler_networking-v0.26.9) - 2026-04-13
+
+### Fixed
+
+- warn when $NETRC points to a missing or invalid file ([#2330](https://github.com/conda/rattler/pull/2330))
+
+## [0.26.8](https://github.com/conda/rattler/compare/rattler_networking-v0.26.7...rattler_networking-v0.26.8) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.26.7](https://github.com/conda/rattler/compare/rattler_networking-v0.26.6...rattler_networking-v0.26.7) - 2026-04-07
+
+### Other
+
+- updated the following local packages: rattler_config
+
 ## [0.26.6](https://github.com/conda/rattler/compare/rattler_networking-v0.26.5...rattler_networking-v0.26.6) - 2026-03-25
 
 ### Other

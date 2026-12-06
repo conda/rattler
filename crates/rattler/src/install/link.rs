@@ -2,22 +2,30 @@
 //! See [`link_file`] for more information.
 use fs_err as fs;
 use memmap2::Mmap;
-use once_cell::sync::Lazy;
+use rattler_conda_types::Subdir;
 use rattler_conda_types::package::{FileMode, PathType, PathsEntry, PrefixPlaceholder};
-use rattler_conda_types::Platform;
 use rattler_digest::Sha256;
 use rattler_digest::{HashingWriter, Sha256Hash};
 use reflink_copy::reflink;
-use regex::Regex;
 use std::borrow::Cow;
 use std::fmt;
 use std::fmt::Formatter;
 use std::fs::Permissions;
-use std::io::{BufWriter, ErrorKind, Read, Seek, Write};
+use std::io::{BufWriter, ErrorKind, Read, Seek};
 use std::path::{Path, PathBuf};
 
-use super::apple_codesign::{codesign, AppleCodeSignBehavior};
+use super::apple_codesign::{AppleCodeSignBehavior, codesign};
+use super::prefix_replacement;
 use super::{ExternalSymlinkPolicy, Prefix};
+
+// Re-exported so that the prefix replacement functions are reachable from this public module.
+pub use prefix_replacement::{
+    CStringOccurrences, InconsistentOffsetsError, OffsetReplaceError, TextOccurrence,
+    copy_and_replace_cstring_placeholder, copy_and_replace_cstring_placeholder_offsets,
+    copy_and_replace_placeholders, copy_and_replace_placeholders_with_offsets,
+    copy_and_replace_textual_placeholder, copy_and_replace_textual_placeholder_offsets,
+    find_cstring_occurrences, find_text_occurrences, replace_shebang_region,
+};
 
 /// Describes the method to "link" a file from the source directory (or the cache directory) to the
 /// destination directory.
@@ -159,11 +167,11 @@ pub fn link_file(
     allow_symbolic_links: bool,
     allow_hard_links: bool,
     allow_ref_links: bool,
-    target_platform: Platform,
+    target_platform: Subdir,
     apple_codesign_behavior: AppleCodeSignBehavior,
     modification_time: filetime::FileTime,
     external_symlink_policy: ExternalSymlinkPolicy,
-) -> Result<LinkedFile, LinkFileError> {
+) -> Result<Option<LinkedFile>, LinkFileError> {
     let source_path = package_dir.join(&path_json_entry.relative_path);
 
     let destination_path = target_dir.path().join(&destination_relative_path);
@@ -176,6 +184,7 @@ pub fn link_file(
     let link_method = if let Some(PrefixPlaceholder {
         file_mode,
         placeholder,
+        experimental_offsets,
     }) = path_json_entry.prefix_placeholder.as_ref()
     {
         // Memory map the source file. This provides us with easy access to a continuous stream of
@@ -185,12 +194,26 @@ pub fn link_file(
         // Detect file type from the content
         let file_type = FileType::detect(source.as_ref());
 
-        // Open the destination file
-        let destination = BufWriter::with_capacity(
-            50 * 1024,
-            fs::File::create(&destination_path)
-                .map_err(LinkFileError::FailedToOpenDestinationFile)?,
-        );
+        // Open the destination file. An existing file is replaced rather than truncated: in a
+        // shared prefix it may belong to another user, and then setting its permissions below
+        // would fail after the content has already been written (see
+        // `remove_existing_destination`). `create_new` detects this in the same syscall, so a
+        // fresh install does not pay for it.
+        let create_destination = || {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destination_path)
+        };
+        let destination = match create_destination() {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                remove_existing_destination(&destination_path)?;
+                create_destination()
+            }
+            result => result,
+        }
+        .map_err(LinkFileError::FailedToOpenDestinationFile)?;
+        let destination = BufWriter::with_capacity(50 * 1024, destination);
         let mut destination_writer = HashingWriter::<_, rattler_digest::Sha256>::new(destination);
 
         // Convert back-slashes (\) on windows with forward-slashes (/) to avoid problems with
@@ -214,16 +237,63 @@ pub fn link_file(
             Cow::Borrowed(target_prefix)
         };
 
-        // Replace the prefix placeholder in the file with the new placeholder
-        copy_and_replace_placeholders(
-            source.as_ref(),
-            &mut destination_writer,
-            placeholder,
-            &target_prefix,
-            &target_platform,
-            *file_mode,
-        )
-        .map_err(|err| LinkFileError::IoError(String::from("replacing placeholders"), err))?;
+        // The offsets come from the (untrusted) `paths.json`. If they are invalid or inconsistent
+        // with the file contents we do not fail the install: we fall back to the search-based path
+        // with a warning. The offset function guarantees it wrote nothing before reporting an
+        // inconsistency, so the fallback reuses the same (empty) destination.
+        let offsets = match experimental_offsets {
+            Some(Ok(offsets)) => Some(offsets),
+            Some(Err(error)) => {
+                tracing::warn!(
+                    path = %path_json_entry.relative_path.display(),
+                    %error,
+                    "prefix replacement offsets are invalid; falling back to search-based replacement"
+                );
+                None
+            }
+            None => None,
+        };
+        let spliced = match offsets {
+            Some(offsets) => match copy_and_replace_placeholders_with_offsets(
+                source.as_ref(),
+                &mut destination_writer,
+                placeholder,
+                &target_prefix,
+                &target_platform,
+                *file_mode,
+                offsets,
+            ) {
+                Ok(()) => true,
+                Err(OffsetReplaceError::InconsistentMetadata(error)) => {
+                    tracing::warn!(
+                        path = %path_json_entry.relative_path.display(),
+                        %error,
+                        "prefix replacement offsets are inconsistent with the file; falling back \
+                         to search-based replacement"
+                    );
+                    false
+                }
+                Err(OffsetReplaceError::Io(err)) => {
+                    return Err(LinkFileError::IoError(
+                        String::from("replacing placeholders"),
+                        err,
+                    ));
+                }
+            },
+            None => false,
+        };
+        if !spliced {
+            // Replace the prefix placeholder in the file with the new placeholder
+            copy_and_replace_placeholders(
+                source.as_ref(),
+                &mut destination_writer,
+                placeholder,
+                &target_prefix,
+                &target_platform,
+                *file_mode,
+            )
+            .map_err(|err| LinkFileError::IoError(String::from("replacing placeholders"), err))?;
+        }
 
         let (mut file, current_hash) = destination_writer.finalize();
 
@@ -237,12 +307,17 @@ pub fn link_file(
 
         let metadata = fs::symlink_metadata(&source_path)
             .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
+
+        let executable = has_executable_permissions(&metadata.permissions());
+
         // (re)sign the binary if the file is executable or is a Mach-O binary (e.g., dylib)
-        // This is required for all macOS platforms because prefix replacement modifies the binary
-        // content, which invalidates existing signatures. We need to preserve entitlements.
-        if (has_executable_permissions(&metadata.permissions())
-            || file_type == Some(FileType::MachO))
-            && target_platform.is_osx()
+        // This is required for all macOS and iOS platforms because prefix replacement modifies
+        // the binary content, which invalidates existing signatures. We need to preserve
+        // entitlements. On arm64 an invalid signature does not just emit a warning, the binary
+        // is killed on load, so iOS (device and simulator) binaries need this just as much as
+        // macOS ones.
+        if (executable || file_type == Some(FileType::MachO))
+            && (target_platform.is_osx() || target_platform.is_ios())
             && *file_mode == FileMode::Binary
         {
             // Did the binary actually change?
@@ -279,21 +354,48 @@ pub fn link_file(
         // Copy file permissions and timestamps
         fs::set_permissions(&destination_path, metadata.permissions())
             .map_err(LinkFileError::FailedToUpdateDestinationFilePermissions)?;
-        filetime::set_file_times(&destination_path, modification_time, modification_time)
-            .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
+        let modification_time = std::time::SystemTime::from(modification_time);
+        std::fs::set_times(
+            &destination_path,
+            std::fs::FileTimes::new()
+                .set_accessed(modification_time)
+                .set_modified(modification_time),
+        )
+        .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
 
         LinkMethod::Patched(*file_mode)
     } else if path_json_entry.path_type == PathType::HardLink && allow_ref_links {
         reflink_to_destination(&source_path, &destination_path, allow_hard_links)?
     } else if path_json_entry.path_type == PathType::HardLink && allow_hard_links {
         hardlink_to_destination(&source_path, &destination_path)?
-    } else if path_json_entry.path_type == PathType::SoftLink && allow_symbolic_links {
-        symlink_to_destination(
-            &source_path,
-            &destination_path,
-            target_dir.path(),
-            external_symlink_policy,
-        )?
+    } else if path_json_entry.path_type == PathType::SoftLink {
+        // The source for a SoftLink may be missing if extraction skipped it (this
+        // happens on Windows when the user lacks the privileges required to create
+        // symlinks; see `rattler_package_streaming::tokio::shared`). Convert the
+        // resulting NotFound into a skip rather than failing the whole install.
+        let dispatch = if allow_symbolic_links {
+            symlink_to_destination(
+                &source_path,
+                &destination_path,
+                target_dir.path(),
+                external_symlink_policy,
+            )
+        } else {
+            copy_symlink_target_to_destination(&source_path, &destination_path)
+        };
+        match dispatch {
+            Ok(method) => method,
+            Err(LinkFileError::FailedToReadSymlink(io) | LinkFileError::FailedToLink(_, io))
+                if io.kind() == ErrorKind::NotFound =>
+            {
+                tracing::warn!(
+                    "skipping symlink entry '{}': source missing in package cache (likely skipped during extraction)",
+                    path_json_entry.relative_path.display()
+                );
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        }
     } else {
         copy_to_destination(&source_path, &destination_path)?
     };
@@ -341,14 +443,14 @@ pub fn link_file(
         .as_ref()
         .map(|p| p.placeholder.clone());
 
-    Ok(LinkedFile {
+    Ok(Some(LinkedFile {
         clobbered: false,
         sha256,
         file_size,
         relative_path: destination_relative_path,
         method: link_method,
         prefix_placeholder,
-    })
+    }))
 }
 
 /// Either a memory mapped file or the complete contents of a file read to memory.
@@ -416,9 +518,16 @@ fn reflink_to_destination(
                         .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
                     fs::set_permissions(destination_path, metadata.permissions())
                         .map_err(LinkFileError::FailedToUpdateDestinationFilePermissions)?;
-                    let file_time = filetime::FileTime::from_last_modification_time(&metadata);
-                    filetime::set_file_times(destination_path, file_time, file_time)
-                        .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
+                    let file_time = metadata
+                        .modified()
+                        .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
+                    std::fs::set_times(
+                        destination_path,
+                        std::fs::FileTimes::new()
+                            .set_accessed(file_time)
+                            .set_modified(file_time),
+                    )
+                    .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
                 }
 
                 return Ok(LinkMethod::Reflink);
@@ -525,9 +634,16 @@ fn symlink_to_destination(
                 // Copy timestamps as permissions are not relevant on soft links
                 let metadata = fs::symlink_metadata(source_path)
                     .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
-                let file_time = filetime::FileTime::from_last_modification_time(&metadata);
-                filetime::set_symlink_file_times(destination_path, file_time, file_time)
-                    .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
+                let file_time = metadata
+                    .modified()
+                    .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
+                std::fs::set_times_nofollow(
+                    destination_path,
+                    std::fs::FileTimes::new()
+                        .set_accessed(file_time)
+                        .set_modified(file_time),
+                )
+                .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
 
                 return Ok(LinkMethod::Softlink);
             }
@@ -541,302 +657,70 @@ fn symlink_to_destination(
                     "failed to symlink {}: {e}, falling back to copying.",
                     destination_path.display()
                 );
-                return copy_to_destination(source_path, destination_path);
+                return copy_symlink_target_to_destination(source_path, destination_path);
             }
         }
     }
 }
 
-/// Copy the specified file from the source (or cached) directory. If the file already exists it is
-/// removed and the operation is retried.
+/// Copy the specified file from the source (or cached) directory. If an existing file cannot be
+/// overwritten it is removed and the copy is retried.
 fn copy_to_destination(
     source_path: &Path,
     destination_path: &Path,
 ) -> Result<LinkMethod, LinkFileError> {
-    loop {
-        match fs::copy(source_path, destination_path) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                // If the file already exists, remove it and try again.
-                fs::remove_file(destination_path).map_err(|err| {
-                    LinkFileError::IoError(String::from("removing clobbered file"), err)
-                })?;
-            }
-            Ok(_) => {
-                // Copy file modification times, fs::copy transfers file permissions automatically
-                let metadata = fs::symlink_metadata(source_path)
-                    .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
-                let file_time = filetime::FileTime::from_last_modification_time(&metadata);
-                filetime::set_file_times(destination_path, file_time, file_time)
-                    .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
-
-                return Ok(LinkMethod::Copy);
-            }
-            Err(e) => return Err(LinkFileError::FailedToLink(LinkMethod::Copy, e)),
+    // `fs::copy` overwrites an existing file in place and then sets its permissions, which
+    // requires owning (or being able to write) that file. If that is denied, replace the file
+    // instead (see `remove_existing_destination`).
+    match fs::copy(source_path, destination_path) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            remove_existing_destination(destination_path)?;
+            fs::copy(source_path, destination_path)
         }
+        result => result,
+    }
+    .map_err(|e| LinkFileError::FailedToLink(LinkMethod::Copy, e))?;
+
+    // Copy file modification times, fs::copy transfers file permissions automatically
+    let metadata =
+        fs::symlink_metadata(source_path).map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
+    let file_time = metadata
+        .modified()
+        .map_err(LinkFileError::FailedToReadSourceFileMetadata)?;
+    std::fs::set_times(
+        destination_path,
+        std::fs::FileTimes::new()
+            .set_accessed(file_time)
+            .set_modified(file_time),
+    )
+    .map_err(LinkFileError::FailedToUpdateDestinationFileTimestamps)?;
+
+    Ok(LinkMethod::Copy)
+}
+
+/// Removes a file or symlink that exists at `destination_path`, so that it is replaced
+/// rather than overwritten in place. Replacing only requires write access to the directory, while
+/// overwriting a file and setting its permissions and timestamps requires owning it. This matters
+/// in shared prefixes, where the file may belong to another user of the same group.
+fn remove_existing_destination(destination_path: &Path) -> Result<(), LinkFileError> {
+    match fs::remove_file(destination_path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(LinkFileError::IoError(
+            String::from("removing clobbered file"),
+            e,
+        )),
+        _ => Ok(()),
     }
 }
 
-/// Given the contents of a file copy it to the `destination` and in the process replace the
-/// `prefix_placeholder` text with the `target_prefix` text.
-///
-/// This switches to more specialized functions that handle the replacement of either
-/// textual and binary placeholders, the [`FileMode`] enum switches between the two functions.
-/// See both [`copy_and_replace_cstring_placeholder`] and [`copy_and_replace_textual_placeholder`]
-pub fn copy_and_replace_placeholders(
-    source_bytes: &[u8],
-    mut destination: impl Write,
-    prefix_placeholder: &str,
-    target_prefix: &str,
-    target_platform: &Platform,
-    file_mode: FileMode,
-) -> Result<(), std::io::Error> {
-    match file_mode {
-        FileMode::Text => {
-            copy_and_replace_textual_placeholder(
-                source_bytes,
-                destination,
-                prefix_placeholder,
-                target_prefix,
-                target_platform,
-            )?;
-        }
-        FileMode::Binary => {
-            // conda does not replace the prefix in the binary files on windows
-            // DLLs are loaded quite differently anyways (there is no rpath, for example).
-            if target_platform.is_windows() {
-                destination.write_all(source_bytes)?;
-            } else {
-                copy_and_replace_cstring_placeholder(
-                    source_bytes,
-                    destination,
-                    prefix_placeholder,
-                    target_prefix,
-                )?;
-            }
-        }
-    }
-    Ok(())
-}
-
-static SHEBANG_REGEX: Lazy<Regex> = Lazy::new(|| {
-    // ^(#!      pretty much the whole match string
-    // (?:[ ]*)  allow spaces between #! and beginning of
-    //           the executable path
-    // (/(?:\\ |[^ \n\r\t])*)  the executable is the next
-    //                         text block without an
-    //                         escaped space or non-space
-    //                         whitespace character
-    // (.*))$    the rest of the line can contain option
-    //           flags and end whole_shebang group
-    Regex::new(r"^(#!(?:[ ]*)(/(?:\\ |[^ \n\r\t])*)(.*))$").unwrap()
-});
-
-static PYTHON_REGEX: Lazy<Regex> = Lazy::new(|| {
-    // Match string starting with `python`, and optional version number
-    // followed by optional flags.
-    // python matches the string `python`
-    // (?:\d+(?:\.\d+)*)? matches an optional version number
-    Regex::new(r"^python(?:\d+(?:\.\d+)?)?$").unwrap()
-});
-
-/// Finds if the shebang line length is valid.
-fn is_valid_shebang_length(shebang: &str, platform: &Platform) -> bool {
-    const MAX_SHEBANG_LENGTH_LINUX: usize = 127;
-    const MAX_SHEBANG_LENGTH_MACOS: usize = 512;
-
-    if platform.is_linux() {
-        shebang.len() <= MAX_SHEBANG_LENGTH_LINUX
-    } else if platform.is_osx() {
-        shebang.len() <= MAX_SHEBANG_LENGTH_MACOS
-    } else {
-        true
-    }
-}
-
-/// Convert a shebang to use `/usr/bin/env` to find the executable.
-/// This is useful for long shebangs or shebangs with spaces.
-fn convert_shebang_to_env(shebang: Cow<'_, str>) -> Cow<'_, str> {
-    if let Some(captures) = SHEBANG_REGEX.captures(&shebang) {
-        let path = &captures[2];
-        let exe_name = path.rsplit_once('/').map_or(path, |(_, f)| f);
-        if PYTHON_REGEX.is_match(exe_name) {
-            Cow::Owned(format!(
-                "#!/bin/sh\n'''exec' \"{}\"{} \"$0\" \"$@\" #'''",
-                path, &captures[3]
-            ))
-        } else {
-            Cow::Owned(format!("#!/usr/bin/env {}{}", exe_name, &captures[3]))
-        }
-    } else {
-        shebang
-    }
-}
-
-/// Long shebangs and shebangs with spaces are invalid.
-/// Long shebangs are longer than 127 on Linux or 512 on macOS characters.
-/// Shebangs with spaces are replaced with a shebang that uses `/usr/bin/env` to find the executable.
-/// This function replaces long shebangs with a shebang that uses `/usr/bin/env` to find the
-/// executable.
-fn replace_shebang<'a>(
-    shebang: Cow<'a, str>,
-    old_new: (&str, &str),
-    platform: &Platform,
-) -> Cow<'a, str> {
-    // If the new shebang would contain a space, return a `#!/usr/bin/env` shebang
-    assert!(
-        shebang.starts_with("#!"),
-        "Shebang does not start with #! ({shebang})",
-    );
-
-    if old_new.1.contains(' ') {
-        // Doesn't matter if we don't replace anything
-        if !shebang.contains(old_new.0) {
-            return shebang;
-        }
-        // we convert the shebang without spaces to a new shebang, and only then replace
-        // which is relevant for the Python case
-        let new_shebang = convert_shebang_to_env(shebang).replace(old_new.0, old_new.1);
-        return new_shebang.into();
-    }
-
-    let shebang: Cow<'_, str> = shebang.replace(old_new.0, old_new.1).into();
-
-    if !shebang.starts_with("#!") {
-        tracing::warn!("Shebang does not start with #! ({})", shebang);
-        return shebang;
-    }
-
-    if is_valid_shebang_length(&shebang, platform) {
-        shebang
-    } else {
-        convert_shebang_to_env(shebang)
-    }
-}
-
-/// Given the contents of a file copy it to the `destination` and in the process replace the
-/// `prefix_placeholder` text with the `target_prefix` text.
-///
-/// This is a text based version where the complete string is replaced. This works fine for text
-/// files but will not work correctly for binary files where the length of the string is often
-/// important. See [`copy_and_replace_cstring_placeholder`] when you are dealing with binary
-/// content.
-pub fn copy_and_replace_textual_placeholder(
-    mut source_bytes: &[u8],
-    mut destination: impl Write,
-    prefix_placeholder: &str,
-    target_prefix: &str,
-    target_platform: &Platform,
-) -> Result<(), std::io::Error> {
-    // Get the prefixes as bytes
-    let old_prefix = prefix_placeholder.as_bytes();
-    let new_prefix = target_prefix.as_bytes();
-
-    // check if we have a shebang. We need to handle it differently because it has a maximum length
-    // that can be exceeded in very long target prefix's.
-    if target_platform.is_unix() && source_bytes.starts_with(b"#!") {
-        // extract first line
-        let (first, rest) =
-            source_bytes.split_at(source_bytes.iter().position(|&c| c == b'\n').unwrap_or(0));
-        let first_line = String::from_utf8_lossy(first);
-        let new_shebang = replace_shebang(
-            first_line,
-            (prefix_placeholder, target_prefix),
-            target_platform,
-        );
-        // let replaced = first_line.replace(prefix_placeholder, target_prefix);
-        destination.write_all(new_shebang.as_bytes())?;
-        source_bytes = rest;
-    }
-
-    let mut last_match = 0;
-
-    for index in memchr::memmem::find_iter(source_bytes, old_prefix) {
-        destination.write_all(&source_bytes[last_match..index])?;
-        destination.write_all(new_prefix)?;
-        last_match = index + old_prefix.len();
-    }
-
-    // Write remaining bytes
-    if last_match < source_bytes.len() {
-        destination.write_all(&source_bytes[last_match..])?;
-    }
-
-    Ok(())
-}
-
-/// Given the contents of a file, copies it to the `destination` and in the process replace any
-/// binary c-style string that contains the text `prefix_placeholder` with a binary compatible
-/// c-string where the `prefix_placeholder` text is replaced with the `target_prefix` text.
-///
-/// The length of the input will match the output.
-///
-/// This function replaces binary c-style strings. If you want to simply find-and-replace text in a
-/// file instead use the [`copy_and_replace_textual_placeholder`] function.
-pub fn copy_and_replace_cstring_placeholder(
-    mut source_bytes: &[u8],
-    mut destination: impl Write,
-    prefix_placeholder: &str,
-    target_prefix: &str,
-) -> Result<(), std::io::Error> {
-    // Get the prefixes as bytes
-    let old_prefix = prefix_placeholder.as_bytes();
-    let new_prefix = target_prefix.as_bytes();
-
-    if new_prefix.len() > old_prefix.len() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "target prefix cannot be longer than the placeholder prefix",
-        ));
-    }
-
-    let finder = memchr::memmem::Finder::new(old_prefix);
-
-    loop {
-        if let Some(index) = finder.find(source_bytes) {
-            // write all bytes up to the old prefix, followed by the new prefix.
-            destination.write_all(&source_bytes[..index])?;
-
-            // Find the end of the c-style string. The null terminator basically.
-            let mut end = index + old_prefix.len();
-            while end < source_bytes.len() && source_bytes[end] != b'\0' {
-                end += 1;
-            }
-
-            let mut out = Vec::new();
-            let mut old_bytes = &source_bytes[index..end];
-            let old_len = old_bytes.len();
-
-            // replace all occurrences of the old prefix with the new prefix
-            while let Some(index) = finder.find(old_bytes) {
-                out.write_all(&old_bytes[..index])?;
-                out.write_all(new_prefix)?;
-                old_bytes = &old_bytes[index + old_prefix.len()..];
-            }
-            out.write_all(old_bytes)?;
-            // write everything up to the old length
-            if out.len() > old_len {
-                destination.write_all(&out[..old_len])?;
-            } else {
-                destination.write_all(&out)?;
-            }
-
-            // Compute the padding required when replacing the old prefix(es) with the new one. If the old
-            // prefix is longer than the new one we need to add padding to ensure that the entire part
-            // will hold the same number of bytes. We do this by adding '\0's (e.g. null terminators). This
-            // ensures that the text will remain a valid null-terminated string.
-            let padding = old_len.saturating_sub(out.len());
-            destination.write_all(&vec![0; padding])?;
-
-            // Continue with the rest of the bytes.
-            source_bytes = &source_bytes[end..];
-        } else {
-            // The old prefix was not found in the (remaining) source bytes.
-            // Write the rest of the bytes
-            destination.write_all(source_bytes)?;
-
-            return Ok(());
-        }
-    }
+/// Copy the file a cached symlink points to. `fs::copy` on the symlink itself
+/// fails when its target is only valid in the install prefix, so we resolve
+/// through the cache first.
+fn copy_symlink_target_to_destination(
+    source_path: &Path,
+    destination_path: &Path,
+) -> Result<LinkMethod, LinkFileError> {
+    let resolved = fs::canonicalize(source_path).map_err(LinkFileError::FailedToReadSymlink)?;
+    copy_to_destination(&resolved, destination_path)
 }
 
 fn symlink(source_path: &Path, destination_path: &Path) -> std::io::Result<()> {
@@ -894,11 +778,8 @@ impl FileType {
 #[cfg(test)]
 mod test {
     use super::ExternalSymlinkPolicy;
-    use super::PYTHON_REGEX;
     use fs_err as fs;
-    use rattler_conda_types::Platform;
-    use rstest::rstest;
-    use std::io::Cursor;
+    use rattler_conda_types::Subdir;
 
     /// Patched files must receive `modification_time` rather than preserving
     /// the source file's mtime. Without this, Python reuses stale .pyc files
@@ -922,7 +803,14 @@ mod test {
         .unwrap();
 
         let source_time = filetime::FileTime::from_unix_time(1_000_000, 0);
-        filetime::set_file_times(package_dir.join("config.py"), source_time, source_time).unwrap();
+        let source_system_time = std::time::SystemTime::from(source_time);
+        std::fs::set_times(
+            package_dir.join("config.py"),
+            std::fs::FileTimes::new()
+                .set_accessed(source_system_time)
+                .set_modified(source_system_time),
+        )
+        .unwrap();
 
         let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
@@ -934,6 +822,7 @@ mod test {
             prefix_placeholder: Some(PrefixPlaceholder {
                 file_mode: FileMode::Text,
                 placeholder: "/old/placeholder/path".to_string(),
+                experimental_offsets: None,
             }),
             sha256: None,
             size_in_bytes: None,
@@ -948,11 +837,12 @@ mod test {
             true,
             true,
             true,
-            Platform::Linux64,
+            Subdir::Linux64,
             AppleCodeSignBehavior::DoNothing,
             modification_time,
             ExternalSymlinkPolicy::Deny,
         )
+        .unwrap()
         .unwrap();
 
         assert_eq!(result.method, super::LinkMethod::Patched(FileMode::Text));
@@ -962,7 +852,7 @@ mod test {
         assert!(!content.contains("/old/placeholder/path"));
 
         let dest_metadata = fs::metadata(target_dir.path().join("config.py")).unwrap();
-        let dest_mtime = filetime::FileTime::from_last_modification_time(&dest_metadata);
+        let dest_mtime = filetime::FileTime::from_system_time(dest_metadata.modified().unwrap());
         assert_eq!(
             dest_mtime, modification_time,
             "patched file should have modification_time ({modification_time}), not source mtime ({source_time})",
@@ -985,7 +875,14 @@ mod test {
         fs::write(package_dir.join("data.txt"), "no prefix here\n").unwrap();
 
         let source_time = filetime::FileTime::from_unix_time(1_000_000, 0);
-        filetime::set_file_times(package_dir.join("data.txt"), source_time, source_time).unwrap();
+        let source_system_time = std::time::SystemTime::from(source_time);
+        std::fs::set_times(
+            package_dir.join("data.txt"),
+            std::fs::FileTimes::new()
+                .set_accessed(source_system_time)
+                .set_modified(source_system_time),
+        )
+        .unwrap();
 
         let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
@@ -1008,11 +905,12 @@ mod test {
             true,
             true,
             true,
-            Platform::Linux64,
+            Subdir::Linux64,
             AppleCodeSignBehavior::DoNothing,
             modification_time,
             ExternalSymlinkPolicy::Deny,
         )
+        .unwrap()
         .unwrap();
 
         assert_ne!(
@@ -1025,218 +923,65 @@ mod test {
         );
 
         let dest_metadata = fs::metadata(target_dir.path().join("data.txt")).unwrap();
-        let dest_mtime = filetime::FileTime::from_last_modification_time(&dest_metadata);
+        let dest_mtime = filetime::FileTime::from_system_time(dest_metadata.modified().unwrap());
         assert_eq!(
             dest_mtime, source_time,
             "unpatched file should keep source mtime ({source_time}), not modification_time ({modification_time})",
         );
     }
 
-    #[rstest]
-    #[case("Hello, cruel world!", "cruel", "fabulous", "Hello, fabulous world!")]
-    #[case(
-        "prefix_placeholder",
-        "prefix_placeholder",
-        "target_prefix",
-        "target_prefix"
-    )]
-    pub fn test_copy_and_replace_textual_placeholder(
-        #[case] input: &str,
-        #[case] prefix_placeholder: &str,
-        #[case] target_prefix: &str,
-        #[case] expected_output: &str,
-    ) {
-        let mut output = Cursor::new(Vec::new());
-        super::copy_and_replace_textual_placeholder(
-            input.as_bytes(),
-            &mut output,
-            prefix_placeholder,
-            target_prefix,
-            &Platform::Linux64,
-        )
-        .unwrap();
-        assert_eq!(
-            &String::from_utf8_lossy(&output.into_inner()),
-            expected_output
-        );
-    }
-
-    #[rstest]
-    #[case(
-        b"12345Hello, fabulous world!\x006789",
-        "fabulous",
-        "cruel",
-        b"12345Hello, cruel world!\x00\x00\x00\x006789"
-    )]
-    pub fn test_copy_and_replace_binary_placeholder(
-        #[case] input: &[u8],
-        #[case] prefix_placeholder: &str,
-        #[case] target_prefix: &str,
-        #[case] expected_output: &[u8],
-    ) {
-        assert_eq!(
-            expected_output.len(),
-            input.len(),
-            "input and expected output must have the same length"
-        );
-        let mut output = Cursor::new(Vec::new());
-        super::copy_and_replace_cstring_placeholder(
-            input,
-            &mut output,
-            prefix_placeholder,
-            target_prefix,
-        )
-        .unwrap();
-        assert_eq!(&output.into_inner(), expected_output);
-    }
-
-    #[rstest]
-    #[case(b"short\x00", "short", "verylong")]
-    #[case(b"short1234\x00", "short", "verylong")]
-    pub fn test_shorter_binary_placeholder(
-        #[case] input: &[u8],
-        #[case] prefix_placeholder: &str,
-        #[case] target_prefix: &str,
-    ) {
-        assert!(target_prefix.len() > prefix_placeholder.len());
-
-        let mut output = Cursor::new(Vec::new());
-        let result = super::copy_and_replace_cstring_placeholder(
-            input,
-            &mut output,
-            prefix_placeholder,
-            target_prefix,
-        );
-        assert!(result.is_err());
-    }
-
+    /// A `SoftLink` entry whose source is missing on disk (because extraction
+    /// skipped it, e.g. on Windows without symlink privileges) should be
+    /// skipped with `Ok(None)` instead of failing the whole install.
     #[test]
-    fn replace_binary_path_var() {
-        let input =
-            b"beginrandomdataPATH=/placeholder/etc/share:/placeholder/bin/:\x00somemoretext";
-        let mut output = Cursor::new(Vec::new());
-        super::copy_and_replace_cstring_placeholder(input, &mut output, "/placeholder", "/target")
-            .unwrap();
-        let out = &output.into_inner();
-        assert_eq!(out, b"beginrandomdataPATH=/target/etc/share:/target/bin/:\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00somemoretext");
-        assert_eq!(out.len(), input.len());
-    }
+    fn test_missing_symlink_source_is_skipped() {
+        use super::AppleCodeSignBehavior;
+        use rattler_conda_types::package::{PathType, PathsEntry};
+        use rattler_conda_types::prefix::Prefix;
+        use std::path::PathBuf;
 
-    #[test]
-    fn test_replace_shebang() {
-        let shebang_with_spaces = "#!/path/placeholder/executable -o test -x".into();
-        let replaced = super::replace_shebang(
-            shebang_with_spaces,
-            ("placeholder", "with space"),
-            &Platform::Linux64,
-        );
-        assert_eq!(replaced, "#!/usr/bin/env executable -o test -x");
-    }
+        let temp_dir = tempfile::tempdir().unwrap();
 
-    #[test]
-    fn test_replace_long_shebang() {
-        let short_shebang = "#!/path/to/executable -x 123".into();
-        let replaced = super::replace_shebang(short_shebang, ("", ""), &Platform::Linux64);
-        assert_eq!(replaced, "#!/path/to/executable -x 123");
+        let package_dir = temp_dir.path().join("package");
+        fs::create_dir_all(&package_dir).unwrap();
+        // Intentionally do NOT create `missing-link` in package_dir.
 
-        let shebang = "#!/this/is/loooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooong/executable -o test -x";
-        let replaced = super::replace_shebang(shebang.into(), ("", ""), &Platform::Linux64);
-        assert_eq!(replaced, "#!/usr/bin/env executable -o test -x");
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
-        let replaced = super::replace_shebang(shebang.into(), ("", ""), &Platform::Osx64);
-        assert_eq!(replaced, shebang);
+        let entry = PathsEntry {
+            relative_path: PathBuf::from("missing-link"),
+            no_link: false,
+            path_type: PathType::SoftLink,
+            prefix_placeholder: None,
+            sha256: None,
+            size_in_bytes: None,
+        };
 
-        let shebang_with_escapes = "#!/this/is/loooooooooooooooooooooooooooooooooooooooooooooooooooo\\ oooooo\\ oooooo\\ oooooooooooooooooooooooooooooooooooong/exe\\ cutable -o test -x";
-        let replaced =
-            super::replace_shebang(shebang_with_escapes.into(), ("", ""), &Platform::Linux64);
-        assert_eq!(replaced, "#!/usr/bin/env exe\\ cutable -o test -x");
-
-        let shebang = "#!    /this/is/looooooooooooooooooooooooooooooooooooooooooooo\\ \\ ooooooo\\ oooooo\\ oooooo\\ ooooooooooooooooo\\ ooooooooooooooooooong/exe\\ cutable -o \"te  st\" -x";
-        let replaced = super::replace_shebang(shebang.into(), ("", ""), &Platform::Linux64);
-        assert_eq!(replaced, "#!/usr/bin/env exe\\ cutable -o \"te  st\" -x");
-
-        let shebang = "#!/usr/bin/env perl";
-        let replaced = super::replace_shebang(
-            shebang.into(),
-            ("/placeholder", "/with space"),
-            &Platform::Linux64,
-        );
-        assert_eq!(replaced, shebang);
-
-        let shebang = "#!/placeholder/perl";
-        let replaced = super::replace_shebang(
-            shebang.into(),
-            ("/placeholder", "/with space"),
-            &Platform::Linux64,
-        );
-        assert_eq!(replaced, "#!/usr/bin/env perl");
-    }
-
-    #[test]
-    fn replace_python_shebang() {
-        let short_shebang = "#!/path/to/python3.12".into();
-        let replaced = super::replace_shebang(
-            short_shebang,
-            ("/path/to", "/new/prefix/with spaces/bin"),
-            &Platform::Linux64,
-        );
-        insta::assert_snapshot!(replaced);
-
-        let short_shebang = "#!/path/to/python3.12 -x 123".into();
-        let replaced = super::replace_shebang(
-            short_shebang,
-            ("/path/to", "/new/prefix/with spaces/bin"),
-            &Platform::Linux64,
-        );
-        insta::assert_snapshot!(replaced);
-    }
-
-    #[test]
-    fn test_replace_long_prefix_in_text_file() {
-        let test_data_dir =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
-        let test_file = test_data_dir.join("shebang_test.txt");
-        let prefix_placeholder = "/this/is/placeholder";
-        let mut target_prefix = "/super/long/".to_string();
-        for _ in 0..15 {
-            target_prefix.push_str("verylongstring/");
-        }
-        let input = fs::read(test_file).unwrap();
-        let mut output = Cursor::new(Vec::new());
-        super::copy_and_replace_textual_placeholder(
-            &input,
-            &mut output,
-            prefix_placeholder,
-            &target_prefix,
-            &Platform::Linux64,
+        let result = super::link_file(
+            &entry,
+            PathBuf::from("missing-link"),
+            &package_dir,
+            &target_dir,
+            target_dir.path().to_str().unwrap(),
+            true,
+            true,
+            true,
+            Subdir::Linux64,
+            AppleCodeSignBehavior::DoNothing,
+            modification_time,
+            ExternalSymlinkPolicy::Deny,
         )
         .unwrap();
 
-        let output = output.into_inner();
-        let replaced = String::from_utf8_lossy(&output);
-        insta::assert_snapshot!(replaced);
-    }
-
-    #[test]
-    fn test_python_regex() {
-        // Test the regex
-        let test_strings = vec!["python", "python3", "python3.12", "python2.7"];
-
-        for s in test_strings {
-            assert!(PYTHON_REGEX.is_match(s));
-        }
-
-        let no_match_strings = vec![
-            "python3.12.1",
-            "python3.12.1.1",
-            "foo",
-            "foo3.2",
-            "pythondoc",
-        ];
-
-        for s in no_match_strings {
-            assert!(!PYTHON_REGEX.is_match(s));
-        }
+        assert!(
+            result.is_none(),
+            "expected Ok(None) for missing symlink source"
+        );
+        assert!(
+            !target_dir.path().join("missing-link").exists(),
+            "no destination file should have been created"
+        );
     }
 
     #[test]
@@ -1282,7 +1027,7 @@ mod test {
 
     #[test]
     fn test_symlink_escape_rejected() {
-        use super::{symlink_to_destination, LinkFileError};
+        use super::{LinkFileError, symlink_to_destination};
 
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path().join("prefix");
@@ -1333,5 +1078,125 @@ mod test {
             ExternalSymlinkPolicy::Deny,
         );
         assert!(result.is_ok());
+    }
+
+    /// An existing destination file that cannot be overwritten in place (here:
+    /// read-only; in shared prefixes: owned by another user) must be replaced,
+    /// as long as the directory is writable.
+    #[cfg(unix)]
+    #[test]
+    fn test_copy_replaces_read_only_destination() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let dest = tmp.path().join("dest");
+        fs::write(&source, b"new").unwrap();
+        fs::write(&dest, b"old").unwrap();
+        fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let method = super::copy_to_destination(&source, &dest)
+            .expect("replacing a read-only file in a writable directory should succeed");
+
+        assert_eq!(method, super::LinkMethod::Copy);
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+    }
+
+    /// Same as above for files whose prefix placeholder is patched on install.
+    #[cfg(unix)]
+    #[test]
+    fn test_patched_file_replaces_read_only_destination() {
+        use super::AppleCodeSignBehavior;
+        use rattler_conda_types::package::{FileMode, PathType, PathsEntry, PrefixPlaceholder};
+        use rattler_conda_types::prefix::Prefix;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+
+        let package_dir = temp_dir.path().join("package");
+        fs::create_dir_all(&package_dir).unwrap();
+        fs::write(
+            package_dir.join("config.py"),
+            "prefix = '/old/placeholder/path'\n",
+        )
+        .unwrap();
+
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        let destination = target_dir.path().join("config.py");
+        fs::write(&destination, "old content\n").unwrap();
+        fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        let entry = PathsEntry {
+            relative_path: PathBuf::from("config.py"),
+            no_link: false,
+            path_type: PathType::HardLink,
+            prefix_placeholder: Some(PrefixPlaceholder {
+                file_mode: FileMode::Text,
+                placeholder: "/old/placeholder/path".to_string(),
+                experimental_offsets: None,
+            }),
+            sha256: None,
+            size_in_bytes: None,
+        };
+
+        let result = super::link_file(
+            &entry,
+            PathBuf::from("config.py"),
+            &package_dir,
+            &target_dir,
+            target_dir.path().to_str().unwrap(),
+            true,
+            true,
+            true,
+            Subdir::Linux64,
+            AppleCodeSignBehavior::DoNothing,
+            filetime::FileTime::now(),
+            ExternalSymlinkPolicy::Deny,
+        )
+        .expect("replacing a read-only file in a writable directory should succeed")
+        .unwrap();
+
+        assert_eq!(result.method, super::LinkMethod::Patched(FileMode::Text));
+        let content = fs::read_to_string(&destination).unwrap();
+        assert!(content.contains(target_dir.path().to_str().unwrap()));
+    }
+
+    #[cfg_attr(
+        windows,
+        ignore = "creating symlinks on Windows requires elevated privileges"
+    )]
+    #[test]
+    fn test_copy_symlink_target_to_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let dest_dir = tmp.path().join("dest");
+        fs::create_dir_all(cache.join("bin")).unwrap();
+        fs::create_dir_all(cache.join("lib")).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+
+        let real_file = cache.join("bin/real_file");
+        fs::write(&real_file, b"hello world").unwrap();
+
+        let symlink_path = cache.join("lib/link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../bin/real_file", &symlink_path).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file("..\\bin\\real_file", &symlink_path).unwrap();
+
+        let dest_path = dest_dir.join("link");
+        let method = super::copy_symlink_target_to_destination(&symlink_path, &dest_path)
+            .expect("copying through a symlink source should succeed");
+
+        assert_eq!(method, super::LinkMethod::Copy);
+        assert!(
+            !dest_path
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "destination should be a regular file, not a symlink"
+        );
+        assert_eq!(fs::read(&dest_path).unwrap(), b"hello world");
     }
 }

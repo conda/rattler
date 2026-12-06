@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16](https://github.com/conda/rattler/compare/path_resolver-v0.2.15...path_resolver-v0.2.16) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.2.15](https://github.com/conda/rattler/compare/path_resolver-v0.2.14...path_resolver-v0.2.15) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.2.14](https://github.com/conda/rattler/compare/path_resolver-v0.2.13...path_resolver-v0.2.14) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [0.2.13](https://github.com/conda/rattler/compare/path_resolver-v0.2.12...path_resolver-v0.2.13) - 2026-08-21
+
+### Other
+
+- *(ci)* Pin dependencies ([#2691](https://github.com/conda/rattler/pull/2691))
+
+## [0.2.12](https://github.com/conda/rattler/compare/path_resolver-v0.2.11...path_resolver-v0.2.12) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.2.11](https://github.com/conda/rattler/compare/path_resolver-v0.2.10...path_resolver-v0.2.11) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+## [0.2.10](https://github.com/conda/rattler/compare/path_resolver-v0.2.9...path_resolver-v0.2.10) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.2.9](https://github.com/conda/rattler/compare/path_resolver-v0.2.8...path_resolver-v0.2.9) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [0.2.8](https://github.com/conda/rattler/compare/path_resolver-v0.2.7...path_resolver-v0.2.8) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
 ## [0.2.7](https://github.com/conda/rattler/compare/path_resolver-v0.2.6...path_resolver-v0.2.7) - 2026-03-18
 
 ### Other

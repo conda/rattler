@@ -6,11 +6,11 @@ use std::{
     path::Path,
 };
 
-use rattler_conda_types::{PackageName, PackageRecord, Platform, PrefixRecord};
+use rattler_conda_types::{PackageName, PackageRecord, PrefixRecord, Subdir};
 use rattler_shell::shell::{Bash, CmdExe, ShellEnum};
 use thiserror::Error;
 
-use super::{installer::Reporter, InstallDriver, Transaction};
+use super::{InstallDriver, Transaction, installer::Reporter};
 
 /// Error type for link script errors
 #[derive(Debug, thiserror::Error)]
@@ -34,7 +34,7 @@ pub enum LinkScriptType {
 
 impl LinkScriptType {
     /// Get the path to the link script for a given package record and platform
-    pub fn get_path(&self, package_record: &PackageRecord, platform: &Platform) -> String {
+    pub fn get_path(&self, package_record: &PackageRecord, platform: &Subdir) -> String {
         let name = &package_record.name.as_normalized();
         if platform.is_windows() {
             match self {
@@ -90,7 +90,7 @@ pub fn run_link_scripts<'a>(
     link_script_type: LinkScriptType,
     prefix_records: impl Iterator<Item = &'a PrefixRecord>,
     target_prefix: &Path,
-    platform: &Platform,
+    platform: &Subdir,
     reporter: Option<&dyn Reporter>,
 ) -> Result<PrePostLinkResult, LinkScriptError> {
     let mut env = HashMap::new();
@@ -118,7 +118,7 @@ pub fn run_link_scripts<'a>(
             let shell = if platform.is_windows() {
                 ShellEnum::CmdExe(CmdExe)
             } else {
-                ShellEnum::Bash(Bash)
+                ShellEnum::Bash(Bash::default())
             };
 
             tracing::info!(
@@ -265,12 +265,12 @@ mod tests {
     use crate::{
         get_repodata_record, get_test_data_dir,
         install::{
-            test_utils::execute_transaction, transaction, InstallDriver, InstallOptions,
-            TransactionOperation,
+            InstallDriver, InstallOptions, TransactionOperation, test_utils::execute_transaction,
+            transaction,
         },
         package_cache::PackageCache,
     };
-    use rattler_conda_types::{prefix::Prefix, Platform, PrefixRecord, RepoDataRecord};
+    use rattler_conda_types::{PrefixRecord, RepoDataRecord, Subdir, prefix::Prefix};
     use rattler_networking::LazyClient;
 
     fn test_operations() -> Vec<TransactionOperation<PrefixRecord, RepoDataRecord>> {
@@ -292,7 +292,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current(),
+            platform: Subdir::current().expect("host platform"),
             unchanged: Vec::new(),
         };
 
@@ -320,7 +320,7 @@ mod tests {
             operations: vec![TransactionOperation::Remove(prefix_records[0].clone())],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current(),
+            platform: Subdir::current().expect("host platform"),
             unchanged: Vec::new(),
         };
 

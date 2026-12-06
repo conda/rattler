@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, List, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from rattler.platform.platform import Platform
     from rattler.package.package_name import PackageName
+    from rattler.platform.subdir import Subdir
     from rattler.repo_data.record import RepoDataRecord
 
 
@@ -28,19 +28,28 @@ class RepoDataSource(Protocol):
     marshalled between Python and Rust for each request. For performance-critical
     applications with large amounts of repodata, consider using channels when possible.
 
+    **Package formats:** The records a source returns are filtered by the
+    `package_format_selection` of the query, like the records of a channel. Records
+    with the same name, version and build in several archive formats are treated as
+    one build in different formats. With the default
+    (`PackageFormatSelection.PREFER_CONDA`), wheels are never returned and a
+    `.tar.bz2` record is dropped when the same build is also available as `.conda`;
+    a source that only serves wheels returns no records unless the query uses
+    `PREFER_CONDA_WITH_WHL` or `ALL`.
+
     Example
     -------
     ```python
-    from rattler import Platform, PackageName, RepoDataRecord
+    from rattler import Subdir, PackageName, RepoDataRecord
 
     class MyCustomSource:
         async def fetch_package_records(
-            self, platform: Platform, name: PackageName
+            self, platform: Subdir, name: PackageName
         ) -> List[RepoDataRecord]:
             # Fetch records from your custom source
             return [...]
 
-        def package_names(self, platform: Platform) -> List[str]:
+        def package_names(self, platform: Subdir) -> List[str]:
             # Return all available package names for the platform
             return ["numpy", "pandas", ...]
 
@@ -54,7 +63,7 @@ class RepoDataSource(Protocol):
     ```
     """
 
-    async def fetch_package_records(self, platform: Platform, name: PackageName) -> List[RepoDataRecord]:
+    async def fetch_package_records(self, platform: Subdir, name: PackageName) -> list[RepoDataRecord]:
         """Fetch records for a specific package name and platform.
 
         This method is called by the gateway when it needs repodata records
@@ -70,7 +79,7 @@ class RepoDataSource(Protocol):
         """
         ...
 
-    def package_names(self, platform: Platform) -> List[str]:
+    def package_names(self, platform: Subdir) -> list[str]:
         """Return all available package names for the given platform.
 
         This is used by the gateway to know which packages are available

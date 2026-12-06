@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     fmt::{Display, Formatter},
     path::{Path, PathBuf},
     str::FromStr,
@@ -12,8 +11,8 @@ use thiserror::Error;
 use typed_path::{Utf8TypedPath, Utf8TypedPathBuf};
 use url::Url;
 
-use super::{ParsePlatformError, Platform};
-use crate::utils::{path::is_path, url::parse_scheme};
+use super::{ParseSubdirError, Subdir};
+use crate::utils::{UrlWithTrailingSlash, path::is_path, url::parse_scheme};
 
 mod channel_url;
 
@@ -38,9 +37,12 @@ pub struct ChannelConfig {
     /// naming channels just by their name instead of their entire Url (e.g.
     /// "conda-forge" actually refers to `<https://conda.anaconda.org/conda-forge>`).
     ///
+    /// The url always ends with a `/`, so channel names are appended to its
+    /// full path.
+    ///
     /// The default value is: <https://conda.anaconda.org>
     #[serde(alias = "channel_alias")] // Continue supporting snake_case alias
-    pub channel_alias: Url,
+    pub channel_alias: UrlWithTrailingSlash,
 
     /// For local channels, the root directory from which to resolve relative
     /// paths. Most of the time you would initialize this with the current
@@ -54,7 +56,7 @@ impl ChannelConfig {
     pub fn default_with_root_dir(root_dir: PathBuf) -> Self {
         Self {
             root_dir,
-            channel_alias: Url::from_str(DEFAULT_CHANNEL_ALIAS)
+            channel_alias: UrlWithTrailingSlash::from_str(DEFAULT_CHANNEL_ALIAS)
                 .expect("could not parse default channel alias"),
         }
     }
@@ -68,6 +70,19 @@ impl ChannelConfig {
             .strip_prefix(self.channel_alias.as_str())
             .map(|s| s.trim_matches('/').to_string())
             .filter(|s| !s.is_empty())
+    }
+
+    /// Returns the url of the channel with the given name under the channel
+    /// alias. Each `/`- or `\`-separated part of the name becomes one path
+    /// segment, so the name can never change the host or escape the alias.
+    pub(crate) fn channel_url_for_name(&self, name: &str) -> ChannelUrl {
+        let mut url = Url::from(self.channel_alias.clone());
+        if let Ok(mut segments) = url.path_segments_mut() {
+            // The alias ends with `/`, which leaves an empty last segment.
+            segments.pop_if_empty();
+            segments.extend(name.split(['/', '\\']));
+        }
+        url.into()
     }
 
     /// Returns the canonical name of a channel with the given base url.
@@ -111,15 +126,7 @@ impl NamedChannelOrUrl {
     /// This method ensures that the base url always ends with a `/`.
     pub fn into_base_url(self, config: &ChannelConfig) -> Result<ChannelUrl, ParseChannelError> {
         let url = match self {
-            NamedChannelOrUrl::Name(name) => {
-                let mut base_url = config.channel_alias.clone();
-                if let Ok(mut segments) = base_url.path_segments_mut() {
-                    for segment in name.split(&['/', '\\']) {
-                        segments.push(segment);
-                    }
-                }
-                base_url.into()
-            }
+            NamedChannelOrUrl::Name(name) => config.channel_url_for_name(&name),
             NamedChannelOrUrl::Url(url) => url.into(),
             NamedChannelOrUrl::Path(path) => {
                 let absolute_path = absolute_path(path.as_str(), &config.root_dir)?;
@@ -192,7 +199,7 @@ pub struct Channel {
     /// The platforms supported by this channel, or None if no explicit
     /// platforms have been specified.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub platforms: Option<Vec<Platform>>,
+    pub platforms: Option<Vec<Subdir>>,
 
     /// Base URL of the channel, everything is relative to this url.
     pub base_url: ChannelUrl,
@@ -237,8 +244,10 @@ impl Channel {
                 }
             }
         } else {
-            // Validate that the channel is a valid name
-            if channel.contains([':', '\\']) {
+            // Validate that the channel is a valid name. Brackets are
+            // rejected so a malformed platform selector (`name[linux-64]x`)
+            // errors instead of becoming a literal channel name.
+            if channel.contains([':', '\\', '[', ']']) {
                 return Err(ParseChannelError::InvalidName(channel.to_owned()));
             }
             Channel {
@@ -251,7 +260,7 @@ impl Channel {
     }
 
     /// Set the explicit platforms of the channel.
-    pub fn with_explicit_platforms(self, platforms: impl IntoIterator<Item = Platform>) -> Self {
+    pub fn with_explicit_platforms(self, platforms: impl IntoIterator<Item = Subdir>) -> Self {
         Self {
             platforms: Some(platforms.into_iter().collect()),
             ..self
@@ -297,47 +306,55 @@ impl Channel {
     pub fn from_name(name: &str, config: &ChannelConfig) -> Self {
         // TODO: custom channels
 
-        let dir_name = if name.ends_with('/') {
-            Cow::Borrowed(name)
-        } else {
-            Cow::Owned(format!("{name}/"))
-        };
-
         let name = name.trim_end_matches('/');
         Self {
             platforms: None,
-            base_url: config
-                .channel_alias
-                .join(dir_name.as_ref())
-                .expect("name is not a valid Url")
-                .into(),
+            base_url: config.channel_url_for_name(name),
             name: (!name.is_empty()).then_some(name).map(str::to_owned),
         }
     }
 
     /// Constructs a channel from a directory path.
     ///
+    /// A relative path is canonicalized, so it must point to an existing
+    /// directory. Use [`Channel::try_from_directory`] for a variant that
+    /// returns an error instead of panicking.
+    ///
     /// # Panics
     ///
     /// Panics if the path is not an absolute path or could not be
     /// canonicalized.
     #[cfg(not(target_arch = "wasm32"))]
+    #[deprecated(
+        since = "0.47.3",
+        note = "this function panics on invalid paths; use `Channel::try_from_directory` instead"
+    )]
     pub fn from_directory(path: &Path) -> Self {
+        Self::try_from_directory(path).expect("could not create channel from directory")
+    }
+
+    /// Constructs a channel from a directory path.
+    ///
+    /// This is the non-panicking variant of [`Channel::from_directory`]. A
+    /// relative path is canonicalized, so it must point to an existing
+    /// directory; otherwise a [`ParseChannelError::InvalidPath`] is returned.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_from_directory(path: &Path) -> Result<Self, ParseChannelError> {
         let path = if path.is_absolute() {
-            Cow::Borrowed(path)
+            path.to_path_buf()
         } else {
-            Cow::Owned(
-                path.canonicalize()
-                    .expect("path is a not a valid absolute path"),
-            )
+            path.canonicalize().map_err(|err| {
+                ParseChannelError::InvalidPath(format!("{}: {err}", path.display()))
+            })?
         };
 
-        let url = Url::from_directory_path(path).expect("path is a valid url");
-        Self {
+        let url = Url::from_directory_path(&path)
+            .map_err(|()| ParseChannelError::InvalidPath(path.display().to_string()))?;
+        Ok(Self {
             platforms: None,
             base_url: url.into(),
             name: None,
-        }
+        })
     }
 
     /// Returns the name of the channel
@@ -354,12 +371,12 @@ impl Channel {
     }
 
     /// Returns the Urls for the given platform
-    pub fn platform_url(&self, platform: Platform) -> Url {
+    pub fn platform_url(&self, platform: Subdir) -> Url {
         self.base_url.platform_url(platform)
     }
 
     /// Returns the Urls for all the supported platforms of this package.
-    pub fn platforms_url(&self) -> Vec<(Platform, Url)> {
+    pub fn platforms_url(&self) -> Vec<(Subdir, Url)> {
         self.platforms_or_default()
             .iter()
             .map(|&platform| (platform, self.platform_url(platform)))
@@ -368,7 +385,7 @@ impl Channel {
 
     /// Returns the platforms explicitly mentioned in the channel or the default
     /// platforms of the current system.
-    pub fn platforms_or_default(&self) -> &[Platform] {
+    pub fn platforms_or_default(&self) -> &[Subdir] {
         if let Some(platforms) = &self.platforms {
             platforms.as_slice()
         } else {
@@ -387,7 +404,7 @@ impl Channel {
 pub enum ParseChannelError {
     /// Error when the platform could not be parsed.
     #[error("could not parse the platforms")]
-    ParsePlatformError(#[source] ParsePlatformError),
+    ParseSubdirError(#[source] ParseSubdirError),
 
     /// Error when the url could not be parsed.
     #[error("could not parse url")]
@@ -410,9 +427,9 @@ pub enum ParseChannelError {
     NotUtf8RootDir(PathBuf),
 }
 
-impl From<ParsePlatformError> for ParseChannelError {
-    fn from(err: ParsePlatformError) -> Self {
-        ParseChannelError::ParsePlatformError(err)
+impl From<ParseSubdirError> for ParseChannelError {
+    fn from(err: ParseSubdirError) -> Self {
+        ParseChannelError::ParseSubdirError(err)
     }
 }
 
@@ -424,23 +441,28 @@ impl From<url::ParseError> for ParseChannelError {
 
 /// Extract the platforms from the given human readable channel.
 #[allow(clippy::type_complexity)]
-fn parse_platforms(channel: &str) -> Result<(Option<Vec<Platform>>, &str), ParsePlatformError> {
-    if channel.rfind(']').is_some() {
-        if let Some(start_platform_idx) = channel.find('[') {
-            let platform_part = &channel[start_platform_idx + 1..channel.len() - 1];
-            let platforms = platform_part
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(FromStr::from_str)
-                .collect::<Result<Vec<_>, _>>()?;
-            let platforms = if platforms.is_empty() {
-                None
-            } else {
-                Some(platforms)
-            };
-            return Ok((platforms, &channel[0..start_platform_idx]));
-        }
+fn parse_platforms(channel: &str) -> Result<(Option<Vec<Subdir>>, &str), ParseSubdirError> {
+    // A platform selector is the last `[...]` group, and it must end the
+    // string. Using `strip_suffix` avoids panicking on a multi-byte trailing
+    // character and misreading a `]` in the middle of the string; `rfind`
+    // keeps an IPv6 host bracket (`https://[::1]/x[linux-64]`) out of the
+    // selector.
+    if let Some(channel_without_suffix) = channel.strip_suffix(']')
+        && let Some(start_platform_idx) = channel_without_suffix.rfind('[')
+    {
+        let platform_part = &channel_without_suffix[start_platform_idx + 1..];
+        let platforms = platform_part
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(FromStr::from_str)
+            .collect::<Result<Vec<_>, _>>()?;
+        let platforms = if platforms.is_empty() {
+            None
+        } else {
+            Some(platforms)
+        };
+        return Ok((platforms, &channel[0..start_platform_idx]));
     }
 
     Ok((None, channel))
@@ -448,9 +470,12 @@ fn parse_platforms(channel: &str) -> Result<(Option<Vec<Platform>>, &str), Parse
 
 /// Returns the default platforms. These are based on the platform this binary
 /// was build for as well as platform agnostic platforms.
-pub(crate) const fn default_platforms() -> &'static [Platform] {
-    const CURRENT_PLATFORMS: [Platform; 2] = [Platform::current(), Platform::NoArch];
-    &CURRENT_PLATFORMS
+pub(crate) const fn default_platforms() -> &'static [Subdir] {
+    const DEFAULT_PLATFORMS: &[Subdir] = match Subdir::current() {
+        Some(current) => &[current, Subdir::NoArch],
+        None => &[Subdir::NoArch],
+    };
+    DEFAULT_PLATFORMS
 }
 
 /// Returns the specified path as an absolute path
@@ -495,10 +520,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_malformed_platform_selector_is_rejected() {
+        let config = ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap());
+        assert!(matches!(
+            Channel::from_str("conda-forge[linux-64]suffix", &config),
+            Err(ParseChannelError::InvalidName(_))
+        ));
+    }
+
+    #[test]
+    fn test_ipv6_channel_with_platform_selector() {
+        let config = ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap());
+        let channel = Channel::from_str("https://[::1]/conda[linux-64,noarch]", &config).unwrap();
+        assert_eq!(
+            channel.platforms,
+            Some(vec![Subdir::Linux64, Subdir::NoArch])
+        );
+        assert_eq!(channel.base_url.url().as_str(), "https://[::1]/conda/");
+    }
+
+    #[test]
     fn test_issue_1953_artifactory_path_parsing() {
         let alias_str = "https://example.jfrog.io/artifactory/api/conda/";
         let config = ChannelConfig {
-            channel_alias: Url::from_str(alias_str).unwrap(),
+            channel_alias: Url::from_str(alias_str).unwrap().into(),
             root_dir: std::env::current_dir().unwrap(),
         };
 
@@ -510,23 +555,65 @@ mod tests {
     }
 
     #[test]
+    fn test_issue_3248_channel_alias_without_trailing_slash() {
+        for alias_str in [
+            "https://example.jfrog.io/artifactory/api/conda",
+            "https://example.jfrog.io/artifactory/api/conda/",
+        ] {
+            let config = ChannelConfig {
+                channel_alias: Url::from_str(alias_str).unwrap().into(),
+                root_dir: std::env::current_dir().unwrap(),
+            };
+
+            let expected = "https://example.jfrog.io/artifactory/api/conda/conda-forge/";
+            let from_str = Channel::from_str("conda-forge", &config).unwrap();
+            assert_eq!(from_str.base_url.as_str(), expected);
+            let from_name = Channel::from_name("conda-forge", &config);
+            assert_eq!(from_name.base_url.as_str(), expected);
+            let named = NamedChannelOrUrl::from_str("conda-forge")
+                .unwrap()
+                .into_channel(&config)
+                .unwrap();
+            assert_eq!(named.base_url.as_str(), expected);
+
+            // A name cannot replace the host of the alias.
+            let channel = Channel::from_name("//evil.example", &config);
+            assert_eq!(channel.base_url.url().host_str(), Some("example.jfrog.io"));
+
+            // Only urls below the alias' last path segment are stripped.
+            let sibling =
+                Url::from_str("https://example.jfrog.io/artifactory/api/condaxyz/conda-forge")
+                    .unwrap();
+            assert_eq!(config.strip_channel_alias(&sibling), None);
+            assert_eq!(
+                config.canonical_name(&Url::from_str(expected).unwrap()),
+                "conda-forge"
+            );
+        }
+    }
+
+    #[test]
     fn test_parse_platforms() {
         assert_eq!(
             parse_platforms("[noarch, linux-64]"),
-            Ok((Some(vec![Platform::NoArch, Platform::Linux64]), ""))
+            Ok((Some(vec![Subdir::NoArch, Subdir::Linux64]), ""))
         );
         assert_eq!(
             parse_platforms("sometext[noarch]"),
-            Ok((Some(vec![Platform::NoArch]), "sometext"))
+            Ok((Some(vec![Subdir::NoArch]), "sometext"))
         );
         assert_eq!(
             parse_platforms("sometext[noarch,]"),
-            Ok((Some(vec![Platform::NoArch]), "sometext"))
+            Ok((Some(vec![Subdir::NoArch]), "sometext"))
         );
         assert_eq!(parse_platforms("sometext[]"), Ok((None, "sometext")));
         assert!(matches!(
             parse_platforms("[notaplatform]"),
-            Err(ParsePlatformError { .. })
+            Err(ParseSubdirError::InvalidName(_))
+        ));
+        assert!(matches!(
+            parse_platforms("[linux-esp32s3]"),
+            Err(ParseSubdirError::UnknownSubdir { .. })
         ));
     }
 
@@ -661,6 +748,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_from_directory() {
+        // An existing absolute directory succeeds.
+        let current_dir = std::env::current_dir().expect("no current dir?");
+        let channel = Channel::try_from_directory(&current_dir).unwrap();
+        assert_eq!(channel.base_url.url().to_file_path().unwrap(), current_dir);
+
+        // A relative path to a directory that does not exist cannot be
+        // canonicalized and returns an error instead of panicking.
+        let missing = Path::new("this/directory/does/not/exist");
+        assert!(!missing.is_absolute());
+        assert!(matches!(
+            Channel::try_from_directory(missing),
+            Err(ParseChannelError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
     fn parse_url_only() {
         let config = ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap());
 
@@ -673,7 +778,7 @@ mod tests {
         assert_eq!(channel.platforms, None);
         assert_eq!(channel.name(), "http://localhost:1234/");
 
-        let noarch_url = channel.platform_url(Platform::NoArch);
+        let noarch_url = channel.platform_url(Subdir::NoArch);
         assert_eq!(noarch_url.to_string(), "http://localhost:1234/noarch/");
 
         assert!(matches!(
@@ -684,7 +789,7 @@ mod tests {
 
     #[test]
     fn parse_platform() {
-        let platform = Platform::Linux32;
+        let platform = Subdir::Linux32;
         let config = ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap());
 
         let channel = Channel::from_str(
@@ -746,7 +851,7 @@ mod tests {
     #[test]
     fn config_canonical_name() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
         assert_eq!(
@@ -783,7 +888,7 @@ mod tests {
     #[test]
     fn compare_channel_with_or_without_backslash() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
 
@@ -820,7 +925,7 @@ mod tests {
     #[test]
     fn test_compare_channel_and_named_channel_or_url() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
         let named = NamedChannelOrUrl::Name("conda-forge".to_string());

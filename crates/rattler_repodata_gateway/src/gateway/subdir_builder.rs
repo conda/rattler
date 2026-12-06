@@ -1,45 +1,47 @@
 use std::{path::Path, sync::Arc};
 
 use file_url::url_to_path;
-use rattler_conda_types::{Channel, Platform};
+use rattler_conda_types::{Channel, Subdir};
 
 use crate::{
+    GatewayError, Reporter, SourceConfig,
     fetch::FetchRepoDataError,
-    gateway,
     gateway::{
+        GatewayInner,
         error::SubdirNotFoundError,
         local_subdir::LocalSubdirClient,
         remote_subdir, sharded_subdir,
-        subdir::{Subdir, SubdirData},
-        GatewayInner,
+        subdir::{SubdirData, SubdirState},
     },
-    GatewayError, Reporter, SourceConfig,
 };
 
 /// Builder for creating a `Subdir` instance.
 pub struct SubdirBuilder<'g> {
     channel: Channel,
-    platform: Platform,
+    platform: Subdir,
     reporter: Option<Arc<dyn Reporter>>,
     gateway: &'g GatewayInner,
+    sharded_enabled: bool,
 }
 
 impl<'g> SubdirBuilder<'g> {
     pub fn new(
         gateway: &'g GatewayInner,
         channel: Channel,
-        platform: Platform,
+        platform: Subdir,
         reporter: Option<Arc<dyn Reporter>>,
+        sharded_enabled: bool,
     ) -> Self {
         Self {
             channel,
             platform,
             reporter,
             gateway,
+            sharded_enabled,
         }
     }
 
-    pub async fn build(self) -> Result<Subdir, GatewayError> {
+    pub async fn build(self) -> Result<SubdirState, GatewayError> {
         let url = self.channel.platform_url(self.platform);
 
         let subdir_data = if url.scheme() == "file" {
@@ -59,14 +61,22 @@ impl<'g> SubdirBuilder<'g> {
             let source_config = self.gateway.channel_config.get(&self.channel.base_url);
 
             // Use sharded repodata if enabled
-            let subdir_data = if source_config.sharded_enabled
-                || gateway::force_sharded_repodata(&url)
-            {
+            let subdir_data = if self.sharded_enabled {
                 match self.build_sharded(source_config).await {
                     Ok(client) => Some(client),
                     Err(GatewayError::SubdirNotFoundError(_)) => {
                         tracing::info!(
                             "sharded repodata seems to be missing for {url}, falling back to repodata.json files",
+                        );
+                        None
+                    }
+                    Err(GatewayError::ShardedIndexNotCached(_)) => {
+                        // Cache-only mode with no usable sharded index. The
+                        // channel may still be readable from a cached
+                        // `repodata.json`; if it is not, the fallback reports
+                        // that itself, which is the more useful error.
+                        tracing::info!(
+                            "no sharded repodata index is cached for {url}, falling back to repodata.json files",
                         );
                         None
                     }
@@ -90,8 +100,8 @@ impl<'g> SubdirBuilder<'g> {
         };
 
         match subdir_data {
-            Ok(client) => Ok(Subdir::Found(client)),
-            Err(GatewayError::SubdirNotFoundError(err)) if self.platform != Platform::NoArch => {
+            Ok(client) => Ok(SubdirState::Found(client)),
+            Err(GatewayError::SubdirNotFoundError(err)) if self.platform != Subdir::NoArch => {
                 // If the subdir was not found and the platform is not `noarch` we assume its
                 // just empty.
                 tracing::info!(
@@ -99,7 +109,7 @@ impl<'g> SubdirBuilder<'g> {
                     err.subdir,
                     err.channel.canonical_name()
                 );
-                Ok(Subdir::NotFound)
+                Ok(SubdirState::NotFound)
             }
             Err(GatewayError::FetchRepoDataError(FetchRepoDataError::NotFound(err))) => {
                 Err(Box::new(SubdirNotFoundError {
@@ -121,6 +131,8 @@ impl<'g> SubdirBuilder<'g> {
             self.channel.clone(),
             self.platform,
             self.gateway.client.clone(),
+            #[cfg(target_arch = "wasm32")]
+            self.gateway.js_fetch.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.gateway.cache.clone(),
             source_config.clone(),
@@ -138,11 +150,18 @@ impl<'g> SubdirBuilder<'g> {
             self.channel.clone(),
             self.platform.to_string(),
             self.gateway.client.clone(),
+            #[cfg(target_arch = "wasm32")]
+            self.gateway.js_fetch.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             self.gateway.cache.clone(),
             #[cfg(not(target_arch = "wasm32"))]
-            _source_config.cache_action,
+            sharded_subdir::ShardCachePolicy {
+                action: _source_config.cache_action,
+                missing_shards_are_empty: _source_config.missing_shards_are_empty,
+            },
             self.gateway.concurrent_requests_semaphore.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.gateway.io_concurrency_semaphore.clone(),
             self.reporter.as_deref(),
         )
         .await?;

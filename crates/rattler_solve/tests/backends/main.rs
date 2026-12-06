@@ -1,23 +1,35 @@
-use std::{collections::BTreeMap, str::FromStr, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    str::FromStr,
+    sync::Arc,
+    time::Instant,
+};
 
 use once_cell::sync::Lazy;
 use rattler_conda_types::{
-    package::{ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType},
     Channel, ChannelConfig, GenericVirtualPackage, MatchSpec, NoArchType, PackageRecord,
     ParseMatchSpecOptions, ParseStrictness, RepoData, RepoDataRecord, SolverResult, Version,
+    package::{
+        ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
+    },
 };
 use rattler_repodata_gateway::sparse::{PackageFormatSelection, SparseRepoData};
 use rattler_solve::{
     ChannelPriority, ExcludeNewer, SolveError, SolveStrategy, SolverImpl, SolverTask,
 };
+use rstest::rstest;
 use url::Url;
 
 mod conditional_tests;
 mod extras_tests;
 mod helpers;
 mod min_age_tests;
+mod multichannel_tests;
 mod solver_case_tests;
+mod sorting_tests;
 mod strategy_tests;
+mod timestamp_policy_tests;
+mod variant_flags_tests;
 
 fn channel_config() -> ChannelConfig {
     ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap())
@@ -112,25 +124,28 @@ impl PackageBuilder {
                     archive_type: DistArchiveType::Conda(CondaArchiveType::Conda),
                 },
                 package_record: PackageRecord {
+                    attestations_sha256: None,
                     name: name.parse().unwrap(),
                     version: Version::from_str("0.0.0").unwrap().into(),
-                    build: "h123456_0".to_string(),
+                    build: "h123456_0".parse::<BuildString>().unwrap(),
                     build_number: 0,
                     subdir: "linux-64".to_string(),
                     md5: Some(dummy_md5_hash()),
                     sha256: Some(dummy_sha256_hash()),
                     size: None,
                     arch: None,
-                    experimental_extra_depends: BTreeMap::new(),
+                    extra_depends: BTreeMap::new(),
                     platform: None,
                     depends: Vec::new(),
                     constrains: Vec::new(),
                     track_features: Vec::new(),
                     features: None,
+                    flags: Vec::new(),
                     noarch: NoArchType::default(),
                     license: None,
                     license_family: None,
                     timestamp: None,
+                    indexed_timestamp: None,
                     legacy_bz2_size: None,
                     legacy_bz2_md5: None,
                     purls: None,
@@ -163,7 +178,7 @@ impl PackageBuilder {
     }
 
     fn build_string(mut self, build: &str) -> Self {
-        self.record.package_record.build = build.to_string();
+        self.record.package_record.build = BuildString::new_unchecked(build);
         self
     }
 
@@ -214,12 +229,14 @@ fn solve_real_world<T: SolverImpl + Default>(specs: Vec<&str>) -> Vec<String> {
         let mut pkgs = records
             .into_iter()
             .map(|pkg| {
-                format!(
-                    "{} {} {}",
-                    pkg.package_record.name.as_normalized(),
-                    pkg.package_record.version,
-                    pkg.package_record.build
-                )
+                let name = pkg.package_record.name.as_normalized();
+                let version = &pkg.package_record.version;
+                let build = &pkg.package_record.build;
+                if build.is_empty() {
+                    format!("{name} {version}")
+                } else {
+                    format!("{name} {version} {build}")
+                }
             })
             .collect::<Vec<_>>();
 
@@ -277,10 +294,30 @@ fn read_conda_forge_sparse_repo_data() -> &'static SparseRepoData {
     });
     &REPO_DATA
 }
+fn duplicate_test_record(filename: &str) -> RepoDataRecord {
+    let identifier = DistArchiveIdentifier::try_from_filename(filename).unwrap();
+    RepoDataRecord {
+        package_record: PackageRecord {
+            subdir: "noarch".into(),
+            sha256: Some(
+                rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(b"original"),
+            ),
+            ..PackageRecord::new(
+                identifier.identifier.name.parse().unwrap(),
+                identifier.identifier.version.parse::<Version>().unwrap(),
+                identifier.identifier.build_string.parse().unwrap(),
+            )
+        },
+        identifier,
+        url: Url::parse(&format!("https://example.com/noarch/{filename}")).unwrap(),
+        channel: Some("https://example.com".into()),
+    }
+}
+
 macro_rules! solver_backend_tests {
     ($T:path) => {
-        use chrono::{DateTime, Utc};
         use itertools::Itertools;
+        use jiff::Timestamp;
 
         #[test]
         fn test_solve_quetz() {
@@ -317,6 +354,39 @@ macro_rules! solver_backend_tests {
                 "scipy==1.8.1",
                 "python=3.9.*"
             ]));
+        }
+
+        #[test]
+        fn channel_priority_flexible_prefers_first_channel() {
+            let repodata = vec![
+                super::read_conda_forge_sparse_repo_data(),
+                super::read_pytorch_sparse_repo_data(),
+            ];
+            super::solve_to_get_channel_of_spec::<$T>(
+                "pytorch-cpu",
+                "https://conda.anaconda.org/conda-forge/",
+                repodata,
+                super::ChannelPriority::Flexible,
+            );
+        }
+
+        #[test]
+        fn channel_priority_flexible_falls_back() {
+            let repodata = vec![
+                super::read_conda_forge_sparse_repo_data(),
+                super::read_pytorch_sparse_repo_data(),
+            ];
+            super::solve_to_get_channel_of_spec::<$T>(
+                "pytorch-cpu=0.4.1=py36_cpu_1",
+                "https://conda.anaconda.org/pytorch/",
+                repodata,
+                super::ChannelPriority::Flexible,
+            );
+        }
+
+        #[test]
+        fn channel_priority_flexible_dependency_driven_fall_back() {
+            super::execute_dependency_driven_fall_back_test::<$T>();
         }
 
         #[test]
@@ -373,7 +443,7 @@ macro_rules! solver_backend_tests {
                     virtual_packages: vec![GenericVirtualPackage {
                         name: rattler_conda_types::PackageName::new_unchecked("__unix"),
                         version: Version::from_str("0").unwrap(),
-                        build_string: "0".to_string(),
+                        build_string: "0".parse::<BuildString>().unwrap(),
                     }],
                     ..SimpleSolveTask::default()
                 },
@@ -416,7 +486,7 @@ macro_rules! solver_backend_tests {
             assert_eq!("foo", info.package_record.name.as_normalized());
             assert_eq!("linux-64", info.package_record.subdir);
             assert_eq!("3.0.2", info.package_record.version.to_string());
-            assert_eq!("py36h1af98f8_3", info.package_record.build);
+            assert_eq!("py36h1af98f8_3", info.package_record.build.as_str());
             assert_eq!(3, info.package_record.build_number);
             assert_eq!(
                 rattler_digest::parse_digest_from_hex::<rattler_digest::Sha256>(
@@ -464,8 +534,8 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
-        fn test_min_age_with_exemption() {
-            crate::min_age_tests::solve_min_age_with_exemption::<$T>();
+        fn test_min_age_with_package_override() {
+            crate::min_age_tests::solve_min_age_with_package_override::<$T>();
         }
 
         #[test]
@@ -474,8 +544,8 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
-        fn test_min_age_exempt_dependency() {
-            crate::min_age_tests::solve_min_age_exempt_dependency::<$T>();
+        fn test_min_age_package_override_dependency() {
+            crate::min_age_tests::solve_min_age_package_override_dependency::<$T>();
         }
 
         #[test]
@@ -484,13 +554,13 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
-        fn test_min_age_include_unknown_timestamp() {
-            crate::min_age_tests::solve_min_age_include_unknown_timestamp::<$T>();
+        fn test_min_age_allow_missing_timestamps() {
+            crate::min_age_tests::solve_min_age_allow_missing_timestamps::<$T>();
         }
 
         #[test]
-        fn test_min_age_exempt_no_timestamp() {
-            crate::min_age_tests::solve_min_age_exempt_no_timestamp::<$T>();
+        fn test_min_age_package_override_no_timestamp() {
+            crate::min_age_tests::solve_min_age_package_override_no_timestamp::<$T>();
         }
 
         #[test]
@@ -499,23 +569,133 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
+        fn test_min_age_exemption() {
+            crate::min_age_tests::solve_min_age_exemption::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_build() {
+            crate::min_age_tests::solve_min_age_exemption_build::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_until() {
+            crate::min_age_tests::solve_min_age_exemption_until::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_until_combined() {
+            crate::min_age_tests::solve_min_age_exemption_until_combined::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_not_transitive() {
+            crate::min_age_tests::solve_min_age_exemption_not_transitive::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_no_timestamp() {
+            crate::min_age_tests::solve_min_age_exemption_no_timestamp::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_channel() {
+            crate::min_age_tests::solve_min_age_exemption_channel::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_subdir_and_file_name() {
+            crate::min_age_tests::solve_min_age_exemption_subdir_and_file_name::<$T>();
+        }
+
+        #[test]
         fn resolvo_issue_188() {
             crate::solver_case_tests::resolvo_issue_188::<$T>();
         }
 
         #[test]
-        fn test_duplicate_record() {
-            use rattler_solve::SolverImpl;
+        fn test_identical_duplicate_records() {
+            use rattler_conda_types::MatchSpec;
+            use rattler_solve::{SolverImpl, SolverTask};
+            for filename in [
+                "duplicate-probe-1.0-0.conda",
+                "duplicate_probe-1.0-py3-none-any.whl",
+            ] {
+                let record = super::duplicate_test_record(filename);
+                let records = vec![record.clone(), record.clone(), record.clone()];
+                let task = SolverTask {
+                    specs: vec![
+                        MatchSpec::from_str(
+                            record.package_record.name.as_normalized(),
+                            ParseStrictness::Strict,
+                        )
+                        .unwrap(),
+                    ],
+                    ..SolverTask::from_iter([&records])
+                };
+                let result = <$T>::default().solve(task).unwrap();
+                assert_eq!(result.records, vec![record]);
+            }
+        }
 
-            let mut records = super::read_repodata(&dummy_channel_json_path());
-            records.push(records[0].clone());
+        #[test]
+        fn test_conflicting_duplicate_records() {
+            use rattler_solve::{SolverImpl, SolverTask};
+            for filename in [
+                "duplicate-probe-1.0-0.conda",
+                "duplicate_probe-1.0-py3-none-any.whl",
+            ] {
+                let original = super::duplicate_test_record(filename);
+                for field in ["dependencies", "checksum", "url", "channel"] {
+                    let mut conflicting = original.clone();
+                    match field {
+                        "dependencies" => conflicting
+                            .package_record
+                            .depends
+                            .push("different-dependency".into()),
+                        "checksum" => {
+                            conflicting.package_record.sha256 = Some(
+                                rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(
+                                    b"different",
+                                ),
+                            )
+                        }
+                        "url" => conflicting.url = "https://other.example/package".parse().unwrap(),
+                        "channel" => conflicting.channel = Some("https://other.example".into()),
+                        _ => unreachable!(),
+                    }
+                    for records in [
+                        vec![original.clone(), conflicting.clone()],
+                        vec![conflicting.clone(), original.clone()],
+                    ] {
+                        let result = <$T>::default().solve(SolverTask::from_iter([&records]));
+                        assert!(
+                            matches!(&result, Err(SolveError::DuplicateRecords(_))),
+                            "expected duplicate conflict for {field}: {result:?}"
+                        );
+                    }
+                }
+            }
+        }
 
-            let task = rattler_solve::SolverTask::from_iter([&records]);
-
-            let result = <$T>::default().solve(task);
-            match result {
-                Err(rattler_solve::SolveError::DuplicateRecords(_)) => {}
-                _ => panic!("expected a DuplicateRecord error"),
+        #[test]
+        fn test_identical_duplicates_preserve_archive_preference() {
+            use rattler_conda_types::MatchSpec;
+            use rattler_solve::{SolverImpl, SolverTask};
+            let conda = super::duplicate_test_record("duplicate-probe-1.0-0.conda");
+            let tar = super::duplicate_test_record("duplicate-probe-1.0-0.tar.bz2");
+            for records in [
+                vec![tar.clone(), conda.clone(), conda.clone()],
+                vec![conda.clone(), tar, conda.clone()],
+            ] {
+                let task = SolverTask {
+                    specs: vec![
+                        MatchSpec::from_str("duplicate-probe", ParseStrictness::Strict).unwrap(),
+                    ],
+                    ..SolverTask::from_iter([&records])
+                };
+                let result = <$T>::default().solve(task).unwrap();
+                assert_eq!(result.records, vec![conda.clone()]);
             }
         }
 
@@ -530,7 +710,7 @@ macro_rules! solver_backend_tests {
                     virtual_packages: vec![GenericVirtualPackage {
                         name: "__cuda".parse().unwrap(),
                         version: Version::from_str("1").unwrap(),
-                        build_string: "0".to_string(),
+                        build_string: "0".parse::<BuildString>().unwrap(),
                     }],
                     ..SimpleSolveTask::default()
                 },
@@ -541,12 +721,14 @@ macro_rules! solver_backend_tests {
                     .records
                     .iter()
                     .format_with("\n", |pkg, f| {
-                        f(&format_args!(
-                            "{}={}={}",
-                            pkg.package_record.name.as_normalized(),
-                            pkg.package_record.version.as_str(),
-                            &pkg.package_record.build
-                        ))
+                        let name = pkg.package_record.name.as_normalized();
+                        let version = pkg.package_record.version.as_str();
+                        let build = &pkg.package_record.build;
+                        if build.is_empty() {
+                            f(&format_args!("{name}={version}"))
+                        } else {
+                            f(&format_args!("{name}={version}={build}"))
+                        }
                     })
                     .to_string(),
                 Err(e) => e.to_string(),
@@ -593,6 +775,36 @@ macro_rules! solver_backend_tests {
         #[test]
         fn test_solver_case_constraints() {
             crate::solver_case_tests::solve_constraints::<$T>();
+        }
+
+        #[test]
+        fn test_missing_timestamps() {
+            crate::timestamp_policy_tests::missing_timestamps::<$T>();
+        }
+
+        #[test]
+        fn test_indexed_timestamp_cutoffs() {
+            crate::timestamp_policy_tests::indexed_timestamp_cutoffs::<$T>();
+        }
+
+        #[test]
+        fn test_exemption_cutoffs() {
+            crate::timestamp_policy_tests::exemption_cutoffs::<$T>();
+        }
+
+        #[test]
+        fn test_timestamp_overrides() {
+            crate::timestamp_policy_tests::timestamp_overrides::<$T>();
+        }
+
+        #[test]
+        fn test_timestamp_archive_fallback() {
+            crate::timestamp_policy_tests::timestamp_archive_fallback::<$T>();
+        }
+
+        #[test]
+        fn test_locked_package_newer_than_cutoff() {
+            crate::timestamp_policy_tests::locked_package_newer_than_cutoff::<$T>();
         }
 
         #[test]
@@ -654,6 +866,41 @@ macro_rules! solver_backend_tests {
         fn test_solve_with_unparsable_dependency() {
             crate::solver_case_tests::solve_with_unparsable_dependency::<$T>();
         }
+
+        #[test]
+        fn test_multichannel_channel_priority() {
+            crate::multichannel_tests::multichannel_channel_priority::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_strict_priority_is_per_package() {
+            crate::multichannel_tests::multichannel_strict_priority_is_per_package::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_after_channel() {
+            crate::multichannel_tests::multichannel_after_channel::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_multiple_multichannels() {
+            crate::multichannel_tests::multichannel_multiple_multichannels::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_members_apart() {
+            crate::multichannel_tests::multichannel_members_apart::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_dependency_from_other_member() {
+            crate::multichannel_tests::multichannel_dependency_from_other_member::<$T>();
+        }
+
+        #[test]
+        fn test_multichannel_ties() {
+            crate::multichannel_tests::multichannel_ties::<$T>();
+        }
     };
 }
 
@@ -661,14 +908,42 @@ macro_rules! solver_backend_tests {
 mod libsolv_c {
     #![allow(unused_imports)] // For some reason windows thinks this is an unused import.
 
+    use std::collections::HashMap;
+
     use rattler_solve::{ChannelPriority, SolveStrategy};
 
     use super::{
-        dummy_channel_json_path, installed_package, solve, solve_real_world, FromStr,
-        GenericVirtualPackage, SimpleSolveTask, SolveError, Version,
+        BuildString, FromStr, GenericVirtualPackage, ParseStrictness, SimpleSolveTask, SolveError,
+        Version, dummy_channel_json_path, installed_package, solve, solve_real_world,
     };
 
     solver_backend_tests!(rattler_solve::libsolv_c::Solver);
+
+    #[test]
+    fn test_root_flags_are_unsupported() {
+        crate::variant_flags_tests::solve_root_flags_are_unsupported::<
+            rattler_solve::libsolv_c::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_dependency_flags_are_unsupported() {
+        crate::variant_flags_tests::solve_dependency_flags_are_unsupported::<
+            rattler_solve::libsolv_c::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_condition_flags_are_unsupported() {
+        crate::variant_flags_tests::solve_condition_flags_are_unsupported::<
+            rattler_solve::libsolv_c::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_additional_packages() {
+        crate::solver_case_tests::solve_additional_packages::<rattler_solve::libsolv_c::Solver>();
+    }
 
     #[test]
     #[cfg(target_family = "unix")]
@@ -686,7 +961,7 @@ mod libsolv_c {
                 &ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap()),
             )
             .unwrap()
-            .platform_url(rattler_conda_types::Platform::Linux64)
+            .platform_url(rattler_conda_types::Subdir::Linux64)
             .to_string(),
             &repo_data,
             None,
@@ -696,6 +971,7 @@ mod libsolv_c {
         let libsolv_repodata = rattler_solve::libsolv_c::RepoData {
             records: repo_data.iter().collect(),
             solv_file: Some(&cached_repo_data),
+            multi_channel: None,
         };
 
         let specs: Vec<MatchSpec> = vec!["foo<4".parse().unwrap()];
@@ -708,11 +984,14 @@ mod libsolv_c {
                 specs,
                 constraints: Vec::new(),
                 pinned_packages: Vec::new(),
+                additional_packages: Vec::new(),
                 timeout: None,
                 channel_priority: ChannelPriority::default(),
                 exclude_newer: None,
                 strategy: SolveStrategy::default(),
                 dependency_overrides: Vec::new(),
+                excluded_candidates: HashMap::default(),
+                cancellation_token: None,
             })
             .unwrap()
             .records;
@@ -739,7 +1018,7 @@ mod libsolv_c {
         assert_eq!("foo", info.package_record.name.as_normalized());
         assert_eq!("linux-64", info.package_record.subdir);
         assert_eq!("3.0.2", info.package_record.version.to_string());
-        assert_eq!("py36h1af98f8_3", info.package_record.build);
+        assert_eq!("py36h1af98f8_3", info.package_record.build.as_str());
         assert_eq!(3, info.package_record.build_number);
         assert_eq!(
             rattler_digest::parse_digest_from_hex::<rattler_digest::Sha256>(
@@ -762,20 +1041,86 @@ mod libsolv_c {
 
 #[cfg(feature = "resolvo")]
 mod resolvo {
+    use std::{collections::HashMap, sync::Arc};
+
     use rattler_conda_types::{
-        package::DistArchiveIdentifier, MatchSpec, PackageRecord, ParseStrictness, RepoDataRecord,
+        MatchSpec, PackageRecord, ParseMatchSpecOptions, ParseStrictness, RepoDataRecord,
         VersionWithSource,
+        package::{BuildString, DistArchiveIdentifier},
     };
+    use rattler_repodata_gateway::sparse::{PackageFormatSelection, SparseRepoData};
     use rattler_solve::{SolveStrategy, SolverImpl, SolverTask};
     use url::Url;
 
     use super::dummy_channel_with_optional_dependencies_json_path;
     use super::{
-        dummy_channel_json_path, installed_package, solve, solve_real_world, FromStr,
-        GenericVirtualPackage, SimpleSolveTask, SolveError, Version,
+        FromStr, GenericVirtualPackage, PackageBuilder, SimpleSolveTask, SolveError, Version,
+        dummy_channel_json_path, installed_package, solve, solve_real_world,
     };
 
     solver_backend_tests!(rattler_solve::resolvo::Solver);
+
+    #[test]
+    fn test_multichannel_channel_specific_specs() {
+        crate::multichannel_tests::multichannel_channel_specific_specs::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    /// Not part of `solver_backend_tests!` because libsolv does not support
+    /// version-first channel priority.
+    #[test]
+    fn test_multichannel_version_first_ties() {
+        crate::multichannel_tests::multichannel_version_first_ties::<rattler_solve::resolvo::Solver>(
+        );
+    }
+
+    /// When a single node in the conflict merges many versions, the version list
+    /// is abbreviated with an ellipsis instead of printing every version.
+    #[test]
+    fn test_unsat_merged_versions_are_abbreviated() {
+        // Eight versions of `foo`, all depending on a `bar` that does not exist.
+        // They merge into a single node in the conflict graph.
+        let repo_data: Vec<RepoDataRecord> = (1..=8)
+            .map(|major| {
+                let version = format!("{major}.0");
+                let mut record = PackageBuilder::new("foo")
+                    .version(&version)
+                    .depends(["bar ==1.0"])
+                    .build();
+                // Give each build a unique identifier so they are not deduplicated.
+                record.identifier.identifier.version = version;
+                record.identifier.identifier.build_string = format!("h{major}_0");
+                record
+            })
+            .collect();
+
+        let task = SolverTask {
+            specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+            ..SolverTask::from_iter([&repo_data])
+        };
+
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @r###"
+        Cannot solve the request because of: foo * cannot be installed because there are no viable options:
+        └─ foo 1.0 | 2.0 | ... | 8.0 would require
+           └─ bar ==1.0, for which no candidates were found.
+        "###);
+    }
+
+    #[test]
+    fn test_flags_select_matching_variant() {
+        crate::variant_flags_tests::solve_flags_select_matching_variant::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_dependency_flags_select_matching_variant() {
+        crate::variant_flags_tests::solve_dependency_flags_select_matching_variant::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
 
     #[test]
     fn test_solve_locked() {
@@ -799,6 +1144,242 @@ mod resolvo {
         insta::assert_snapshot!(result.unwrap_err());
     }
 
+    /// Excluding the candidate the solver would otherwise pick makes it fall
+    /// back to the next one instead of failing.
+    ///
+    /// The dummy channel carries the preferred version as both `.conda` and
+    /// `.tar.bz2`. Excluding the `.conda` must surface the same-version
+    /// `.tar.bz2` rather than downgrade: archive dedup may not throw away a
+    /// record whose preferred twin the caller ruled out.
+    #[test]
+    fn test_excluded_candidate_falls_back_to_next() {
+        let preferred = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap()
+        .records
+        .into_iter()
+        .find(|record| record.package_record.name.as_normalized() == "bors")
+        .expect("the solve should contain bors");
+
+        let result = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                excluded_candidates: HashMap::from([(
+                    preferred.url.clone(),
+                    "not available locally".into(),
+                )]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap();
+
+        let chosen = result
+            .records
+            .iter()
+            .find(|record| record.package_record.name.as_normalized() == "bors")
+            .expect("the solve should still contain bors");
+
+        assert_ne!(chosen.url, preferred.url);
+        assert_eq!(
+            chosen.package_record.version, preferred.package_record.version,
+            "the same-version .tar.bz2 should be picked instead of a downgrade"
+        );
+        assert!(
+            chosen.url.as_str().ends_with(".tar.bz2"),
+            "expected the .tar.bz2 twin, got {}",
+            chosen.url
+        );
+    }
+
+    /// When an exclusion is what makes a solve impossible, the reason the
+    /// caller gave is part of the error.
+    #[test]
+    fn test_excluded_candidate_reason_is_reported() {
+        let preferred = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap()
+        .records
+        .into_iter()
+        .find(|record| record.package_record.name.as_normalized() == "bors")
+        .expect("the solve should contain bors");
+
+        // Ask for exactly the version that was just excluded, so no other
+        // candidate can satisfy the request. The version exists as both
+        // `.conda` and `.tar.bz2`, and both have to be ruled out or the
+        // other format satisfies the spec.
+        let spec = format!("bors =={}", preferred.package_record.version);
+        let reason: Arc<str> = "not available locally".into();
+        let tarball_url =
+            Url::parse(&preferred.url.as_str().replace(".conda", ".tar.bz2")).unwrap();
+        let err = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &[&spec],
+                excluded_candidates: HashMap::from([
+                    (preferred.url.clone(), Arc::clone(&reason)),
+                    (tarball_url, reason),
+                ]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .expect_err("every candidate of the requested version was excluded");
+
+        assert!(
+            err.to_string().contains("not available locally"),
+            "the exclusion reason should be reported, got: {err}"
+        );
+    }
+
+    /// An excluded record must stay excluded even when the caller also passes
+    /// it as a locked (favored) package.
+    ///
+    /// Favored records are interned as their own solvables, so an exclusion
+    /// applied only to the repodata pass would miss them - and favoring means
+    /// the solver *prefers* them, so the excluded record would win.
+    #[test]
+    fn test_excluded_candidate_is_not_resurrected_by_favoring() {
+        let preferred = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap()
+        .records
+        .into_iter()
+        .find(|record| record.package_record.name.as_normalized() == "bors")
+        .expect("the solve should contain bors");
+
+        let result = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                // The same record the caller favors is also excluded.
+                installed_packages: vec![preferred.clone()],
+                excluded_candidates: HashMap::from([(
+                    preferred.url.clone(),
+                    "not available locally".into(),
+                )]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap();
+
+        let chosen = result
+            .records
+            .iter()
+            .find(|record| record.package_record.name.as_normalized() == "bors")
+            .expect("the solve should still contain bors");
+
+        assert_ne!(
+            chosen.url, preferred.url,
+            "an excluded record must not be selected just because it was favored"
+        );
+    }
+
+    /// A pinned record that is also excluded makes the solve unsatisfiable
+    /// when the package is needed.
+    ///
+    /// The pin says "only this one", the exclusion says "not this one".
+    /// Dropping either constraint silently would let the solver pick a
+    /// different version of a package the caller pinned on purpose.
+    #[test]
+    fn test_excluded_candidate_keeps_its_pin() {
+        let pinned = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap()
+        .records
+        .into_iter()
+        .find(|record| record.package_record.name.as_normalized() == "bors")
+        .expect("the solve should contain bors");
+
+        let err = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                pinned_packages: vec![pinned.clone()],
+                excluded_candidates: HashMap::from([(
+                    pinned.url.clone(),
+                    "not available locally".into(),
+                )]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .expect_err("the pinned candidate is excluded, no other may be picked");
+
+        assert!(
+            err.to_string().contains("not available locally"),
+            "the exclusion reason should be reported, got: {err}"
+        );
+    }
+
+    /// A pinned record that is excluded but not needed by any spec does not
+    /// poison the solve.
+    #[test]
+    fn test_excluded_pin_of_an_unrequested_package_is_harmless() {
+        let pinned = installed_package("conda-forge", "linux-64", "bors", "1.0", "bla_1", 1);
+
+        let result = solve::<rattler_solve::resolvo::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["foo"],
+                pinned_packages: vec![pinned.clone()],
+                excluded_candidates: HashMap::from([(
+                    pinned.url.clone(),
+                    "not available locally".into(),
+                )]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .unwrap();
+
+        assert!(
+            result
+                .records
+                .iter()
+                .all(|record| record.package_record.name.as_normalized() != "bors"),
+            "the excluded pinned package should simply not be part of the solution"
+        );
+    }
+
+    /// The `libsolv_c` backend cannot honour exclusions, so it must refuse the
+    /// task rather than quietly solve without them.
+    #[cfg(feature = "libsolv_c")]
+    #[test]
+    fn test_excluded_candidates_unsupported_by_libsolv_c() {
+        let err = solve::<rattler_solve::libsolv_c::Solver>(
+            &[dummy_channel_json_path()],
+            SimpleSolveTask {
+                specs: &["bors"],
+                excluded_candidates: HashMap::from([(
+                    Url::parse("https://example.com/noarch/bors-2.1-bla_1.tar.bz2").unwrap(),
+                    "not available locally".into(),
+                )]),
+                ..SimpleSolveTask::default()
+            },
+        )
+        .expect_err("libsolv_c should reject excluded candidates");
+
+        assert!(matches!(err, SolveError::UnsupportedOperations(_)), "{err}");
+    }
+
     #[test]
     fn test_issue_717() {
         let result = solve::<rattler_solve::resolvo::Solver>(
@@ -815,7 +1396,7 @@ mod resolvo {
 
     #[test]
     fn test_exclude_newer_error() {
-        let date = "2021-12-12T12:12:12Z".parse::<DateTime<Utc>>().unwrap();
+        let date = "2021-12-12T12:12:12Z".parse::<Timestamp>().unwrap();
 
         let result = solve::<rattler_solve::resolvo::Solver>(
             &[dummy_channel_json_path()],
@@ -847,7 +1428,7 @@ mod resolvo {
             // package direct_url: Some(url.clone()),
             "_libgcc_mutex".parse().unwrap(),
             VersionWithSource::from_str("0.1").unwrap(),
-            "0".to_string(),
+            "0".parse::<BuildString>().unwrap(),
         );
         let repo_data: Vec<RepoDataRecord> = vec![RepoDataRecord {
             package_record: package_record.clone(),
@@ -907,6 +1488,27 @@ mod resolvo {
         assert!(matches!(solve_error, SolveError::Unsolvable(_)));
     }
 
+    /// Verifies that a [`CancellationToken`] that is already cancelled causes
+    /// the solver to return [`SolveError::Cancelled`] immediately.
+    #[test]
+    fn test_cancellation_token_pre_cancelled() {
+        use rattler_solve::CancellationToken;
+
+        let cancellation_token = CancellationToken::new();
+        cancellation_token.cancel();
+
+        let specs: Vec<MatchSpec> = vec!["foo".parse().unwrap()];
+
+        let task = SolverTask {
+            specs,
+            cancellation_token: Some(cancellation_token),
+            ..SolverTask::from_iter([&[] as &[RepoDataRecord]])
+        };
+
+        let solve_error = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        assert!(matches!(solve_error, SolveError::Cancelled));
+    }
+
     #[test]
     fn test_panic_on_constraint() {
         let result = solve::<rattler_solve::resolvo::Solver>(
@@ -947,7 +1549,7 @@ mod resolvo {
         │  └─ conflicting-extras[extra1]
         ├─ conflicting-extras[extra2] can be installed with any of the following options:
         │  └─ conflicting-extras[extra2]
-        └─ conflicting-extras * cannot be installed because there are no viable options:
+        └─ conflicting-extras [extras=[extra1, extra2]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
               ├─ bar >=2, which can be installed with any of the following options:
               │  └─ bar 2
@@ -974,11 +1576,69 @@ mod resolvo {
         │  └─ conflicting-extras[extra1]
         ├─ bar >=2 can be installed with any of the following options:
         │  └─ bar 2
-        └─ conflicting-extras * cannot be installed because there are no viable options:
+        └─ conflicting-extras [extras=[extra1]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
               └─ bar <2, which cannot be installed because there are no viable options:
                  └─ bar 1, which conflicts with the versions reported above.
         "###);
+    }
+
+    #[test]
+    fn test_sparse_repodata_loads_extra_dependencies() {
+        let repo_data =
+            super::read_sparse_repodata(&dummy_channel_with_optional_dependencies_json_path());
+
+        for (spec, expected) in [
+            ("bar <2", "bar 1"),
+            ("foo[extras=[with-bar]]", "bar 1, foo 1"),
+        ] {
+            let spec =
+                MatchSpec::from_str(spec, ParseMatchSpecOptions::lenient().with_extras(true))
+                    .unwrap();
+            let package_names = spec.name.as_exact().cloned().into_iter();
+            let records = SparseRepoData::load_records_recursive(
+                [&repo_data],
+                package_names,
+                None,
+                PackageFormatSelection::default(),
+            )
+            .unwrap();
+            let result = rattler_solve::resolvo::Solver
+                .solve(SolverTask {
+                    specs: vec![spec],
+                    ..SolverTask::from_iter(&records)
+                })
+                .unwrap();
+            let mut packages = result
+                .records
+                .iter()
+                .map(|record| {
+                    format!(
+                        "{} {}",
+                        record.package_record.name.as_normalized(),
+                        record.package_record.version
+                    )
+                })
+                .collect::<Vec<_>>();
+            packages.sort();
+            assert_eq!(packages.join(", "), expected);
+        }
+    }
+
+    // Candidate ordering tests (resolvo-specific)
+
+    #[test]
+    fn test_prefers_build_with_highest_dependency() {
+        crate::sorting_tests::solve_prefers_build_with_highest_dependency::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_prefers_build_with_highest_dependency_with_bare_requirement() {
+        crate::sorting_tests::solve_prefers_build_with_highest_dependency_with_bare_requirement::<
+            rattler_solve::resolvo::Solver,
+        >();
     }
 
     // Strategy tests (resolvo-specific)
@@ -1020,6 +1680,20 @@ mod resolvo {
             rattler_solve::resolvo::Solver,
         >();
     }
+
+    #[test]
+    fn test_additional_packages() {
+        crate::solver_case_tests::solve_additional_packages::<rattler_solve::resolvo::Solver>();
+    }
+
+    /// Not part of `solver_backend_tests!` because libsolv does not support
+    /// version-first channel priority.
+    #[test]
+    fn test_additional_packages_version_first() {
+        crate::solver_case_tests::solve_additional_packages_version_first::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
 }
 
 #[derive(Default)]
@@ -1031,6 +1705,7 @@ struct SimpleSolveTask<'a> {
     virtual_packages: Vec<GenericVirtualPackage>,
     exclude_newer: Option<ExcludeNewer>,
     strategy: SolveStrategy,
+    excluded_candidates: HashMap<Url, Arc<str>>,
 }
 
 fn solve<T: SolverImpl + Default>(
@@ -1046,11 +1721,7 @@ fn solve<T: SolverImpl + Default>(
         .specs
         .iter()
         .map(|m| {
-            MatchSpec::from_str(
-                m,
-                ParseMatchSpecOptions::lenient().with_experimental_extras(true),
-            )
-            .unwrap()
+            MatchSpec::from_str(m, ParseMatchSpecOptions::lenient().with_extras(true)).unwrap()
         })
         .collect();
 
@@ -1058,22 +1729,19 @@ fn solve<T: SolverImpl + Default>(
         .constraints
         .into_iter()
         .map(|m| {
-            MatchSpec::from_str(
-                m,
-                ParseMatchSpecOptions::lenient().with_experimental_extras(true),
-            )
-            .unwrap()
+            MatchSpec::from_str(m, ParseMatchSpecOptions::lenient().with_extras(true)).unwrap()
         })
         .collect();
 
     let task = SolverTask {
-        locked_packages: task.installed_packages,
+        locked_packages: task.installed_packages.iter().collect(),
         virtual_packages: task.virtual_packages,
         specs,
         constraints,
-        pinned_packages: task.pinned_packages,
+        pinned_packages: task.pinned_packages.iter().collect(),
         exclude_newer: task.exclude_newer.clone(),
         strategy: task.strategy,
+        excluded_candidates: task.excluded_candidates,
         ..SolverTask::from_iter(&repo_data)
     };
 
@@ -1114,12 +1782,14 @@ fn compare_solve(task: CompareTask<'_>) {
         let mut pkgs = records
             .into_iter()
             .map(|pkg| {
-                format!(
-                    "{} {} {}",
-                    pkg.package_record.name.as_normalized(),
-                    pkg.package_record.version,
-                    pkg.package_record.build
-                )
+                let name = pkg.package_record.name.as_normalized();
+                let version = &pkg.package_record.version;
+                let build = &pkg.package_record.build;
+                if build.is_empty() {
+                    format!("{name} {version}")
+                } else {
+                    format!("{name} {version} {build}")
+                }
             })
             .collect::<Vec<_>>();
 
@@ -1352,6 +2022,166 @@ fn channel_priority_disabled() {
         repodata,
         ChannelPriority::Disabled,
     );
+}
+
+fn version_tie_channels() -> (Vec<RepoDataRecord>, Vec<RepoDataRecord>) {
+    // Both channels carry foo 1.0, the lower-priority channel with a higher
+    // build number.
+    let channel_a = vec![
+        PackageBuilder::new("foo")
+            .version("1.0")
+            .build_string("0")
+            .build_number(0)
+            .channel("channel-a")
+            .build(),
+    ];
+    let channel_b = vec![
+        PackageBuilder::new("foo")
+            .version("1.0")
+            .build_string("3")
+            .build_number(3)
+            .channel("channel-b")
+            .build(),
+    ];
+    (channel_a, channel_b)
+}
+
+/// - Disabled channel priority doesn't consult the channel, so the version tie
+/// goes to the higher build number from the lower-priority channel.
+/// - Version-first channel priority breaks the tie by the channel order before
+/// the build number, matching conda's sort order for disabled channel
+/// priority. A higher version wins under both modes regardless of the channel
+/// order.
+#[rstest]
+#[case::disabled(ChannelPriority::Disabled, "channel-b")]
+#[case::version_first(ChannelPriority::VersionFirst, "channel-a")]
+fn channel_priority_version_tie(
+    #[case] channel_priority: ChannelPriority,
+    #[case] tie_winner: &str,
+) {
+    let (channel_a, channel_b) = version_tie_channels();
+
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority,
+        ..SolverTask::from_iter([&channel_a, &channel_b])
+    };
+    let records = rattler_solve::resolvo::Solver.solve(task).unwrap().records;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].channel.as_deref(), Some(tie_winner));
+
+    let channel_b_newer = vec![
+        PackageBuilder::new("foo")
+            .version("2.0")
+            .channel("channel-b")
+            .build(),
+    ];
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority,
+        ..SolverTask::from_iter([&channel_a, &channel_b_newer])
+    };
+    let records = rattler_solve::resolvo::Solver.solve(task).unwrap().records;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].channel.as_deref(), Some("channel-b"));
+}
+
+#[cfg(feature = "libsolv_c")]
+#[test]
+fn channel_priority_version_first_unsupported_by_libsolv() {
+    let (channel_a, channel_b) = version_tie_channels();
+
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority: ChannelPriority::VersionFirst,
+        ..SolverTask::from_iter([&channel_a, &channel_b])
+    };
+    let result = rattler_solve::libsolv_c::Solver.solve(task);
+    assert!(matches!(
+        result,
+        Err(rattler_solve::SolveError::UnsupportedOperations(_))
+    ));
+}
+
+fn execute_dependency_driven_fall_back_test<AbstractSolver: SolverImpl + Default>() {
+    let channel_a = vec![
+        PackageBuilder::new("pandas")
+            .version("1.0")
+            .channel("channel-a")
+            .depends(["numpy"])
+            .build(),
+    ];
+    let channel_b = vec![
+        PackageBuilder::new("pandas")
+            .version("2.0")
+            .channel("channel-b")
+            .depends(["numpy"])
+            .build(),
+        PackageBuilder::new("numpy")
+            .version("1.0")
+            .channel("channel-b")
+            .build(),
+    ];
+    let channel_c = vec![
+        PackageBuilder::new("numpy")
+            .version("3.0")
+            .channel("channel-c")
+            .build(),
+    ];
+
+    // Solving the dependencies with Flexible channel priority: we verify that
+    // numpy is taken from the second channel as it has higher priority
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("pandas", ParseStrictness::Lenient).unwrap()],
+        channel_priority: ChannelPriority::Flexible,
+        ..SolverTask::from_iter([&channel_a, &channel_b, &channel_c])
+    };
+
+    let records = AbstractSolver::default()
+        .solve(task)
+        .expect("flexible priority should solve the given environment")
+        .records;
+
+    let pandas = records
+        .iter()
+        .find(|r| r.package_record.name.as_normalized() == "pandas")
+        .expect("pandas should be in the solution");
+    let numpy = records
+        .iter()
+        .find(|r| r.package_record.name.as_normalized() == "numpy")
+        .expect("numpy should be in the solution");
+
+    assert_eq!(pandas.channel.as_deref(), Some("channel-a"));
+    assert_eq!(pandas.package_record.version.to_string(), "1.0");
+    assert_eq!(numpy.channel.as_deref(), Some("channel-b"));
+    assert_eq!(numpy.package_record.version.to_string(), "1.0");
+
+    // Solving the dependencies with Disabled channel priority: we verify that
+    // both packages are solved with the highest versions
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("pandas", ParseStrictness::Lenient).unwrap()],
+        channel_priority: ChannelPriority::Disabled,
+        ..SolverTask::from_iter([&channel_a, &channel_b, &channel_c])
+    };
+
+    let records = AbstractSolver::default()
+        .solve(task)
+        .expect("disabled priority should solve the given environment")
+        .records;
+
+    let pandas = records
+        .iter()
+        .find(|r| r.package_record.name.as_normalized() == "pandas")
+        .expect("pandas should be in the solution");
+    let numpy = records
+        .iter()
+        .find(|r| r.package_record.name.as_normalized() == "numpy")
+        .expect("numpy should be in the solution");
+
+    assert_eq!(pandas.channel.as_deref(), Some("channel-b"));
+    assert_eq!(pandas.package_record.version.to_string(), "2.0");
+    assert_eq!(numpy.channel.as_deref(), Some("channel-c"));
+    assert_eq!(numpy.package_record.version.to_string(), "3.0");
 }
 
 #[cfg(feature = "libsolv_c")]

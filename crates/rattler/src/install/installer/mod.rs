@@ -13,7 +13,7 @@ use std::{
 };
 
 pub use error::InstallerError;
-use futures::{stream::FuturesUnordered, FutureExt, StreamExt, TryFutureExt};
+use futures::{FutureExt, StreamExt, TryFutureExt, stream::FuturesUnordered};
 #[cfg(feature = "indicatif")]
 pub use indicatif::{
     DefaultProgressFormatter, IndicatifReporter, IndicatifReporterBuilder, Placement,
@@ -22,18 +22,19 @@ pub use indicatif::{
 use itertools::Itertools;
 use rattler_cache::package_cache::{CacheMetadata, CacheReporter};
 use rattler_conda_types::{
-    prefix_record::Link, MatchSpec, PackageName, PackageNameMatcher, Platform, PrefixRecord,
-    RepoDataRecord,
+    MatchSpec, PackageName, PackageNameMatcher, PackageRecord, PrefixRecord, RepoDataRecord,
+    Subdir, package::DistArchiveType, prefix_record::Link, utils::ensure_safe_path_component,
 };
-use rattler_networking::{retry_policies::default_retry_policy, LazyClient};
+use rattler_networking::{LazyClient, retry_policies::default_retry_policy};
+use rattler_redaction::strip_url_for_serialization;
 use rayon::prelude::*;
 pub use reporter::Reporter;
 use simple_spawn_blocking::tokio::run_blocking_task;
 use tokio::{sync::Semaphore, task::JoinError};
 
 use super::{
-    unlink_package, AppleCodeSignBehavior, ExternalSymlinkPolicy, InstallDriver, InstallOptions,
-    Prefix, Transaction,
+    AppleCodeSignBehavior, ExternalSymlinkPolicy, InstallDriver, InstallOptions, Prefix,
+    Transaction, unlink_package,
 };
 use crate::{
     default_cache_dir,
@@ -61,6 +62,17 @@ pub struct LinkOptions {
     pub allow_ref_links: Option<bool>,
 }
 
+#[cfg(feature = "rattler_config")]
+impl From<&rattler_config::config::CommonConfig> for LinkOptions {
+    fn from(config: &rattler_config::config::CommonConfig) -> Self {
+        Self {
+            allow_symbolic_links: config.allow_symbolic_links,
+            allow_hard_links: config.allow_hard_links,
+            allow_ref_links: config.allow_ref_links,
+        }
+    }
+}
+
 /// An installer that can install packages into a prefix.
 #[derive(Default)]
 pub struct Installer {
@@ -69,8 +81,9 @@ pub struct Installer {
     downloader: Option<LazyClient>,
     execute_link_scripts: bool,
     io_semaphore: Option<Arc<Semaphore>>,
+    concurrent_requests_semaphore: Option<Arc<Semaphore>>,
     reporter: Option<Arc<dyn Reporter>>,
-    target_platform: Option<Platform>,
+    target_platform: Option<Subdir>,
     apple_code_sign_behavior: AppleCodeSignBehavior,
     alternative_target_prefix: Option<PathBuf>,
     reinstall_packages: Option<HashSet<PackageName>>,
@@ -78,6 +91,8 @@ pub struct Installer {
     requested_specs: Option<Vec<MatchSpec>>,
     link_options: LinkOptions,
     external_symlink_policy: ExternalSymlinkPolicy,
+    #[cfg(feature = "sigstore")]
+    attestation_policy: Arc<rattler_sigstore::VerificationPolicy>,
 }
 
 #[derive(Debug)]
@@ -142,6 +157,75 @@ impl Installer {
     /// modifies an existing instance.
     pub fn set_io_concurrency_semaphore(&mut self, limit: usize) -> &mut Self {
         self.io_semaphore = Some(Arc::new(Semaphore::new(limit)));
+        self
+    }
+
+    /// Sets a limit on the number of concurrent package downloads and extractions.
+    /// Attestation verification shares this limit, including trusted-root retrieval.
+    /// This avoids overwhelming a server or saturating the network.
+    #[must_use]
+    pub fn with_max_concurrent_requests(self, limit: usize) -> Self {
+        Self {
+            concurrent_requests_semaphore: Some(Arc::new(Semaphore::new(limit))),
+            ..self
+        }
+    }
+
+    /// Sets a limit on the number of concurrent package downloads and extractions.
+    ///
+    /// This function is similar to [`Self::with_max_concurrent_requests`],
+    /// but modifies an existing instance.
+    pub fn set_max_concurrent_requests(&mut self, limit: usize) -> &mut Self {
+        self.concurrent_requests_semaphore = Some(Arc::new(Semaphore::new(limit)));
+        self
+    }
+
+    /// Sets a semaphore that limits concurrent package downloads and extractions.
+    /// Attestation verification shares this semaphore.
+    #[must_use]
+    pub fn with_concurrent_requests_semaphore(self, semaphore: Arc<Semaphore>) -> Self {
+        Self {
+            concurrent_requests_semaphore: Some(semaphore),
+            ..self
+        }
+    }
+
+    /// Sets a semaphore that limits concurrent package downloads and extractions.
+    ///
+    /// This function is similar to [`Self::with_concurrent_requests_semaphore`],
+    /// but modifies an existing instance.
+    pub fn set_concurrent_requests_semaphore(&mut self, semaphore: Arc<Semaphore>) -> &mut Self {
+        self.concurrent_requests_semaphore = Some(semaphore);
+        self
+    }
+
+    /// Apply the shared rattler configuration (see [`rattler_config`]) to
+    /// this installer: the link options are derived from the
+    /// `allow-*-links` keys, the maximum number of concurrent requests from
+    /// `concurrency.downloads`, and link-script execution from
+    /// `run-post-link-scripts`.
+    ///
+    /// Accepts a [`rattler_config::config::CommonConfig`]; a
+    /// `&ConfigBase<T>` of any extension coerces into it.
+    #[cfg(feature = "rattler_config")]
+    #[must_use]
+    pub fn with_config(mut self, config: &rattler_config::config::CommonConfig) -> Self {
+        self.set_config(config);
+        self
+    }
+
+    /// Apply the shared rattler configuration to this installer. See
+    /// [`Installer::with_config`].
+    #[cfg(feature = "rattler_config")]
+    pub fn set_config(&mut self, config: &rattler_config::config::CommonConfig) -> &mut Self {
+        self.set_link_options(LinkOptions::from(config));
+        self.set_max_concurrent_requests(config.concurrency.downloads);
+        if let Some(run_post_link_scripts) = &config.run_post_link_scripts {
+            self.set_execute_link_scripts(matches!(
+                run_post_link_scripts,
+                rattler_config::config::run_post_link_scripts::RunPostLinkScripts::Insecure
+            ));
+        }
         self
     }
 
@@ -284,7 +368,7 @@ impl Installer {
     /// Sets the target platform of the installation. If not specifically set
     /// this will default to the current platform.
     #[must_use]
-    pub fn with_target_platform(self, target_platform: Platform) -> Self {
+    pub fn with_target_platform(self, target_platform: Subdir) -> Self {
         Self {
             target_platform: Some(target_platform),
             ..self
@@ -296,7 +380,7 @@ impl Installer {
     ///
     /// This function is similar to [`Self::with_target_platform`], but modifies
     /// an existing instance.
-    pub fn set_target_platform(&mut self, target_platform: Platform) -> &mut Self {
+    pub fn set_target_platform(&mut self, target_platform: Subdir) -> &mut Self {
         self.target_platform = Some(target_platform);
         self
     }
@@ -320,6 +404,33 @@ impl Installer {
         behavior: AppleCodeSignBehavior,
     ) -> &mut Self {
         self.apple_code_sign_behavior = behavior;
+        self
+    }
+
+    /// Sets an alternative prefix to use when patching hardcoded paths in
+    /// installed files.
+    ///
+    /// When files are linked into the target directory, hardcoded paths in
+    /// those files are "patched" by replacing the placeholder prefix with the
+    /// full path of the target directory. In exceptional cases you might want
+    /// to patch in a different prefix than the directory that is actually being
+    /// installed to. When set, this prefix is used instead of the target
+    /// directory.
+    #[must_use]
+    pub fn with_alternative_target_prefix(self, prefix: impl Into<PathBuf>) -> Self {
+        Self {
+            alternative_target_prefix: Some(prefix.into()),
+            ..self
+        }
+    }
+
+    /// Sets an alternative prefix to use when patching hardcoded paths in
+    /// installed files.
+    ///
+    /// This function is similar to [`Self::with_alternative_target_prefix`],
+    /// but modifies an existing instance.
+    pub fn set_alternative_target_prefix(&mut self, prefix: impl Into<PathBuf>) -> &mut Self {
+        self.alternative_target_prefix = Some(prefix.into());
         self
     }
 
@@ -358,6 +469,49 @@ impl Installer {
     /// but modifies an existing instance.
     pub fn set_external_symlink_policy(&mut self, policy: ExternalSymlinkPolicy) -> &mut Self {
         self.external_symlink_policy = policy;
+        self
+    }
+
+    /// Sets the policy for verifying the Sigstore attestations of packages
+    /// installed or relinked by the transaction.
+    ///
+    /// Attestations are discovered through the `attestations_sha256` field of
+    /// the package records, fetched from the channel and verified against the
+    /// package `sha256`. All affected records are verified before the
+    /// transaction updates package metadata, runs pre-unlink actions, removes
+    /// packages, or links packages. With
+    /// [`rattler_sigstore::VerificationPolicy::Require`], a package whose
+    /// attestations do not verify fails the installation with
+    /// [`InstallerError::AttestationRejected`] before those changes begin.
+    /// With [`rattler_sigstore::VerificationPolicy::Warn`], problems are
+    /// logged and the transaction continues.
+    ///
+    /// Unchanged packages and packages that are only removed are not verified.
+    /// This preflight guarantee is specific to attestation verification; other
+    /// installation failures can still occur after the transaction starts
+    /// modifying the prefix.
+    ///
+    /// Defaults to [`rattler_sigstore::VerificationPolicy::Disabled`].
+    #[cfg(feature = "sigstore")]
+    #[must_use]
+    pub fn with_attestation_policy(self, policy: rattler_sigstore::VerificationPolicy) -> Self {
+        Self {
+            attestation_policy: Arc::new(policy),
+            ..self
+        }
+    }
+
+    /// Sets the policy for verifying the Sigstore attestations of the packages
+    /// that are installed.
+    ///
+    /// This function is similar to [`Self::with_attestation_policy`], but
+    /// modifies an existing instance.
+    #[cfg(feature = "sigstore")]
+    pub fn set_attestation_policy(
+        &mut self,
+        policy: rattler_sigstore::VerificationPolicy,
+    ) -> &mut Self {
+        self.attestation_policy = Arc::new(policy);
         self
     }
 
@@ -415,7 +569,10 @@ impl Installer {
         };
 
         // Construct a transaction from the current and desired situation.
-        let target_platform = self.target_platform.unwrap_or_else(Platform::current);
+        let target_platform = self
+            .target_platform
+            .or_else(Subdir::current)
+            .ok_or(InstallerError::UnknownHostPlatform)?;
         let desired_records: Vec<_> = records.into_iter().collect();
         let mut transaction = Transaction::from_current_and_desired(
             installed.iter(),
@@ -449,9 +606,15 @@ impl Installer {
 
         let transaction = transaction.to_owned();
 
+        // Reject packages whose name/build could escape the prefix once written
+        // to disk, before attempting any installation (GHSA-h672-p7h7-97v9).
+        for record in transaction.installed_packages() {
+            ensure_record_path_safe(&record.package_record)?;
+        }
+
         // Validate that if the target platform is NoArch, all packages to be installed
         // must also be noarch (subdir == "noarch")
-        if target_platform == Platform::NoArch {
+        if target_platform == Subdir::NoArch {
             let non_noarch_packages: Vec<String> = transaction
                 .installed_packages()
                 .filter(|record| record.package_record.subdir != "noarch")
@@ -472,6 +635,25 @@ impl Installer {
                 ));
             }
         }
+
+        let downloader = self.downloader.unwrap_or_default();
+        let io_semaphore = self
+            .io_semaphore
+            .unwrap_or_else(|| Arc::new(Semaphore::new(100)));
+
+        // Verify the complete set before any transaction operation can mutate
+        // installed package metadata or files. This prevents one rejected
+        // package from leaving a replacement or multi-package transaction
+        // partially applied.
+        #[cfg(feature = "sigstore")]
+        verify_transaction_attestations(
+            transaction.installed_packages(),
+            &self.attestation_policy,
+            &downloader,
+            &io_semaphore,
+            self.concurrent_requests_semaphore.as_deref(),
+        )
+        .await?;
 
         // Create a mapping from package names to requested specs
         let spec_mapping = self
@@ -503,7 +685,6 @@ impl Installer {
             .into_prefix_record(&prefix)
             .map_err(InstallerError::FailedToDetectInstalledPackages)?;
 
-        let downloader = self.downloader.unwrap_or_default();
         let package_cache = self.package_cache.unwrap_or_else(|| {
             PackageCache::new(
                 default_cache_dir()
@@ -519,12 +700,14 @@ impl Installer {
             .await
             .map_err(InstallerError::FailedToAcquireCacheLock)?;
 
+        // Semaphore that limits concurrent package downloads and extractions. The permit
+        // is held for the duration of both. When None, concurrency is unlimited.
+        let concurrent_requests_semaphore = self.concurrent_requests_semaphore;
+
         // Construct a driver.
         let driver = InstallDriver::builder()
             .execute_link_scripts(self.execute_link_scripts)
-            .with_io_concurrency_semaphore(
-                self.io_semaphore.unwrap_or(Arc::new(Semaphore::new(100))),
-            )
+            .with_io_concurrency_semaphore(io_semaphore)
             .with_prefix_records(
                 transaction
                     .unchanged_packages()
@@ -610,12 +793,13 @@ impl Installer {
             let base_install_options = &base_install_options;
             let driver = &driver;
             let prefix = &prefix;
+            let concurrent_requests_semaphore = &concurrent_requests_semaphore;
             let spec_mapping_ref = spec_mapping.clone();
             let operation_future = async move {
-                if let Some(reporter) = &reporter {
-                    if operation.record_to_remove().is_none() {
-                        reporter.on_transaction_operation_start(operation_idx);
-                    }
+                if let Some(reporter) = &reporter
+                    && operation.record_to_remove().is_none()
+                {
+                    reporter.on_transaction_operation_start(operation_idx);
                 }
 
                 // Start populating the cache with the package if it's not already there.
@@ -624,18 +808,21 @@ impl Installer {
                     let downloader = downloader.clone();
                     let reporter = reporter.clone();
                     let package_cache = package_cache.clone();
+                    let concurrent_requests_semaphore = concurrent_requests_semaphore.clone();
                     tokio::spawn(async move {
                         let populate_cache_report = reporter.clone().map(|r| {
                             let cache_index = r.on_populate_cache_start(operation_idx, &record);
                             (r, cache_index)
                         });
-                        let cache_metadata = populate_cache(
+                        let populate_cache = populate_cache(
                             &record,
-                            downloader,
+                            downloader.clone(),
                             &package_cache,
                             populate_cache_report.clone(),
-                        )
-                        .await?;
+                            concurrent_requests_semaphore,
+                        );
+
+                        let cache_metadata = populate_cache.await?;
                         if let Some((reporter, index)) = populate_cache_report {
                             reporter.on_populate_cache_complete(index);
                         }
@@ -684,10 +871,10 @@ impl Installer {
                         reporter.on_link_complete(index);
                     }
                 }
-                if let Some(reporter) = &reporter {
-                    if operation.record_to_install().is_some() {
-                        reporter.on_transaction_operation_complete(operation_idx);
-                    }
+                if let Some(reporter) = &reporter
+                    && operation.record_to_install().is_some()
+                {
+                    reporter.on_transaction_operation_complete(operation_idx);
                 }
 
                 Ok::<_, InstallerError>(())
@@ -743,7 +930,15 @@ async fn link_package(
     driver: &InstallDriver,
     requested_specs: Vec<String>,
 ) -> Result<(), InstallerError> {
-    let record = record.clone();
+    // Prefix records ship with the environment, so they must not carry the
+    // credentials the package was fetched with.
+    let mut record = record.clone();
+    record.url = strip_url_for_serialization(&record.url);
+    if let Some(channel) = &mut record.channel
+        && let Ok(url) = url::Url::parse(channel)
+    {
+        *channel = strip_url_for_serialization(&url).to_string();
+    }
     let target_prefix = target_prefix.clone();
     let cached_package_dir = cached_package_dir.to_path_buf();
     let clobber_registry = driver.clobber_registry.clone();
@@ -798,6 +993,7 @@ async fn populate_cache(
     downloader: LazyClient,
     cache: &PackageCache,
     reporter: Option<(Arc<dyn Reporter>, usize)>,
+    concurrent_requests_semaphore: Option<Arc<Semaphore>>,
 ) -> Result<CacheMetadata, InstallerError> {
     struct CacheReporterBridge {
         reporter: Arc<dyn Reporter>,
@@ -826,21 +1022,162 @@ async fn populate_cache(
         }
     }
 
-    cache
-        .get_or_fetch_from_url_with_retry(
-            &record.package_record,
-            record.url.clone(),
-            downloader,
-            default_retry_policy(),
-            reporter.map(|(reporter, cache_index)| {
-                Arc::new(CacheReporterBridge {
-                    reporter,
-                    cache_index,
-                }) as _
-            }),
-        )
+    let reporter = reporter.map(|(reporter, cache_index)| {
+        Arc::new(CacheReporterBridge {
+            reporter,
+            cache_index,
+        }) as _
+    });
+
+    if record.url.scheme() == "file" {
+        let path = record.url.to_file_path().map_err(|()| {
+            InstallerError::IoError(
+                format!("invalid file URL for {}", record.identifier),
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("could not convert {} to a file path", record.url),
+                ),
+            )
+        })?;
+
+        cache
+            .get_or_fetch_from_path(&path, Some(&record.package_record), reporter)
+            .await
+            .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
+    } else {
+        let result = match record.identifier.archive_type {
+            DistArchiveType::Wheel(_) => {
+                cache
+                    .get_or_fetch_wheel_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+            DistArchiveType::Conda(_) => {
+                cache
+                    .get_or_fetch_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+        };
+        result.map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
+    }
+}
+
+/// Verifies the attestations of `record` according to `policy`.
+///
+/// Returns an error if the policy requires verification and it fails. Warnings
+/// are logged.
+#[cfg(feature = "sigstore")]
+async fn verify_attestations(
+    record: &RepoDataRecord,
+    policy: &rattler_sigstore::VerificationPolicy,
+    downloader: &LazyClient,
+    io_semaphore: &Semaphore,
+    concurrent_requests_semaphore: Option<&Semaphore>,
+) -> Result<(), InstallerError> {
+    if !policy.is_enabled() {
+        return Ok(());
+    }
+    let _permits =
+        attestation_io_permits(record, io_semaphore, concurrent_requests_semaphore).await;
+    let outcome = rattler_sigstore::verify_record(policy, record, downloader.client())
         .await
-        .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
+        .map_err(|err| {
+            InstallerError::AttestationRejected(record.identifier.to_string(), Box::new(err))
+        })?;
+    for warning in &outcome.warnings {
+        tracing::warn!("{}: {warning}", record.identifier);
+    }
+    if let Some(attestation) = &outcome.attestation {
+        tracing::info!(
+            "verified attestation for {} (identity: {}, issuer: {})",
+            record.identifier,
+            attestation.identity.as_deref().unwrap_or("unknown"),
+            attestation.issuer.as_deref().unwrap_or("unknown"),
+        );
+    }
+    Ok(())
+}
+
+/// Shares the installer's permits with verification, including trusted-root
+/// retrieval. Local sidecars also acquire an IO permit. Permits remain held
+/// through body consumption and verification and are released on cancellation.
+#[cfg(feature = "sigstore")]
+async fn attestation_io_permits<'a>(
+    record: &RepoDataRecord,
+    io_semaphore: &'a Semaphore,
+    concurrent_requests_semaphore: Option<&'a Semaphore>,
+) -> (
+    Option<tokio::sync::SemaphorePermit<'a>>,
+    Option<tokio::sync::SemaphorePermit<'a>>,
+) {
+    // These records fail locally before any trusted-root or sidecar IO.
+    if record.package_record.attestations_sha256.is_none() || record.package_record.sha256.is_none()
+    {
+        return (None, None);
+    }
+    let request_permit = match concurrent_requests_semaphore {
+        Some(semaphore) => Some(
+            semaphore
+                .acquire()
+                .await
+                .expect("semaphore should not be closed"),
+        ),
+        None => None,
+    };
+    let io_permit = if record.url.scheme() == "file" {
+        Some(
+            io_semaphore
+                .acquire()
+                .await
+                .expect("semaphore should not be closed"),
+        )
+    } else {
+        None
+    };
+    (request_permit, io_permit)
+}
+
+/// Verifies every package that will be installed or relinked before the
+/// transaction starts mutating the prefix.
+#[cfg(feature = "sigstore")]
+async fn verify_transaction_attestations<'a>(
+    records: impl IntoIterator<Item = &'a RepoDataRecord>,
+    policy: &rattler_sigstore::VerificationPolicy,
+    downloader: &LazyClient,
+    io_semaphore: &Semaphore,
+    concurrent_requests_semaphore: Option<&Semaphore>,
+) -> Result<(), InstallerError> {
+    if !policy.is_enabled() {
+        return Ok(());
+    }
+
+    let mut pending = FuturesUnordered::new();
+    for record in records {
+        pending.push(verify_attestations(
+            record,
+            policy,
+            downloader,
+            io_semaphore,
+            concurrent_requests_semaphore,
+        ));
+    }
+    while let Some(result) = pending.next().await {
+        result?;
+    }
+    Ok(())
 }
 
 /// Updates only the `requested_specs` fields in a conda-meta JSON file.
@@ -892,6 +1229,15 @@ fn update_requested_specs_in_json(
     fs_err::write(path, updated_content)?;
 
     Ok(())
+}
+
+/// Rejects a record whose `name`/`build` could escape the prefix when written
+/// to disk. Both fields come from lower-trust channel repodata and are
+/// interpolated into `conda-meta` paths (GHSA-h672-p7h7-97v9).
+fn ensure_record_path_safe(record: &PackageRecord) -> Result<(), InstallerError> {
+    ensure_safe_path_component(record.name.as_normalized())
+        .and_then(|()| ensure_safe_path_component(record.build.as_str()))
+        .map_err(InstallerError::UnsafePackageRecord)
 }
 
 /// Creates a mapping from package names to their requested spec strings.
@@ -1014,11 +1360,35 @@ mod tests {
 
     use super::*;
     use rattler_conda_types::{
-        package::IndexJson, prefix::Prefix, MatchSpec, PackageName, ParseStrictness::Strict,
+        MatchSpec, PackageName,
+        ParseStrictness::Strict,
+        package::{BuildString, IndexJson},
+        prefix::Prefix,
     };
     use rattler_package_streaming::seek::read_package_file;
     use tempfile::TempDir;
     use url::Url;
+
+    #[test]
+    fn test_ensure_record_path_safe() {
+        use rattler_conda_types::VersionWithSource;
+
+        let record = |name: &str, build: &str| {
+            PackageRecord::new(
+                PackageName::new_unchecked(name),
+                "1.0".parse::<VersionWithSource>().unwrap(),
+                BuildString::new_unchecked(build),
+            )
+        };
+
+        assert!(ensure_record_path_safe(&record("demo", "py39_0")).is_ok());
+        // An empty build string is legitimate and cannot traverse.
+        assert!(ensure_record_path_safe(&record("demo", "")).is_ok());
+        // Path traversal in either field must be rejected.
+        assert!(ensure_record_path_safe(&record("demo", r"x\..\..\..\.git\hooks")).is_err());
+        assert!(ensure_record_path_safe(&record("demo", "a/b")).is_err());
+        assert!(ensure_record_path_safe(&record("../evil", "0")).is_err());
+    }
 
     /// Creates a test environment with a temporary directory and prefix
     fn create_test_environment() -> (TempDir, Prefix) {
@@ -1047,6 +1417,28 @@ mod tests {
             url: Url::from_file_path(package_path).unwrap(),
             channel: Some("local".to_string()),
         }
+    }
+
+    /// Returns a record for a different version/build of the same package.
+    #[cfg(feature = "sigstore")]
+    fn replacement_record(record: &RepoDataRecord, version: &str, build: &str) -> RepoDataRecord {
+        let mut replacement = record.clone();
+        replacement.package_record.version = version.parse().unwrap();
+        replacement.package_record.build = build.parse().unwrap();
+        replacement.identifier = format!(
+            "{}-{version}-{build}.conda",
+            replacement.package_record.name.as_normalized()
+        )
+        .parse()
+        .unwrap();
+        replacement
+    }
+
+    #[cfg(feature = "sigstore")]
+    fn require_attestations() -> rattler_sigstore::VerificationPolicy {
+        rattler_sigstore::VerificationPolicy::Require(rattler_sigstore::VerificationConfig::new(
+            rattler_sigstore::Publisher::new(),
+        ))
     }
 
     /// Gets the conda-meta file path for a given `RepoDataRecord`
@@ -1215,6 +1607,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_requested_specs_do_not_persist_credentials() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        let options = rattler_conda_types::ParseMatchSpecOptions::strict().with_conditionals(true);
+        let requested_specs = [
+            "https://user:password@example.com/t/channel-token/private::empty",
+            "empty[url='https://example.com/t/url-token/empty-0.1.0.conda?sig=signature#sha256:abc123']",
+            "empty[when='python[channel=\"https://user:password@example.com/conditional\"]']",
+            "empty[url='file:///t/artifacts/empty-0.1.0.conda']",
+            "empty[url='s3://bucket/t/artifacts/empty-0.1.0.conda']",
+        ]
+        .into_iter()
+        .map(|spec| MatchSpec::from_str(spec, options).unwrap())
+        .collect();
+
+        // The record itself was fetched with credentials too.
+        let mut repo_record = repo_record;
+        repo_record.channel =
+            Some("https://user:password@example.com/t/channel-token/private/".to_string());
+        repo_record.url.set_query(Some("sig=record-signature"));
+
+        let installer = Installer::new().with_requested_specs(requested_specs);
+        install_and_verify_success(installer, &target_prefix, repo_record.clone()).await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        let raw = std::fs::read_to_string(&meta_file_path).unwrap();
+        for secret in ["password", "channel-token", "url-token", "signature"] {
+            assert!(
+                !raw.contains(secret),
+                "conda-meta contains `{secret}`:\n{raw}"
+            );
+        }
+
+        let record = read_prefix_record(&meta_file_path);
+        assert_eq!(
+            record.repodata_record.channel.as_deref(),
+            Some("https://example.com/private/")
+        );
+        assert_eq!(record.repodata_record.url.query(), None);
+        insta::assert_yaml_snapshot!(record.requested_specs, @r#"
+        - "empty[channel=\"https://example.com/private/\"]"
+        - "empty[url=\"https://example.com/empty-0.1.0.conda#sha256:abc123\"]"
+        - "empty[when=\"python[channel=\\\"https://example.com/conditional/\\\"]\"]"
+        - "empty[url=\"file:///t/artifacts/empty-0.1.0.conda\"]"
+        - "empty[url=\"s3://bucket/t/artifacts/empty-0.1.0.conda\"]"
+        "#);
+    }
+
+    #[tokio::test]
     async fn test_install_without_requested_specs_e2e() {
         let (_temp_dir, target_prefix) = create_test_environment();
         let repo_record = create_dummy_repo_record();
@@ -1235,6 +1677,169 @@ mod tests {
             updated_record.requested_specs.is_empty(),
             "requested_specs should be empty when not provided"
         );
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn attestation_verification_shares_concurrency_limits() {
+        for local in [false, true] {
+            let mut record = create_dummy_repo_record();
+            record.package_record.sha256 =
+                Some(rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(b"package"));
+            record.url = Url::parse(if local {
+                "file:///channel/test.conda"
+            } else {
+                "https://example.org/channel/test.conda"
+            })
+            .unwrap();
+            record.package_record.attestations_sha256 = record.package_record.sha256;
+            assert!(record.package_record.attestations_sha256.is_some());
+
+            // An unrelated operation already holds one of the three permits.
+            // HTTP must not need an IO permit, even when none are available.
+            let requests = Semaphore::new(if local { 10 } else { 3 });
+            let io = Semaphore::new(if local { 3 } else { 0 });
+            let shared = if local { &io } else { &requests };
+            let external_permit = shared.acquire().await.unwrap();
+            let mut pending = FuturesUnordered::new();
+            for _ in 0..4 {
+                pending.push(attestation_io_permits(&record, &io, Some(&requests)));
+            }
+
+            let first = pending.next().await.unwrap();
+            let second = pending.next().await.unwrap();
+            assert!(futures::poll!(pending.next()).is_pending());
+            assert_eq!(shared.available_permits(), 0);
+
+            // Releasing an external permit admits exactly one more operation.
+            drop(external_permit);
+            let third = pending.next().await.unwrap();
+            assert!(futures::poll!(pending.next()).is_pending());
+            drop(first);
+            let fourth = pending.next().await.unwrap();
+            drop((second, third, fourth, pending));
+            assert_eq!(requests.available_permits(), if local { 10 } else { 3 });
+            assert_eq!(io.available_permits(), if local { 3 } else { 0 });
+        }
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn attestation_verification_releases_permits_on_cancellation() {
+        let mut record = create_dummy_repo_record();
+        record.package_record.sha256 =
+            Some(rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(b"package"));
+        record.url = Url::parse("file:///channel/test.conda").unwrap();
+        record.package_record.attestations_sha256 = record.package_record.sha256;
+        let requests = Semaphore::new(1);
+        let io = Semaphore::new(0);
+        let mut pending = Box::pin(attestation_io_permits(&record, &io, Some(&requests)));
+        assert!(futures::poll!(&mut pending).is_pending());
+        assert_eq!(requests.available_permits(), 0);
+        drop(pending);
+        assert_eq!(requests.available_permits(), 1);
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn attestation_metadata_errors_do_not_wait_for_permits() {
+        let mut record = create_dummy_repo_record();
+        record.package_record.sha256 =
+            Some(rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(b"package"));
+        let requests = Semaphore::new(0);
+        let io = Semaphore::new(0);
+        for missing_sha256 in [false, true] {
+            if missing_sha256 {
+                record.package_record.attestations_sha256 = record.package_record.sha256;
+                record.package_record.sha256 = None;
+            }
+            let downloader = LazyClient::default();
+            let policy = require_attestations();
+            let verification =
+                verify_attestations(&record, &policy, &downloader, &io, Some(&requests));
+            futures::pin_mut!(verification);
+            assert!(matches!(
+                futures::poll!(verification),
+                std::task::Poll::Ready(Err(InstallerError::AttestationRejected(..)))
+            ));
+        }
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn required_attestation_rejection_preserves_replaced_package() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let installed = create_dummy_repo_record();
+        install_and_verify_success(Installer::new(), &target_prefix, installed.clone()).await;
+
+        let replacement = replacement_record(&installed, "0.2.0", "h4616a5c_1");
+        let result = Installer::new()
+            .with_attestation_policy(require_attestations())
+            .install(&target_prefix, vec![replacement.clone()])
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(InstallerError::AttestationRejected(_, _))
+        ));
+        assert!(get_meta_file_path(&target_prefix, &installed).exists());
+        assert!(!get_meta_file_path(&target_prefix, &replacement).exists());
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn required_attestation_rejection_preserves_multi_package_transaction() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let first_installed = create_dummy_repo_record();
+        install_and_verify_success(Installer::new(), &target_prefix, first_installed.clone()).await;
+
+        // Add a second installed record. Its empty path list is sufficient for
+        // checking that its package metadata is not removed by the rejected
+        // transaction.
+        let mut second_installed = first_installed.clone();
+        second_installed.package_record.name = PackageName::new_unchecked("other");
+        second_installed.identifier = "other-0.1.0-h4616a5c_0.conda".parse().unwrap();
+        PrefixRecord::from_repodata_record(second_installed.clone(), Vec::new())
+            .write_to_path(get_meta_file_path(&target_prefix, &second_installed), true)
+            .unwrap();
+
+        let first_replacement = replacement_record(&first_installed, "0.2.0", "h4616a5c_1");
+        let second_replacement = replacement_record(&second_installed, "0.2.0", "h4616a5c_1");
+        let result = Installer::new()
+            .with_attestation_policy(require_attestations())
+            .install(
+                &target_prefix,
+                vec![first_replacement.clone(), second_replacement.clone()],
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(InstallerError::AttestationRejected(_, _))
+        ));
+        assert!(get_meta_file_path(&target_prefix, &first_installed).exists());
+        assert!(get_meta_file_path(&target_prefix, &second_installed).exists());
+        assert!(!get_meta_file_path(&target_prefix, &first_replacement).exists());
+        assert!(!get_meta_file_path(&target_prefix, &second_replacement).exists());
+    }
+
+    #[cfg(feature = "sigstore")]
+    #[tokio::test]
+    async fn required_attestations_skip_unchanged_packages() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let installed = create_dummy_repo_record();
+        install_and_verify_success(Installer::new(), &target_prefix, installed.clone()).await;
+
+        // The record has no advertised attestation, but it is already present
+        // and the transaction does not install or relink it.
+        let result = Installer::new()
+            .with_attestation_policy(require_attestations())
+            .install(&target_prefix, vec![installed.clone()])
+            .await
+            .unwrap();
+
+        assert!(result.transaction.operations.is_empty());
+        assert!(get_meta_file_path(&target_prefix, &installed).exists());
     }
 
     #[tokio::test]
@@ -1315,7 +1920,8 @@ mod tests {
         // The package should now have the requested_specs cleared (set to empty)
         assert!(
             updated_record.requested_specs.is_empty(),
-            "Updated installation without specs should clear requested_specs, got nonempty record requested_specs: {:#?}", updated_record.requested_specs
+            "Updated installation without specs should clear requested_specs, got nonempty record requested_specs: {:#?}",
+            updated_record.requested_specs
         );
     }
 
@@ -1429,7 +2035,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_noarch_platform_rejects_platform_specific_packages() {
-        use rattler_conda_types::Platform;
+        use rattler_conda_types::Subdir;
 
         let (_temp_dir, target_prefix) = create_test_environment();
 
@@ -1437,8 +2043,8 @@ mod tests {
         let mut platform_specific_package = create_dummy_repo_record();
         platform_specific_package.package_record.subdir = "osx-arm64".to_string();
 
-        // Try to install this platform-specific package with Platform::NoArch
-        let installer = Installer::new().with_target_platform(Platform::NoArch);
+        // Try to install this platform-specific package with Subdir::NoArch
+        let installer = Installer::new().with_target_platform(Subdir::NoArch);
         let result = installer
             .install(&target_prefix, vec![platform_specific_package.clone()])
             .await;
@@ -1468,7 +2074,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_noarch_platform_accepts_noarch_packages() {
-        use rattler_conda_types::{NoArchType, Platform};
+        use rattler_conda_types::{NoArchType, Subdir};
 
         let (_temp_dir, target_prefix) = create_test_environment();
 
@@ -1477,8 +2083,8 @@ mod tests {
         noarch_package.package_record.subdir = "noarch".to_string();
         noarch_package.package_record.noarch = NoArchType::generic();
 
-        // Try to install this noarch package with Platform::NoArch
-        let installer = Installer::new().with_target_platform(Platform::NoArch);
+        // Try to install this noarch package with Subdir::NoArch
+        let installer = Installer::new().with_target_platform(Subdir::NoArch);
         let result = installer
             .install(&target_prefix, vec![noarch_package.clone()])
             .await;
@@ -1514,6 +2120,33 @@ mod tests {
             Some(LinkType::Copy),
             "link_type should be Copy when hard links are disabled"
         );
+    }
+
+    #[test]
+    fn test_alternative_target_prefix_setters() {
+        let prefix = Path::new("/some/other/prefix");
+
+        // The builder-style setter should store the prefix.
+        let installer = Installer::new().with_alternative_target_prefix(prefix);
+        assert_eq!(installer.alternative_target_prefix.as_deref(), Some(prefix));
+
+        // The mutable setter should store the prefix as well.
+        let mut installer = Installer::new();
+        installer.set_alternative_target_prefix(prefix);
+        assert_eq!(installer.alternative_target_prefix.as_deref(), Some(prefix));
+    }
+
+    #[tokio::test]
+    async fn test_install_with_alternative_target_prefix() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        // Installing with an alternative target prefix set should still succeed.
+        let installer = Installer::new().with_alternative_target_prefix("/some/other/prefix");
+        install_and_verify_success(installer, &target_prefix, repo_record.clone()).await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        assert!(meta_file_path.exists(), "conda-meta file should exist");
     }
 
     /// Test that when hard links are explicitly forced on

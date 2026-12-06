@@ -1,11 +1,10 @@
 [package]
 name = "rattler-bin"
-version = "0.1.2"
+version = "0.6.1"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Rust binary for common Conda operations"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -16,38 +15,57 @@ name = "rattler"
 path = "src/main.rs"
 
 [features]
-default = ["rustls-tls", "s3", "gcs"]
+default = ["rustls", "s3", "gcs", "oauth", "sigstore", "mount"]
 native-tls = [
   "reqwest/native-tls",
   "rattler/native-tls",
+  "rattler_sigstore?/native-tls",
   "rattler_repodata_gateway/native-tls",
   "rattler_networking/native-tls",
   "rattler_cache/native-tls",
+  "rattler_vfs/native-tls",
 ]
-rustls-tls = [
-  "reqwest/rustls-tls",
-  "reqwest/rustls-tls-native-roots",
-  "rattler/rustls-tls",
-  "rattler_repodata_gateway/rustls-tls",
-  "rattler_networking/rustls-tls",
-  "rattler_cache/rustls-tls",
+rustls = [
+  "reqwest/rustls",
+  "rattler/rustls",
+  "rattler_sigstore?/rustls",
+  "rattler_repodata_gateway/rustls",
+  "rattler_networking/rustls",
+  "rattler_cache/rustls",
+  "rattler_vfs/rustls",
 ]
-s3 = ["rattler_networking/s3", "rattler_upload/s3"]
+s3 = [
+  "rattler_networking/s3",
+  "rattler_networking/rattler_config",
+  "rattler_upload/s3",
+]
 gcs = ["rattler_networking/gcs"]
+oauth = ["rattler/oauth"]
+sigstore = ["rattler/sigstore", "dep:rattler_redaction", "dep:rattler_sigstore"]
+# `rattler mount` subcommand. Enabled by default; opt out with
+# --no-default-features. `rattler_vfs`/`rattler_lock` are non-optional (see
+# below) because `rattler exec` uses them unconditionally, so this feature now
+# only gates the `mount` subcommand module itself.
+mount = ["dep:anyhow"]
 
 [dependencies]
-anyhow = { workspace = true }
-chrono = { workspace = true }
+anyhow = { workspace = true, optional = true }
+jiff = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 clap_complete = { workspace = true }
 clap_complete_nushell = { workspace = true }
 console = { workspace = true, features = ["windows-console-colors"] }
+dirs = { workspace = true }
+file_url = { workspace = true }
 futures-util = { workspace = true }
+hex = { workspace = true }
+humantime = { workspace = true }
+indexmap = { workspace = true, features = ["serde"] }
 indicatif = { workspace = true }
 miette = { workspace = true }
-once_cell = { workspace = true }
-rattler = { workspace = true, features = ["indicatif", "cli-tools"] }
+rattler = { workspace = true, features = ["indicatif", "cli-tools", "auth-interactive"] }
 rattler_conda_types = { workspace = true, default-features = false }
+rattler_config = { workspace = true, default-features = false, features = ["edit"] }
 rattler_networking = { workspace = true, default-features = false, features = [
   "system-integration",
   "netrc-rs",
@@ -60,16 +78,37 @@ rattler_solve = { workspace = true, default-features = false, features = [
   "libsolv_c",
 ] }
 rattler_virtual_packages = { workspace = true, default-features = false }
+rattler_virtual_package_detectors = { workspace = true }
 rattler_cache = { workspace = true, default-features = false }
+# Non-optional: `rattler exec` mounts environments through the VFS on every run.
+rattler_vfs = { workspace = true, features = ["nfs"] }
+rattler_lock = { workspace = true }
 rattler_menuinst = { workspace = true, default-features = false }
 rattler_package_streaming = { workspace = true, default-features = false, features = [
   "reqwest",
 ] }
+rattler_redaction = { workspace = true, optional = true, features = ["reqwest", "reqwest-middleware"] }
+rattler_sigstore = { workspace = true, optional = true, default-features = false }
 rattler_upload = { workspace = true }
 rattler_shell = { workspace = true, default-features = false }
-reqwest = { workspace = true, features = ["stream"] }
+reqwest = { workspace = true, features = ["stream", "query"] }
 reqwest-middleware = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+reqwest-retry = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+supports-hyperlinks = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 itertools = { workspace = true }
 url = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+dunce = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+shlex = { workspace = true }
+rattler_digest = { workspace = true }
+rattler_index = { path = "../rattler_index", default-features = false }

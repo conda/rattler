@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use clap::Parser;
 use rattler_conda_types::utils::url_with_trailing_slash::UrlWithTrailingSlash;
 use rattler_networking::AuthenticationStorage;
-use tracing::warn;
 use url::Url;
 
 /// Newtype wrapper for the force overwrite flag.
@@ -144,6 +143,20 @@ pub struct QuetzOpts {
     /// keychain / auth-file
     #[arg(short, long, env = "QUETZ_API_KEY")]
     pub api_key: Option<String>,
+
+    /// Force overwrite existing packages
+    #[arg(long)]
+    pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "QUETZ_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug)]
@@ -152,28 +165,41 @@ pub struct QuetzData {
     pub url: UrlWithTrailingSlash,
     pub channels: String,
     pub api_key: Option<String>,
+    pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<QuetzOpts> for QuetzData {
     fn from(value: QuetzOpts) -> Self {
-        Self::new(value.url, value.channels, value.api_key)
+        Self::new(value.url, value.channels, value.api_key, value.force.into())
+            .with_skip_existing(value.skip_existing.into())
     }
 }
 
 impl QuetzData {
     /// Create a new instance of `QuetzData`
-    pub fn new(url: Url, channels: String, api_key: Option<String>) -> Self {
+    pub fn new(url: Url, channels: String, api_key: Option<String>, force: ForceOverwrite) -> Self {
         Self {
             url: url.into(),
             channels,
             api_key,
+            force,
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 
+/// Options for uploading to an Artifactory channel.
+///
+/// Authentication can be supplied directly with a bearer token or with an Artifactory username
+/// and password. If no credentials are supplied, they are read from the keychain / auth-file.
 #[derive(Clone, Debug, PartialEq, Parser)]
-/// Options for uploading to a Artifactory channel.
-/// Authentication is used from the keychain / auth-file.
 pub struct ArtifactoryOpts {
     /// The URL to your Artifactory server
     #[arg(short, long, env = "ARTIFACTORY_SERVER_URL")]
@@ -183,17 +209,35 @@ pub struct ArtifactoryOpts {
     #[arg(short, long = "channel", env = "ARTIFACTORY_CHANNEL")]
     pub channels: String,
 
-    /// Your Artifactory username
-    #[arg(long, env = "ARTIFACTORY_USERNAME", hide = true)]
+    /// Your Artifactory username for HTTP basic authentication.
+    #[arg(long, env = "ARTIFACTORY_USERNAME", requires = "password")]
     pub username: Option<String>,
 
-    /// Your Artifactory password
-    #[arg(long, env = "ARTIFACTORY_PASSWORD", hide = true)]
+    /// Your Artifactory password for HTTP basic authentication.
+    #[arg(long, env = "ARTIFACTORY_PASSWORD", requires = "username")]
     pub password: Option<String>,
 
-    /// Your Artifactory token
-    #[arg(short, long, env = "ARTIFACTORY_TOKEN")]
+    /// Your Artifactory token for bearer authentication.
+    #[arg(short, long, env = "ARTIFACTORY_TOKEN", conflicts_with_all = ["username", "password"])]
     pub token: Option<String>,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "ARTIFACTORY_SKIP_EXISTING"
+    )]
+    pub skip_existing: bool,
+}
+
+/// Authentication provided directly for an Artifactory upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactoryAuthentication {
+    /// Authenticate with a bearer token.
+    Token(String),
+    /// Authenticate with HTTP basic authentication.
+    Basic { username: String, password: String },
 }
 
 #[derive(Debug)]
@@ -201,45 +245,61 @@ pub struct ArtifactoryOpts {
 pub struct ArtifactoryData {
     pub url: UrlWithTrailingSlash,
     pub channels: String,
-    pub token: Option<String>,
+    pub authentication: Option<ArtifactoryAuthentication>,
+    pub skip_existing: SkipExisting,
 }
 
 impl TryFrom<ArtifactoryOpts> for ArtifactoryData {
     type Error = miette::Error;
 
     fn try_from(value: ArtifactoryOpts) -> Result<Self, Self::Error> {
-        let token = match (value.username, value.password, value.token) {
-            (_, _, Some(token)) => Some(token),
-            (Some(_), Some(password), _) => {
-                warn!(
-                    "Using username and password for Artifactory authentication is deprecated, using password as token. Please use an API token instead."
-                );
-                Some(password)
-            }
-            (Some(_), None, _) => {
-                return Err(miette::miette!(
-                    "Artifactory username provided without a password"
-                ));
-            }
-            (None, Some(_), _) => {
-                return Err(miette::miette!(
-                    "Artifactory password provided without a username"
-                ));
-            }
-            _ => None,
-        };
-        Ok(Self::new(value.url, value.channels, token))
+        let mut data =
+            Self::new(value.url, value.channels).with_skip_existing(value.skip_existing.into());
+
+        if let Some(username) = value.username {
+            let password = value
+                .password
+                .expect("clap guarantees that password is present if username is present");
+            data = data.with_basic_auth(username, password);
+            return Ok(data);
+        }
+
+        if let Some(token) = value.token {
+            data = data.with_bearer_auth(token);
+            return Ok(data);
+        }
+
+        Ok(data)
     }
 }
 
 impl ArtifactoryData {
-    /// Create a new instance of `ArtifactoryData`
-    pub fn new(url: Url, channels: String, token: Option<String>) -> Self {
+    /// Create a new and unauthenticated instance of `ArtifactoryData`
+    pub fn new(url: Url, channels: String) -> Self {
         Self {
             url: url.into(),
             channels,
-            token,
+            authentication: None,
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Use HTTP bearer authentication with the given token.
+    pub fn with_bearer_auth(mut self, token: String) -> Self {
+        self.authentication = Some(ArtifactoryAuthentication::Token(token));
+        self
+    }
+
+    /// Use HTTP basic authentication with the given username and password.
+    pub fn with_basic_auth(mut self, username: String, password: String) -> Self {
+        self.authentication = Some(ArtifactoryAuthentication::Basic { username, password });
+        self
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 
@@ -369,6 +429,10 @@ pub struct AnacondaOpts {
     /// Replace files on conflict
     #[arg(long, short, env = "ANACONDA_FORCE")]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(short, long, alias = "skip-if-exists", env = "ANACONDA_SKIP_EXISTING")]
+    pub skip_existing: bool,
 }
 
 #[cfg(feature = "s3")]
@@ -396,9 +460,74 @@ pub struct S3Opts {
     #[clap(flatten)]
     pub credentials: rattler_s3::clap::S3CredentialsOpts,
 
+    /// Publish an attestation sidecar alongside the package.
+    ///
+    /// The file must contain the complete sidecar as a non-empty JSON array of
+    /// Sigstore bundles. Attestations can only be uploaded with a single
+    /// package.
+    #[arg(long)]
+    pub attestation: Option<PathBuf>,
+
     /// Replace files if it already exists.
     #[arg(long)]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "S3_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
+}
+
+/// Data required for uploading packages to S3.
+#[cfg(feature = "s3")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct S3Data {
+    /// The channel URL in the S3 bucket to upload the package to.
+    pub channel: Url,
+
+    /// Publish an attestation sidecar alongside the package.
+    pub attestation: Option<PathBuf>,
+
+    /// Replace files if it already exists.
+    pub force: ForceOverwrite,
+
+    /// Skip upload if package already exists.
+    pub skip_existing: SkipExisting,
+}
+
+#[cfg(feature = "s3")]
+impl From<S3Opts> for S3Data {
+    fn from(value: S3Opts) -> Self {
+        Self {
+            channel: value.channel,
+            attestation: value.attestation,
+            force: value.force.into(),
+            skip_existing: value.skip_existing.into(),
+        }
+    }
+}
+
+#[cfg(feature = "s3")]
+impl S3Data {
+    /// Create a new instance of `S3Data`.
+    pub fn new(
+        channel: Url,
+        attestation: Option<PathBuf>,
+        force: ForceOverwrite,
+        skip_existing: SkipExisting,
+    ) -> Self {
+        Self {
+            channel,
+            attestation,
+            force,
+            skip_existing,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -409,6 +538,7 @@ pub struct AnacondaData {
     pub api_key: Option<String>,
     pub url: UrlWithTrailingSlash,
     pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<AnacondaOpts> for AnacondaData {
@@ -420,6 +550,7 @@ impl From<AnacondaOpts> for AnacondaData {
             value.url,
             value.force.into(),
         )
+        .with_skip_existing(value.skip_existing.into())
     }
 }
 
@@ -440,7 +571,14 @@ impl AnacondaData {
                 .unwrap_or_else(|| Url::parse("https://api.anaconda.org").unwrap())
                 .into(),
             force,
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 
@@ -464,6 +602,20 @@ pub struct CloudsmithOpts {
     /// The URL to the Cloudsmith API server
     #[arg(short, long, env = "CLOUDSMITH_API_URL")]
     pub url: Option<Url>,
+
+    /// Force overwrite existing packages
+    #[arg(long, env = "CLOUDSMITH_FORCE")]
+    pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "CLOUDSMITH_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug)]
@@ -473,11 +625,15 @@ pub struct CloudsmithData {
     pub repo: String,
     pub api_key: Option<String>,
     pub url: UrlWithTrailingSlash,
+    pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<CloudsmithOpts> for CloudsmithData {
     fn from(value: CloudsmithOpts) -> Self {
         Self::new(value.owner, value.repo, value.api_key, value.url)
+            .with_force(value.force.into())
+            .with_skip_existing(value.skip_existing.into())
     }
 }
 
@@ -491,7 +647,21 @@ impl CloudsmithData {
             url: url
                 .unwrap_or_else(|| Url::parse("https://api.cloudsmith.io/v1").unwrap())
                 .into(),
+            force: ForceOverwrite(false),
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Set whether to overwrite existing packages.
+    pub fn with_force(mut self, force: ForceOverwrite) -> Self {
+        self.force = force;
+        self
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 

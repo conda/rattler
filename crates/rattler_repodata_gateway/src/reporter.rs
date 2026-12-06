@@ -2,9 +2,61 @@ use std::future::Future;
 
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
+#[cfg(feature = "gateway")]
+use rattler_conda_types::{Channel, RepodataRevisions};
+#[cfg(feature = "sparse")]
+use rattler_conda_types::{RepodataRevision, RepodataRevisionMetadata};
+#[cfg(feature = "gateway")]
+use rattler_redaction::Redact;
 use url::Url;
 
 use crate::utils::BodyStreamExt;
+
+/// The newest repodata revision understood by this version of rattler.
+///
+/// Revision `3` is the current top-level `v3` map implemented by rattler.
+/// Revisions other than the legacy and current `v3` layouts are
+/// intentionally ignored, but we still surface their metadata for warnings.
+#[cfg(feature = "sparse")]
+pub const SUPPORTED_REPODATA_REVISION: RepodataRevision = RepodataRevision::V3;
+
+/// A structured message indicating that a channel contains a repodata layout
+/// this client does not understand.
+#[cfg(feature = "sparse")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsupportedRepodataRevision {
+    /// Redacted channel base URL.
+    pub channel: String,
+
+    /// Channel subdirectory, for example `linux-64` or `noarch`.
+    pub subdir: String,
+
+    /// The newest revision supported by this client.
+    pub supported_revision: RepodataRevision,
+
+    /// Unsupported revision advertised by the channel.
+    pub revision: RepodataRevision,
+
+    /// Wire metadata advertised for the unsupported revision.
+    pub metadata: RepodataRevisionMetadata,
+}
+
+#[cfg(feature = "sparse")]
+impl std::fmt::Display for UnsupportedRepodataRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} contains unsupported repodata revision {}; the newest supported revision is {}",
+            self.channel, self.revision, self.supported_revision
+        )?;
+
+        if let Some(n_packages) = self.metadata.n_packages {
+            write!(f, " ({n_packages} packages may be unavailable)")?;
+        }
+
+        Ok(())
+    }
+}
 
 /// A trait that enables being notified of download progress.
 pub trait DownloadReporter: Send + Sync {
@@ -41,6 +93,85 @@ pub trait DownloadReporter: Send + Sync {
 pub trait Reporter: Send + Sync {
     /// Returns a reporter for downloading files.
     fn download_reporter(&self) -> Option<&dyn DownloadReporter>;
+
+    /// Called when a channel advertises a repodata revision layout this client
+    /// does not support.
+    #[cfg(feature = "sparse")]
+    fn on_unsupported_repodata_revision(&self, _message: &UnsupportedRepodataRevision) {}
+
+    /// Called for every CEP-6 channel notice found during a query. The notice
+    /// is also collected on the query output.
+    #[cfg(feature = "gateway")]
+    fn on_channel_notice(&self, _notice: &crate::ChannelNoticeResult) {}
+
+    /// Called once per unique non-fatal warning as the query records
+    /// it. The warning is also collected on the query output.
+    #[cfg(feature = "gateway")]
+    fn on_gateway_warning(&self, _warning: &crate::GatewayWarning) {}
+}
+
+#[cfg(feature = "gateway")]
+pub(crate) fn report_unsupported_repodata_revisions(
+    reporter: Option<&dyn Reporter>,
+    channel: &Channel,
+    subdir: &str,
+    revisions: &RepodataRevisions,
+) {
+    let Some(reporter) = reporter else {
+        return;
+    };
+
+    let channel = channel.base_url.url().clone().redact().to_string();
+    for (&revision, metadata) in revisions {
+        if !matches!(revision, RepodataRevision::Legacy | RepodataRevision::V3) {
+            reporter.on_unsupported_repodata_revision(&UnsupportedRepodataRevision {
+                channel: channel.clone(),
+                subdir: subdir.to_string(),
+                supported_revision: SUPPORTED_REPODATA_REVISION,
+                revision,
+                metadata: metadata.clone(),
+            });
+        }
+    }
+}
+
+/// Reports a download to a [`DownloadReporter`] and reports it complete when
+/// dropped, so a request that fails or whose future is cancelled does not
+/// leave the download in progress forever.
+pub(crate) struct DownloadProgressGuard<'a> {
+    reporter: Option<(&'a dyn DownloadReporter, usize)>,
+    url: Url,
+}
+
+impl<'a> DownloadProgressGuard<'a> {
+    /// Reports the start of a download of `url`, if there is a reporter.
+    pub(crate) fn start(reporter: Option<&'a dyn DownloadReporter>, url: &Url) -> Self {
+        Self {
+            reporter: reporter.map(|reporter| (reporter, reporter.on_download_start(url))),
+            url: url.clone(),
+        }
+    }
+
+    /// The reporter and download index to report progress to.
+    pub(crate) fn reporter(&self) -> Option<(&'a dyn DownloadReporter, usize)> {
+        self.reporter
+    }
+
+    /// Reports the download complete under `url`, which can differ from the
+    /// requested url, for example after a redirect.
+    pub(crate) fn finish(mut self, url: &Url) {
+        // We transfer ownership into finish, do not return it
+        // => force a "drop()" that completes the reporter.
+        self.url = url.clone();
+    }
+}
+
+impl Drop for DownloadProgressGuard<'_> {
+    fn drop(&mut self) {
+        if let Some((reporter, index)) = self.reporter {
+            reporter.on_download_complete(&self.url, index);
+        }
+    }
 }
 
 #[allow(dead_code)]

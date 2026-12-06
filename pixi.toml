@@ -11,38 +11,58 @@ channels = ["https://prefix.dev/conda-forge"]
 platforms = ["linux-64", "win-64", "osx-64", "osx-arm64"]
 license = "BSD-3-Clause"
 preview = ["pixi-build"]
-requires-pixi = ">=0.62.0"
+exclude-newer = "7d"
+requires-pixi = ">=0.67.0"
 
 [workspace.build-variants]
 # Use the same Rust version everywhere
-rust_compiler_version = ["1.93.1"]
+rust_compiler_version = ["1.100.0"]
+
+# The build backend has to match the build API version that pixi hands out, so
+# the workspace cutoff cannot hold it back. On Windows the MSVC runtime it links
+# against has to come along.
+[exclude-newer]
+pixi-build-rust = "0d"
+vc14_runtime = "0d"
+vcomp14 = "0d"
+rustfs = "0d"
+rust_osx-arm64 = "0d"
+rust_osx-64 = "0d"
+rust_linux-64 = "0d"
+rust_win-64 = "0d"
 
 [tasks]
 build = "cargo build"
 check = "cargo check"
 # libsolv compilation cannot find pixi's clang for some reason
 # so we skip that test for now
-test = "cargo nextest run --workspace --no-default-features --features=indicatif,tokio,serde,reqwest,sparse,gateway,resolvo,libsolv_c,s3,edit,rattler_config,cli-tools -E 'not test(libsolv_bindings_up_to_date)' --no-fail-fast"
+test = "cargo nextest run --workspace --no-default-features --features=indicatif,tokio,serde,reqwest,sparse,gateway,resolvo,libsolv_c,s3,edit,rattler_config,cli-tools,rattler_conda_types/semver,rattler_lock/conda-lock -E 'not test(libsolv_bindings_up_to_date)' --no-fail-fast"
+insta-review = {
+  cmd = "cargo insta review --workspace",
+  description = "Review cargo-insta snapshots",
+}
 rattler = "cargo run --bin rattler --release --"
 doc = "RUSTDOCFLAGS='-Dwarnings -Wunreachable-pub' cargo doc --no-deps --all --all-features"
 
 [dependencies]
-cxx-compiler = "~=1.11.0"
+cxx-compiler = "~=2.0.0"
 openssl = "~=3.1"
 make = "~=4.3"
 pkg-config = "~=0.29.2"
-rust = "~=1.93.1"
-cmake = "~=3.26.4"
+rust = "~=1.100.0"
+cmake = "~=4.5.0"
 cargo-nextest = ">=0.9.91,<0.10"
 # for rust-analyzer
-rust-src = "~=1.93.1"
+rust-src = "~=1.100.0"
+cargo-insta = ">=1.48.0,<2"
+go = ">=1.27.1,<2"
 
 [target.linux-64.dependencies]
-clang = ">=18.1.8,<19.0"
+clang = ">=23.1.3,<23.2"
 compilers = ">=1.6.0"
 mold = ">=2.33.0,<3.0"
-# Use cmake to build aws-lc-sys, because conda's CFLAGS inject -O2 which
-# overrides the -O0 required by jitterentropy-base.c, causing a build failure.
+
+# CMake preserves the -O0 required by jitterentropy despite Conda's -O2 CFLAGS.
 [activation.env]
 AWS_LC_SYS_CMAKE_BUILDER = "1"
 
@@ -50,17 +70,17 @@ AWS_LC_SYS_CMAKE_BUILDER = "1"
 scripts = ["scripts/activate_linux.sh"]
 
 [feature.lint.dependencies]
-ruff = ">=0.14.1,<0.15"
+ruff = ">=0.17.1,<0.18"
 typos = ">=1.23.1,<2"
 dprint = ">=0.50.0,<0.51"
 lefthook = ">=2.0.11,<3"
 actionlint = ">=1.7.7,<2"
-shellcheck = ">=0.10.0,<0.11"
-[feature.lint.target.unix.dependencies]
-vouch = "*"
+zizmor = ">=1.29.0,<2"
+shellcheck = ">=0.11.0,<0.12"
 
 [feature.lint.tasks]
 actionlint = { cmd = "actionlint", env = { SHELLCHECK_OPTS = "-e SC2086 -e SC2046 -e SC2028" } }
+zizmor-check = { cmd = "zizmor --no-progress --min-severity high --fix --offline .", description = "Audit GitHub Actions workflows with zizmor" }
 dprint-check = { cmd = "dprint check --log-level=silent", description = "Check formatting with dprint" }
 dprint-fmt = { cmd = "dprint fmt --incremental=false", description = "Format with dprint" }
 lefthook = { cmd = "lefthook", description = "Run lefthook" }
@@ -81,21 +101,46 @@ cargo-clippy = "cargo clippy --all-targets --workspace -- -D warnings -Dclippy::
 [environments]
 lint = { features = ["lint"], solve-group = "default" }
 
+[feature.vouch]
+platforms = ["linux-64"]
+
+[feature.vouch.dependencies]
+vouch = ">=1.5.0,<2"
+
+[environments.vouch]
+features = ["vouch"]
+no-default-feature = true
+
 #------------------------------
-# Minio E2E test
+# Breaking API change detection
 #------------------------------
-[feature.minio.dependencies]
-minio-server = ">=2025.1.20,<2026"
-minio-client = ">=2025.7.21,<2026"
+[feature.semver-check.dependencies]
+nushell = "*"
+
+[feature.semver-check.tasks]
+breaking-changes = "nu scripts/check-breaking-changes.nu"
+test-breaking-changes = "nu scripts/test-breaking-changes.nu"
+update-breaking-change-comment = "nu scripts/update-breaking-change-comment.nu"
+
+[environments.semver-check]
+features = ["semver-check"]
+no-default-feature = true
+
+#------------------------------
+# RustFS E2E test
+#------------------------------
+[feature.rustfs.dependencies]
+rustfs = ">=1.0.0beta.12,<2"
+rustfs-cli = ">=0.1.33,<0.2"
 rattler_index = { path = "crates/rattler_index" }
 rattler = { path = "crates/rattler-bin" }
-nushell = ">=0.106.1,<0.107"
+nushell = ">=0.117,<0.118"
 
-[feature.minio.tasks]
-e2e-s3-minio = "nu scripts/e2e/s3-minio.nu"
+[feature.rustfs.tasks]
+e2e-s3-rustfs = "nu scripts/e2e/s3-rustfs.nu"
 
-[environments.minio]
-features = ["minio"]
+[environments.rustfs]
+features = ["rustfs"]
 no-default-feature = true
 
 #------------------------------
@@ -105,11 +150,31 @@ no-default-feature = true
 awscli = ">=2.28.18,<3"
 rattler_index = { path = "crates/rattler_index" }
 rattler = { path = "crates/rattler-bin" }
-nushell = ">=0.106.1,<0.107"
+nushell = ">=0.117,<0.118"
 
 [feature.s3.tasks]
 e2e-s3-aws = "nu scripts/e2e/s3-aws.nu"
 
 [environments.s3]
 features = ["s3"]
+no-default-feature = true
+
+#------------------------------
+# rattler-vfs E2E mount test
+#------------------------------
+[feature.rattler-vfs.dependencies]
+rattler = { path = "crates/rattler-bin" }
+nushell = ">=0.117,<0.118"
+
+# GNU `timeout` (from coreutils) is used by the e2e script to bound stuck
+# NFS syscalls. macOS GHA runners don't ship it. Windows uses ProjFS in the
+# tests, which doesn't need it; coreutils isn't available on win-64 either.
+[feature.rattler-vfs.target.unix.dependencies]
+coreutils = ">=9.5,<10"
+
+[feature.rattler-vfs.tasks]
+e2e-rattler-vfs = "nu scripts/e2e/rattler-vfs-mount.nu"
+
+[environments.rattler-vfs]
+features = ["rattler-vfs"]
 no-default-feature = true

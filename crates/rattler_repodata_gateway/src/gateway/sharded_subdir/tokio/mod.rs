@@ -6,28 +6,62 @@ use std::{
     sync::Arc,
 };
 
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 
-use super::{add_trailing_slash, decode_zst_bytes_async, parse_records};
+use super::{
+    add_trailing_slash, decode_verified_shard_async, is_missing_sharded_repodata_status,
+    parse_records,
+};
 use crate::{
+    GatewayError, Reporter,
     fetch::{CacheAction, FetchRepoDataError},
     gateway::{
         error::SubdirNotFoundError,
-        subdir::{PackageRecords, SubdirClient},
+        subdir::{FetchedPackage, SubdirClient},
     },
-    reporter::ResponseReporterExt,
-    GatewayError, Reporter,
+    reporter::{DownloadProgressGuard, ResponseReporterExt},
+    sparse::{FormatBucketSet, PackageFormatSelection},
 };
 use fs_err::tokio as tokio_fs;
 use futures::future::OptionFuture;
-use http::{header::CACHE_CONTROL, HeaderValue, StatusCode};
-use rattler_conda_types::{Channel, PackageName, ShardedRepodata};
+use http::{HeaderValue, header::CACHE_CONTROL};
+use rattler_conda_types::{
+    Channel, ChannelRelations, DetectorRegistrationMetadata, PackageName, RepodataRevisions,
+    ShardedRepodata,
+};
 use rattler_networking::LazyClient;
 use simple_spawn_blocking::tokio::run_blocking_task;
 use url::Url;
 
 pub(crate) const REPODATA_SHARDS_FILENAME: &str = "repodata_shards.msgpack.zst";
 pub(crate) const SHARDS_CACHE_SUFFIX: &str = ".shards-cache-v1";
+
+/// The directory inside the cache that holds decompressed shards, named
+/// `<sha256>.msgpack` after the hash of the compressed shard. The directory is
+/// shared by all channels, so a shard is only written after its compressed
+/// bytes were verified against that hash; files in it are trusted without
+/// verifying them again.
+const SHARDS_CACHE_DIR: &str = "shards-v1";
+
+/// How a [`ShardedSubdir`] may use its on-disk shard cache.
+#[derive(Debug, Clone, Copy)]
+pub struct ShardCachePolicy {
+    /// How fetching shards should interact with the cache.
+    pub action: CacheAction,
+
+    /// See [`crate::SourceConfig::missing_shards_are_empty`].
+    pub missing_shards_are_empty: bool,
+}
+
+impl ShardCachePolicy {
+    /// Whether shards may only be read from the cache, never downloaded.
+    fn is_cache_only(self) -> bool {
+        matches!(
+            self.action,
+            CacheAction::UseCacheOnly | CacheAction::ForceCacheOnly
+        )
+    }
+}
 
 pub struct ShardedSubdir {
     channel: Channel,
@@ -36,18 +70,21 @@ pub struct ShardedSubdir {
     package_base_url: Url,
     sharded_repodata: ShardedRepodata,
     concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+    io_concurrency_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     cache_dir: PathBuf,
-    cache_action: CacheAction,
+    cache_policy: ShardCachePolicy,
 }
 
 impl ShardedSubdir {
+    #[allow(clippy::too_many_arguments)]
     pub async fn new(
         channel: Channel,
         subdir: String,
         client: LazyClient,
         cache_dir: PathBuf,
-        cache_action: CacheAction,
+        cache_policy: ShardCachePolicy,
         concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+        io_concurrency_semaphore: Option<Arc<tokio::sync::Semaphore>>,
         reporter: Option<&dyn Reporter>,
     ) -> Result<Self, GatewayError> {
         // Construct the base url for the shards (e.g. `<channel>/<subdir>`).
@@ -62,16 +99,18 @@ impl ShardedSubdir {
             client.clone(),
             &index_base_url,
             &cache_dir,
-            cache_action,
+            cache_policy.action,
             concurrent_requests_semaphore.clone(),
             reporter,
         )
         .await
         .map_err(|e| match e {
-            GatewayError::ReqwestError(e) if e.status() == Some(StatusCode::NOT_FOUND) => {
+            GatewayError::ReqwestError(e)
+                if e.status().is_some_and(is_missing_sharded_repodata_status) =>
+            {
                 GatewayError::SubdirNotFoundError(Box::new(SubdirNotFoundError {
                     channel: channel.clone(),
-                    subdir,
+                    subdir: subdir.clone(),
                     source: e.into(),
                 }))
             }
@@ -85,7 +124,7 @@ impl ShardedSubdir {
             .map_err(|_e| {
                 GatewayError::Generic(format!(
                     "shard index contains invalid `shards_base_url`: {}",
-                    &sharded_repodata.info.shards_base_url
+                    sharded_repodata.info.shards_base_url
                 ))
             })?;
         let package_base_url = Url::options()
@@ -94,12 +133,12 @@ impl ShardedSubdir {
             .map_err(|_e| {
                 GatewayError::Generic(format!(
                     "shard index contains invalid `base_url`: {}",
-                    &sharded_repodata.info.base_url
+                    sharded_repodata.info.base_url
                 ))
             })?;
 
         // Determine the cache directory and make sure it exists.
-        let cache_dir = cache_dir.join("shards-v1");
+        let cache_dir = cache_dir.join(SHARDS_CACHE_DIR);
         tokio_fs::create_dir_all(&cache_dir)
             .await
             .map_err(FetchRepoDataError::IoError)?;
@@ -111,8 +150,9 @@ impl ShardedSubdir {
             package_base_url: add_trailing_slash(&package_base_url).into_owned(),
             sharded_repodata,
             cache_dir,
-            cache_action,
+            cache_policy,
             concurrent_requests_semaphore,
+            io_concurrency_semaphore,
         })
     }
 
@@ -127,7 +167,7 @@ impl ShardedSubdir {
     pub fn clear_cache(
         cache_dir: &Path,
         channel: &Channel,
-        platform: Platform,
+        platform: Subdir,
     ) -> Result<(), std::io::Error> {
         let index_base_url = channel
             .base_url
@@ -164,23 +204,36 @@ impl SubdirClient for ShardedSubdir {
     async fn fetch_package_records(
         &self,
         name: &PackageName,
+        _buckets: FormatBucketSet,
         reporter: Option<&dyn Reporter>,
-    ) -> Result<PackageRecords, GatewayError> {
+    ) -> Result<FetchedPackage, GatewayError> {
         // Find the shard that contains the package
         let Some(shard) = self.sharded_repodata.shards.get(name.as_normalized()) else {
-            return Ok(PackageRecords::default());
+            return Ok(FetchedPackage::empty());
         };
 
         // Check if we already have the shard in the cache.
-        let shard_cache_path = self.cache_dir.join(format!("{shard:x}.msgpack"));
+        let shard_cache_path = self
+            .cache_dir
+            .join(format!("{}.msgpack", hex::encode(shard)));
 
-        // Read the cached shard
-        if self.cache_action != CacheAction::NoCache {
+        // Read the cached shard.
+        // Acquire the IO semaphore permit before opening the file to avoid
+        // exhausting the OS file-descriptor limit when many shards are fetched
+        // concurrently (e.g. when querying for `*`).
+        if self.cache_policy.action != CacheAction::NoCache {
+            let _io_permit = OptionFuture::from(
+                self.io_concurrency_semaphore
+                    .as_deref()
+                    .map(tokio::sync::Semaphore::acquire),
+            )
+            .await;
             match tokio_fs::read(&shard_cache_path).await {
                 Ok(cached_bytes) => {
                     // Decode the cached shard
                     return parse_records(
                         cached_bytes,
+                        name.clone(),
                         self.channel.base_url.clone(),
                         self.package_base_url.clone(),
                     )
@@ -194,20 +247,23 @@ impl SubdirClient for ShardedSubdir {
             }
         }
 
-        if matches!(
-            self.cache_action,
-            CacheAction::UseCacheOnly | CacheAction::ForceCacheOnly
-        ) {
-            return Err(GatewayError::CacheError(format!(
-                "the shard for package '{}' is not in the cache",
-                name.as_source()
-            )));
+        if self.cache_policy.is_cache_only() {
+            // The cache holds the packages earlier queries walked, so a shard
+            // that was never fetched means this query found nothing about the
+            // package, not that the subdir is broken. Callers opt in to that
+            // reading; see `SourceConfig::missing_shards_are_empty`. A missing
+            // shard *index* is a different matter and stays an error either
+            // way: without it nothing is known about the subdir at all.
+            if self.cache_policy.missing_shards_are_empty {
+                return Ok(FetchedPackage::empty());
+            }
+            return Err(GatewayError::ShardNotCached(name.as_source().to_string()));
         }
 
         // Download the shard
         let shard_url = self
             .shards_base_url
-            .join(&format!("{shard:x}.msgpack.zst"))
+            .join(&format!("{}.msgpack.zst", hex::encode(shard)))
             .expect("invalid shard url");
 
         let shard_request = self
@@ -225,9 +281,10 @@ impl SubdirClient for ShardedSubdir {
                     .map(tokio::sync::Semaphore::acquire),
             )
             .await;
-            let reporter = reporter
-                .and_then(Reporter::download_reporter)
-                .map(|r| (r, r.on_download_start(&shard_url)));
+            let download = DownloadProgressGuard::start(
+                reporter.and_then(Reporter::download_reporter),
+                &shard_url,
+            );
             let shard_response = self
                 .client
                 .client()
@@ -237,18 +294,16 @@ impl SubdirClient for ShardedSubdir {
                 .map_err(FetchRepoDataError::from)?;
 
             let bytes = shard_response
-                .bytes_with_progress(reporter)
+                .bytes_with_progress(download.reporter())
                 .await
                 .map_err(FetchRepoDataError::from)?;
 
-            if let Some((reporter, index)) = reporter {
-                reporter.on_download_complete(&shard_url, index);
-            }
+            download.finish(&shard_url);
 
             bytes
         };
 
-        let shard_bytes = decode_zst_bytes_async(shard_bytes, shard_url).await?;
+        let shard_bytes = decode_verified_shard_async(shard_bytes, *shard, shard_url).await?;
 
         // Create a future to write the cached bytes to disk
         let write_to_cache_fut = write_shard_to_cache(shard_cache_path, shard_bytes.clone());
@@ -256,6 +311,7 @@ impl SubdirClient for ShardedSubdir {
         // Create a future to parse the records from the shard
         let parse_records_fut = parse_records(
             shard_bytes,
+            name.clone(),
             self.channel.base_url.clone(),
             self.package_base_url.clone(),
         );
@@ -266,8 +322,23 @@ impl SubdirClient for ShardedSubdir {
         Ok(records)
     }
 
-    fn package_names(&self) -> Vec<String> {
+    fn package_names(&self, _selection: PackageFormatSelection) -> Vec<String> {
         self.sharded_repodata.shards.keys().cloned().collect()
+    }
+
+    fn repodata_revisions(&self) -> &RepodataRevisions {
+        &self.sharded_repodata.info.repodata_revisions
+    }
+
+    fn channel_relations(&self) -> Option<&ChannelRelations> {
+        self.sharded_repodata.info.channel_relations.as_ref()
+    }
+
+    fn virtual_package_detectors(&self) -> Option<&DetectorRegistrationMetadata> {
+        self.sharded_repodata
+            .info
+            .virtual_package_detectors
+            .as_ref()
     }
 }
 

@@ -17,8 +17,8 @@ use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 use tokio_util::io::StreamReader;
 use url::Url;
 
-use crate::tokio::async_read::get_file_from_tar_archive;
 use crate::ExtractError;
+use crate::tokio::async_read::get_file_from_tar_archive;
 
 /// Stream the full package response and extract a single file by path.
 ///
@@ -65,7 +65,7 @@ pub async fn fetch_file_from_remote_full_download(
             let mut zip_reader = ZipFileReader::new(&mut buf_reader);
 
             let mut found: Option<Vec<u8>> = None;
-            let prefix = crate::tokio::async_read::conda_entry_prefix(target_path);
+            let prefix = crate::archive::Section::containing(target_path).zip_prefix();
 
             while let Some(mut entry) = zip_reader
                 .next_with_entry()

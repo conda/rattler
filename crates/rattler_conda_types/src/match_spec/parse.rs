@@ -1,38 +1,38 @@
-use std::{borrow::Cow, collections::HashSet, ops::Not, str::FromStr, sync::Arc};
+use std::{borrow::Cow, ops::Not, str::FromStr, sync::Arc};
 
 use nom::{
+    Finish, IResult, Parser,
     branch::alt,
     bytes::complete::{tag, take_till1, take_until, take_while, take_while1},
-    character::complete::{char, multispace0, multispace1, one_of, space0},
-    combinator::{opt, recognize},
-    error::{context, ContextError, ParseError},
+    character::complete::{char, multispace0, one_of, space0},
+    combinator::{map, opt, recognize},
+    error::{ContextError, ParseError, context},
     multi::{separated_list0, separated_list1},
     sequence::{delimited, preceded, separated_pair, terminated},
-    Finish, IResult, Parser,
 };
-use rattler_digest::{parse_digest_from_hex, Md5, Sha256};
+use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 use smallvec::SmallVec;
 use thiserror::Error;
 use typed_path::Utf8TypedPath;
 use url::Url;
 
 use super::{
-    matcher::{StringMatcher, StringMatcherParseError},
     MatchSpec,
+    matcher::{StringMatcher, StringMatcherParseError},
 };
-use crate::match_spec::condition::parse_condition;
+use crate::match_spec::condition::parse_condition_with_options;
 use crate::{
+    Channel, ChannelConfig, NamelessMatchSpec, ParseChannelError, ParseMatchSpecOptions,
+    ParseStrictness, ParseVersionError, Subdir, VersionSpec,
     build_spec::{BuildNumberSpec, ParseBuildNumberSpecError},
+    flags::is_valid_matchspec_flag,
     match_spec::package_name_matcher::{PackageNameMatcher, PackageNameMatcherParseError},
     package::CondaArchiveIdentifier,
     utils::{path::is_absolute_path, url::parse_scheme},
     version_spec::{
-        is_start_of_version_constraint,
+        ParseVersionSpecError, is_start_of_version_constraint,
         version_tree::{recognize_constraint, recognize_version},
-        ParseVersionSpecError,
     },
-    Channel, ChannelConfig, NamelessMatchSpec, ParseChannelError, ParseMatchSpecOptions,
-    ParseStrictness, ParseVersionError, Platform, VersionSpec,
 };
 
 /// The type of parse error that occurred when parsing match spec.
@@ -61,6 +61,12 @@ pub enum ParseMatchSpecError {
     /// Invalid key in match spec
     #[error("invalid bracket key: {0}")]
     InvalidBracketKey(String),
+
+    /// An extras group name does not conform to the CEP 44 grammar.
+    #[error(
+        "invalid extras group name '{0}': names must match the pattern [a-z0-9_.+-] and be between 1 and 64 characters long"
+    )]
+    InvalidExtraName(String),
 
     /// Missing package name in match spec
     #[error("missing package name")]
@@ -109,19 +115,29 @@ pub enum ParseMatchSpecError {
     MoreThanOneSemicolon,
 
     /// Deprecated `; if` syntax used
-    #[error("the '; if' syntax for conditional dependencies is deprecated, use '[when=\"...\"]' bracket syntax instead")]
+    #[error(
+        "the '; if' syntax for conditional dependencies is deprecated, use '[when=\"...\"]' bracket syntax instead"
+    )]
     DeprecatedIfSyntax,
 
     /// Invalid condition in match spec
     #[error("could not parse condition {0}: {1}")]
     InvalidCondition(String, String),
 
+    /// Invalid flag in match spec
+    #[error("invalid flag matcher: {0}")]
+    InvalidFlagMatcher(String),
+
     /// Only exact package name matchers are allowed but a glob was provided
-    #[error("\"{0}\" looks like a glob but only exact package names are allowed, package names can only contain 0-9, a-z, A-Z, -, _, or .")]
+    #[error(
+        "\"{0}\" looks like a glob but only exact package names are allowed, package names can only contain 0-9, a-z, A-Z, -, _, or ."
+    )]
     OnlyExactPackageNameMatchersAllowedGlob(String),
 
     /// Only exact package name matchers are allowed but a regex was provided
-    #[error("\"{0}\" looks like a regex but only exact package names are allowed, package names can only contain 0-9, a-z, A-Z, -, _, or .")]
+    #[error(
+        "\"{0}\" looks like a regex but only exact package names are allowed, package names can only contain 0-9, a-z, A-Z, -, _, or ."
+    )]
     OnlyExactPackageNameMatchersAllowedRegex(String),
 }
 
@@ -143,61 +159,129 @@ impl MatchSpec {
     }
 }
 
-/// Strips a comment from a match spec. A comment is preceded by a '#' followed
-/// by the comment itself. This functions splits the matchspec into the
-/// matchspec and comment part.
-fn strip_comment(input: &str) -> (&str, Option<&str>) {
-    input
-        .split_once('#')
-        .map_or_else(|| (input, None), |(spec, comment)| (spec, Some(comment)))
+/// Returns whether `input` starts a bracket section with a known `MatchSpec` key.
+fn starts_bracket_fields(input: &str) -> bool {
+    let Some(contents) = input.strip_prefix('[') else {
+        return false;
+    };
+    let contents = contents.trim_start();
+    let key_end = contents
+        .char_indices()
+        .take_while(|(_, character)| character.is_alphanumeric() || matches!(character, '_' | '-'))
+        .map(|(position, character)| position + character.len_utf8())
+        .last()
+        .unwrap_or(0);
+    let key = &contents[..key_end];
+    // Any identifier followed by `=` marks a field section; unknown keys are
+    // rejected later with a precise error. A key whitelist here would leave
+    // quotes untracked for unknown keys, so a `#` inside a quoted value would
+    // be stripped as a comment. Subdir selectors (`[linux-64]`) and glob
+    // character classes have no `=` and still fall through.
+    !key.is_empty() && contents[key_end..].trim_start().starts_with('=')
 }
 
-/// Rejects the deprecated `; if` syntax and returns an error if found.
-/// Users should migrate to the new `[when="..."]` bracket syntax.
-/// Also returns an error for bare semicolons (more than one).
-fn reject_deprecated_if_syntax(input: &str) -> Result<&str, ParseMatchSpecError> {
-    // Fast path: no semicolons at all (99%+ of match specs)
-    if input.find(';').is_none() {
-        return Ok(input.trim());
+/// Returns up to `limit` occurrences of `needle` outside quoted bracket fields.
+fn unquoted_positions(input: &str, needle: char, limit: usize) -> SmallVec<[usize; 2]> {
+    let mut positions = SmallVec::new();
+    let mut characters = input.char_indices().peekable();
+    let mut quote = None;
+    let mut field_depth = 0_u32;
+
+    while let Some((position, character)) = characters.next() {
+        if let Some(quote_character) = quote {
+            match character {
+                '\\' => {
+                    characters.next();
+                }
+                character if character == quote_character => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+
+        match character {
+            '[' if field_depth > 0 => field_depth += 1,
+            '[' if starts_bracket_fields(&input[position..]) => field_depth = 1,
+            ']' if field_depth > 0 => field_depth -= 1,
+            '\'' | '"'
+                if field_depth > 0
+                    && input[..position]
+                        .trim_end()
+                        .chars()
+                        .next_back()
+                        .is_some_and(|previous| matches!(previous, '=' | '[' | ',')) =>
+            {
+                quote = Some(character);
+            }
+            character if character == needle => {
+                positions.push(position);
+                if positions.len() == limit {
+                    break;
+                }
+            }
+            _ => {}
+        }
     }
 
-    // Check for deprecated "; if" syntax first (more helpful error)
-    if has_if_statement(input) {
+    positions
+}
+
+/// Splits an unquoted comment from a `MatchSpec` while retaining URL fragments
+/// and other `#` characters inside bracket scalar values.
+fn strip_comment(input: &str) -> (&str, Option<&str>) {
+    unquoted_positions(input, '#', 1)
+        .first()
+        .copied()
+        .map_or_else(
+            || (input, None),
+            |position| (&input[..position], Some(&input[position + 1..])),
+        )
+}
+
+/// Rejects the deprecated `; if` syntax and multiple unquoted semicolons.
+fn reject_deprecated_if_syntax(input: &str) -> Result<&str, ParseMatchSpecError> {
+    let semicolons = unquoted_positions(input, ';', 2);
+    let Some(&first) = semicolons.first() else {
+        return Ok(input.trim());
+    };
+
+    let after = input[first + 1..].trim_start();
+    if after
+        .strip_prefix("if")
+        .is_some_and(|remainder| remainder.starts_with(char::is_whitespace))
+    {
         return Err(ParseMatchSpecError::DeprecatedIfSyntax);
     }
-
-    // Check that we only have a single semicolon (if any)
-    if input.matches(';').count() > 1 {
+    if semicolons.len() > 1 {
         return Err(ParseMatchSpecError::MoreThanOneSemicolon);
     }
 
-    // No deprecated syntax found, return the input as is
     Ok(input.trim())
-}
-
-/// Check if the input contains the deprecated `; if` syntax
-fn has_if_statement(input: &str) -> bool {
-    let mut parser = (
-        // Take everything up to "; if"
-        nom::bytes::complete::take_until::<_, _, nom::error::Error<&str>>(";"),
-        // Match "; if " with flexible whitespace
-        (
-            multispace0::<_, nom::error::Error<&str>>,
-            char(';'),
-            multispace0,
-            tag("if"),
-            multispace1, // At least one whitespace after "if"
-        ),
-    );
-
-    parser.parse(input).is_ok()
 }
 
 /// An optimized data structure to store key value pairs in between a bracket
 /// string `[key1=value1, key2=value2]`. The optimization stores two such values
 /// on the stack and otherwise allocates a vector on the heap. Two is chosen
 /// because that seems to be more than enough for most use cases.
-type BracketVec<'a> = SmallVec<[(&'a str, &'a str); 2]>;
+type BracketVec<'a> = SmallVec<[(&'a str, BracketValue<'a>); 2]>;
+
+/// A value in a bracket string, recording whether it was written as a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BracketValue<'a> {
+    /// A bare or quoted value, such as `1.2.3` or `"1.2.3"`, without quotes.
+    Scalar(&'a str),
+    /// A list such as `[a, b]`, holding the text between the brackets.
+    List(&'a str),
+}
+
+impl<'a> BracketValue<'a> {
+    /// The value's text, without quotes or list brackets.
+    fn as_str(self) -> &'a str {
+        match self {
+            BracketValue::Scalar(value) | BracketValue::List(value) => value,
+        }
+    }
+}
 
 /// A parse combinator to filter whitespace if front and after another parser.
 fn whitespace_enclosed<'a, F, O, E: ParseError<&'a str>>(
@@ -330,31 +414,39 @@ fn parse_bracket_list(input: &str) -> Result<BracketVec<'_>, ParseMatchSpecError
     }
 
     /// Parses a value in a bracket string.
-    fn parse_value(input: &str) -> IResult<&str, &str> {
+    fn parse_value(input: &str) -> IResult<&str, BracketValue<'_>> {
         whitespace_enclosed(context(
             "value",
             alt((
-                parse_quoted_string_with_escapes('"'),
-                parse_quoted_string_with_escapes('\''),
-                delimited(char('['), take_until("]"), char(']')),
-                take_till1(|c| c == ',' || c == ']' || c == '\'' || c == '"'),
+                map(
+                    delimited(char('['), take_until("]"), char(']')),
+                    BracketValue::List,
+                ),
+                map(
+                    alt((
+                        parse_quoted_string_with_escapes('"'),
+                        parse_quoted_string_with_escapes('\''),
+                        take_till1(|c| c == ',' || c == ']' || c == '\'' || c == '"'),
+                    )),
+                    BracketValue::Scalar,
+                ),
             )),
         ))
         .parse(input)
     }
 
     /// Parses a `key=value` pair
-    fn parse_key_value(input: &str) -> IResult<&str, (&str, &str)> {
+    fn parse_key_value(input: &str) -> IResult<&str, (&str, BracketValue<'_>)> {
         separated_pair(parse_key, char('='), parse_value).parse(input)
     }
 
     /// Parses a list of `key=value` pairs separated by commas
-    fn parse_key_value_list(input: &str) -> IResult<&str, Vec<(&str, &str)>> {
+    fn parse_key_value_list(input: &str) -> IResult<&str, Vec<(&str, BracketValue<'_>)>> {
         separated_list0(whitespace_enclosed(char(',')), parse_key_value).parse(input)
     }
 
     /// Parses an entire bracket string
-    fn parse_bracket_list(input: &str) -> IResult<&str, Vec<(&str, &str)>> {
+    fn parse_bracket_list(input: &str) -> IResult<&str, Vec<(&str, BracketValue<'_>)>> {
         delimited(char('['), parse_key_value_list, char(']')).parse(input)
     }
 
@@ -367,41 +459,103 @@ fn parse_bracket_list(input: &str) -> Result<BracketVec<'_>, ParseMatchSpecError
 /// Strips the brackets part of the matchspec returning the rest of the
 /// matchspec and  the contents of the brackets as a `Vec<&str>`.
 fn strip_brackets(input: &str) -> Result<(Cow<'_, str>, BracketVec<'_>), ParseMatchSpecError> {
-    // Fast path: skip the regex entirely if no brackets present.
-    if !input.contains('[') {
+    // Brackets are a balanced `[...]` group at the end of the spec.
+    if !input.ends_with(']') {
         return Ok((input.into(), SmallVec::new()));
     }
 
-    if let Some(matches) =
-        lazy_regex::regex!(r#".*(\[(?:[^\[\]]|\[(?:[^\[\]]|\[.*\])*\])*\])$"#).captures(input)
-    {
-        let bracket_str = matches.get(1).unwrap().as_str();
-        let bracket_contents = parse_bracket_list(bracket_str)?;
-
-        let input = if let Some(input) = input.strip_suffix(bracket_str) {
-            Cow::Borrowed(input)
-        } else {
-            Cow::Owned(input.replace(bracket_str, ""))
-        };
-
-        Ok((input, bracket_contents))
-    } else {
-        Ok((input.into(), SmallVec::new()))
+    // Scan forward for the group that closes at the end of the input,
+    // ignoring brackets inside quoted values: a `]` in `fn='a]b'` is content,
+    // and counting it would slice the section wrong or reject it as
+    // unbalanced.
+    let mut depth = 0usize;
+    let mut open = None;
+    let mut quote = None;
+    let mut characters = input.char_indices();
+    while let Some((idx, character)) = characters.next() {
+        if let Some(quote_character) = quote {
+            match character {
+                '\\' => {
+                    characters.next();
+                }
+                character if character == quote_character => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        match character {
+            '\'' | '"' if depth > 0 => quote = Some(character),
+            '[' => {
+                if depth == 0 {
+                    open = Some(idx);
+                }
+                depth += 1;
+            }
+            ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && idx != input.len() - 1 {
+                    open = None;
+                }
+            }
+            _ => {}
+        }
     }
+
+    let (Some(open), 0, None) = (open, depth, quote) else {
+        // The input ends with `]` but no well-formed bracket group closes at
+        // the end. Report the malformed section instead of letting bracket
+        // text flow into the positional grammar, where it could accidentally
+        // parse as something else.
+        return Err(ParseMatchSpecError::InvalidBracket);
+    };
+
+    let bracket_contents = parse_bracket_list(&input[open..])?;
+    Ok((Cow::Borrowed(&input[..open]), bracket_contents))
+}
+
+/// Returns whether `name` conforms to the CEP 44 optional dependency group
+/// name grammar: the regex `[a-z0-9_.+-]{1,64}`. This is enforced when parsing
+/// `extras` so we never accept (and later serialize) group names that would be
+/// invalid metadata per the spec.
+pub(crate) fn is_valid_extra_group_name(name: &str) -> bool {
+    let mut len = 0usize;
+    for c in name.chars() {
+        if !(c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | '+')) {
+            return false;
+        }
+        len += 1;
+    }
+    (1..=64).contains(&len)
 }
 
 /// Parses a list of optional dependencies from a string `feat1, feat2, feat3]`
 /// -> `vec![feat1, feat2, feat3]`.
+///
+/// Group names are validated against the CEP 44 grammar (`[a-z0-9_.+-]{1,64}`);
+/// names that do not conform produce a [`ParseMatchSpecError::InvalidExtraName`]
+/// error.
 pub fn parse_extras(input: &str) -> Result<Vec<String>, ParseMatchSpecError> {
-    use nom::{
-        combinator::{all_consuming, map},
-        multi::separated_list1,
-    };
+    use nom::{combinator::all_consuming, multi::separated_list1};
+
+    // Permissive tokenizer character set: anything that could plausibly be part
+    // of a group name. The strict CEP 44 grammar is enforced separately below so
+    // that a non-conforming name yields a descriptive error rather than an
+    // opaque "invalid bracket".
+    fn is_name_token_char(c: char) -> bool {
+        c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '+')
+    }
 
     fn parse_feature_name(i: &str) -> IResult<&str, &str> {
+        // A feature name is either a bare identifier or an (optionally) quoted
+        // string, so that Python-style lists like `["science", 'plot']` parse
+        // the same as `[science, plot]`.
         delimited(
             multispace0,
-            take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+            alt((
+                parse_quoted_string_with_escapes('"'),
+                parse_quoted_string_with_escapes('\''),
+                take_while1(is_name_token_char),
+            )),
             multispace0,
         )
         .parse(i)
@@ -411,10 +565,52 @@ pub fn parse_extras(input: &str) -> Result<Vec<String>, ParseMatchSpecError> {
         separated_list1(char(','), map(parse_feature_name, |s: &str| s.to_string())).parse(i)
     }
 
-    match all_consuming(parse_features).parse(input).finish() {
-        Ok((_remaining, features)) => Ok(features),
-        Err(_e) => Err(ParseMatchSpecError::InvalidBracket),
+    let features = match all_consuming(parse_features).parse(input).finish() {
+        Ok((_remaining, features)) => features,
+        Err(_e) => return Err(ParseMatchSpecError::InvalidBracket),
+    };
+
+    // Enforce the CEP 44 group name grammar so we never produce metadata that is
+    // not up to spec (lowercase only, `[a-z0-9_.+-]`, at most 64 characters).
+    for name in &features {
+        if !is_valid_extra_group_name(name) {
+            return Err(ParseMatchSpecError::InvalidExtraName(name.clone()));
+        }
     }
+
+    Ok(features)
+}
+
+/// Parses variant flags from either a single string or a comma-separated list.
+pub fn parse_flags(input: &str) -> Result<Vec<StringMatcher>, ParseMatchSpecError> {
+    input
+        .split(',')
+        .map(|raw| {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                return Err(ParseMatchSpecError::InvalidFlagMatcher(raw.to_string()));
+            }
+
+            let flag = raw
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .or_else(|| {
+                    raw.strip_prefix('\'')
+                        .and_then(|value| value.strip_suffix('\''))
+                })
+                .map_or_else(|| Cow::Borrowed(raw), unescape_string);
+
+            parse_flag(&flag)
+        })
+        .collect()
+}
+
+/// Parses a single variant flag matcher, such as `cuda` or `blas:*`.
+fn parse_flag(flag: &str) -> Result<StringMatcher, ParseMatchSpecError> {
+    if !is_valid_matchspec_flag(flag) {
+        return Err(ParseMatchSpecError::InvalidFlagMatcher(flag.to_string()));
+    }
+    StringMatcher::from_str(flag).map_err(ParseMatchSpecError::from)
 }
 
 /// Parses a [`BracketVec`] into precise components
@@ -426,18 +622,20 @@ fn parse_bracket_vec_into_components(
     let mut match_spec = match_spec;
 
     if options.strictness() == ParseStrictness::Strict {
-        // check for duplicate keys
-        let mut seen = HashSet::new();
+        // Reject duplicate keys. Bracket lists are tiny, so a linear scan beats
+        // a `HashSet`.
+        let mut seen: SmallVec<[&str; 8]> = SmallVec::new();
         for (key, _) in &bracket {
             if seen.contains(key) {
                 return Err(ParseMatchSpecError::MultipleValueForKey((*key).to_string()));
             }
-            seen.insert(key);
+            seen.push(key);
         }
     }
 
     for elem in bracket {
-        let (key, value) = elem;
+        let (key, bracket_value) = elem;
+        let value = bracket_value.as_str();
         match key {
             "version" => {
                 match_spec.version = Some(VersionSpec::from_str(value, options.strictness())?);
@@ -445,11 +643,36 @@ fn parse_bracket_vec_into_components(
             "build" => match_spec.build = Some(StringMatcher::from_str(value)?),
             "build_number" => match_spec.build_number = Some(BuildNumberSpec::from_str(value)?),
             "extras" => {
-                // Optional features are still experimental
-                if options.allow_experimental_extras() {
-                    match_spec.extras = Some(parse_extras(value)?);
+                if options.allow_extras() {
+                    // CEP 44: a string selects exactly one group, so
+                    // `extras="a,b"` is an invalid name rather than two
+                    // groups. Only `[a, b]` is a list.
+                    match_spec.extras = Some(match bracket_value {
+                        BracketValue::Scalar(name) => {
+                            let name = name.trim();
+                            if !is_valid_extra_group_name(name) {
+                                return Err(ParseMatchSpecError::InvalidExtraName(
+                                    name.to_string(),
+                                ));
+                            }
+                            vec![name.to_string()]
+                        }
+                        BracketValue::List(items) => parse_extras(items)?,
+                    });
                 } else {
                     return Err(ParseMatchSpecError::InvalidBracketKey("extras".to_string()));
+                }
+            }
+            "flags" => {
+                if options.allow_flags() {
+                    // Same rule as `extras`: a string is a single flag, so
+                    // `flags="a,b"` is an invalid flag rather than two.
+                    match_spec.flags = Some(match bracket_value {
+                        BracketValue::Scalar(flag) => vec![parse_flag(flag.trim())?],
+                        BracketValue::List(items) => parse_flags(items)?,
+                    });
+                } else {
+                    return Err(ParseMatchSpecError::InvalidBracketKey("flags".to_string()));
                 }
             }
             "sha256" => {
@@ -500,11 +723,11 @@ fn parse_bracket_vec_into_components(
             }
             "when" => {
                 // Conditional dependencies using bracket syntax
-                if options.allow_experimental_conditionals() {
+                if options.allow_conditionals() {
                     // Unescape the value in case it contains escaped quotes
                     let unescaped_value = unescape_string(value);
                     let (remainder, condition) =
-                        parse_condition(&unescaped_value).map_err(|e| {
+                        parse_condition_with_options(&unescaped_value, options).map_err(|e| {
                             ParseMatchSpecError::InvalidCondition(value.to_string(), e.to_string())
                         })?;
 
@@ -520,8 +743,8 @@ fn parse_bracket_vec_into_components(
                     return Err(ParseMatchSpecError::InvalidBracketKey("when".to_string()));
                 }
             }
-            // TODO: Still need to add `features` and `license_family`
-            // to the match spec.
+            "license_family" => match_spec.license_family = Some(value.to_string()),
+            "namespace" => match_spec.namespace = Some(value.to_string()),
             _ => Err(ParseMatchSpecError::InvalidBracketKey(key.to_owned()))?,
         }
     }
@@ -557,12 +780,43 @@ fn strip_package_name(
     input: &str,
     exact_names_only: bool,
 ) -> Result<(PackageNameMatcher, &str), ParseMatchSpecError> {
+    let trimmed = input.trim();
+
+    // A regex name is anchored `^...$` and may contain whitespace and
+    // version-constraint characters (e.g. `^py(?!py).*$`), so the name ends
+    // at the first `$` followed by nothing, whitespace, or a constraint
+    // start. The final `$` would swallow a regex build matcher.
+    if trimmed.starts_with('^') {
+        let end = trimmed
+            .match_indices('$')
+            .map(|(index, _)| index)
+            .find(|&index| {
+                trimmed[index + 1..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || is_start_of_version_constraint(c))
+            });
+        if let Some(end) = end {
+            let (package_name, rest) = trimmed.split_at(end + 1);
+            let package_name = PackageNameMatcher::from_str(package_name)
+                .map_err(ParseMatchSpecError::InvalidPackageNameMatcher)?;
+            if let PackageNameMatcher::Regex(regex) = &package_name {
+                if exact_names_only {
+                    return Err(
+                        ParseMatchSpecError::OnlyExactPackageNameMatchersAllowedRegex(
+                            regex.as_str().to_string(),
+                        ),
+                    );
+                }
+                return Ok((package_name, rest.trim()));
+            }
+        }
+    }
+
     let (rest, package_name) =
-        take_while1(|c: char| !c.is_whitespace() && !is_start_of_version_constraint(c))(
-            input.trim(),
-        )
-        .finish()
-        .map_err(|_err: nom::error::Error<_>| ParseMatchSpecError::MissingPackageName)?;
+        take_while1(|c: char| !c.is_whitespace() && !is_start_of_version_constraint(c))(trimmed)
+            .finish()
+            .map_err(|_err: nom::error::Error<_>| ParseMatchSpecError::MissingPackageName)?;
 
     let trimmed_package_name = package_name.trim();
     if trimmed_package_name.is_empty() {
@@ -816,13 +1070,22 @@ impl NamelessMatchSpec {
 fn parse_channel_and_subdir(
     input: &str,
 ) -> Result<(Option<Channel>, Option<String>), ParseMatchSpecError> {
-    let channel_config = ChannelConfig::default_with_root_dir(
-        std::env::current_dir().expect("Could not get current directory"),
-    );
+    // An empty matchspec (such as caused by ::some-package)
+    // does not have channel or namespace. See https://github.com/conda/rattler/issues/2736
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok((None, None));
+    }
+
+    // The root directory only resolves relative path channels. With an
+    // empty-root fallback those fail with a parse error instead of panicking
+    // when the current directory is unavailable.
+    let channel_config =
+        ChannelConfig::default_with_root_dir(std::env::current_dir().unwrap_or_default());
 
     if let Some((channel, subdir)) = input.rsplit_once('/') {
         // If the subdir is a platform, we assume the channel has a subdir
-        if Platform::from_str(subdir).is_ok() {
+        if Subdir::from_str(subdir).is_ok() {
             return Ok((
                 Some(Channel::from_str(channel, &channel_config)?),
                 Some(subdir.to_string()),
@@ -854,25 +1117,25 @@ pub(crate) fn matchspec_parser(
     // TODO: What is this? I've never seen it
 
     // 4. Parse as url
-    if nameless_match_spec.url.is_none() {
-        if let Some(url) = parse_url_like(&input)? {
-            let archive = CondaArchiveIdentifier::try_from_url(&url);
-            let name = archive.and_then(|a| PackageNameMatcher::from_str(&a.identifier.name).ok());
+    if nameless_match_spec.url.is_none()
+        && let Some(url) = parse_url_like(&input)?
+    {
+        let archive = CondaArchiveIdentifier::try_from_url(&url);
+        let name = archive.and_then(|a| PackageNameMatcher::from_str(&a.identifier.name).ok());
 
-            if let Some(name) = name {
-                // Only return the 'url' and 'name' to avoid miss parsing the rest of the
-                // information. e.g. when a version is provided in the url is not the
-                // actual version this might be a problem when solving.
-                return Ok(MatchSpec {
-                    url: Some(url),
-                    name,
-                    ..Default::default()
-                });
-            } else {
-                // TODO: This should also work without a proper name from the url filename
-                // If we can't figure out the name from the URL, return an error
-                return Err(ParseMatchSpecError::MissingPackageName);
-            }
+        if let Some(name) = name {
+            // Only return the 'url' and 'name' to avoid miss parsing the rest of the
+            // information. e.g. when a version is provided in the url is not the
+            // actual version this might be a problem when solving.
+            return Ok(MatchSpec {
+                url: Some(url),
+                name,
+                ..Default::default()
+            });
+        } else {
+            // TODO: This should also work without a proper name from the url filename
+            // If we can't figure out the name from the URL, return an error
+            return Err(ParseMatchSpecError::MissingPackageName);
         }
     }
 
@@ -984,21 +1247,21 @@ mod tests {
 
     use assert_matches::assert_matches;
     use indexmap::IndexMap;
-    use rattler_digest::{parse_digest_from_hex, Md5, Sha256};
+    use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
     use rstest::rstest;
     use serde::Serialize;
     use smallvec::smallvec;
     use url::Url;
 
     use super::{
-        parse_channel_and_subdir, split_version_and_build, strip_brackets, strip_package_name,
-        unescape_string, BracketVec, MatchSpec, ParseMatchSpecError,
+        BracketValue::Scalar, BracketVec, MatchSpec, ParseMatchSpecError, parse_channel_and_subdir,
+        split_version_and_build, strip_brackets, strip_package_name, unescape_string,
     };
     use crate::match_spec::parse::parse_extras;
     use crate::{
-        match_spec::parse::parse_bracket_list, BuildNumberSpec, Channel, ChannelConfig,
-        NamelessMatchSpec, ParseChannelError, ParseMatchSpecOptions, ParseStrictness,
-        ParseStrictness::*, Version, VersionSpec,
+        BuildNumberSpec, Channel, ChannelConfig, MatchSpecCondition, NamelessMatchSpec,
+        ParseChannelError, ParseMatchSpecOptions, ParseStrictness, ParseStrictness::*, Version,
+        VersionSpec, match_spec::parse::parse_bracket_list,
     };
 
     fn channel_config() -> ChannelConfig {
@@ -1011,27 +1274,28 @@ mod tests {
     fn test_strip_brackets() {
         let result = strip_brackets(r#"bla [version="1.2.3"]"#).unwrap();
         assert_eq!(result.0, "bla ");
-        let expected: BracketVec<'_> = smallvec![("version", "1.2.3")];
+        let expected: BracketVec<'_> = smallvec![("version", Scalar("1.2.3"))];
         assert_eq!(result.1, expected);
 
         let result = strip_brackets(r#"bla [version='1.2.3']"#).unwrap();
         assert_eq!(result.0, "bla ");
-        let expected: BracketVec<'_> = smallvec![("version", "1.2.3")];
+        let expected: BracketVec<'_> = smallvec![("version", Scalar("1.2.3"))];
         assert_eq!(result.1, expected);
 
         let result = strip_brackets(r#"bla [version=1]"#).unwrap();
         assert_eq!(result.0, "bla ");
-        let expected: BracketVec<'_> = smallvec![("version", "1")];
+        let expected: BracketVec<'_> = smallvec![("version", Scalar("1"))];
         assert_eq!(result.1, expected);
 
         let result = strip_brackets(r#"conda-forge::bla[version=1]"#).unwrap();
         assert_eq!(result.0, "conda-forge::bla");
-        let expected: BracketVec<'_> = smallvec![("version", "1")];
+        let expected: BracketVec<'_> = smallvec![("version", Scalar("1"))];
         assert_eq!(result.1, expected);
 
         let result = strip_brackets(r#"bla [version="1.2.3", build_number=1]"#).unwrap();
         assert_eq!(result.0, "bla ");
-        let expected: BracketVec<'_> = smallvec![("version", "1.2.3"), ("build_number", "1")];
+        let expected: BracketVec<'_> =
+            smallvec![("version", Scalar("1.2.3")), ("build_number", Scalar("1"))];
         assert_eq!(result.1, expected);
     }
 
@@ -1090,6 +1354,19 @@ mod tests {
         assert_matches!(
             split_version_and_build("==1!164.3095,<1!165=py27_0", Strict),
             Err(ParseMatchSpecError::InvalidBuildString(_))
+        );
+
+        assert_matches!(
+            split_version_and_build("=3.7b_", Lenient),
+            Ok(("=3.7b_", None))
+        );
+        assert_matches!(
+            split_version_and_build("==3.7b_", Strict),
+            Ok(("==3.7b_", None))
+        );
+        assert_matches!(
+            split_version_and_build("=1.0_=py27_0", Lenient),
+            Ok(("=1.0_", Some("py27_0")))
         );
 
         assert_matches!(
@@ -1269,51 +1546,51 @@ mod tests {
     fn test_parse_bracket_list() {
         assert_eq!(
             parse_bracket_list("[version=1.0.1]").unwrap().as_ref(),
-            &[("version", "1.0.1")]
+            &[("version", Scalar("1.0.1"))]
         );
         assert_eq!(
             parse_bracket_list("[version='1.0.1']").unwrap().as_ref(),
-            &[("version", "1.0.1")]
+            &[("version", Scalar("1.0.1"))]
         );
         assert_eq!(
             parse_bracket_list("[version=\"1.0.1\"]").unwrap().as_ref(),
-            &[("version", "1.0.1")]
+            &[("version", Scalar("1.0.1"))]
         );
 
         assert_eq!(
             parse_bracket_list("[version=1.0.1, build=3]")
                 .unwrap()
                 .as_ref(),
-            &[("version", "1.0.1"), ("build", "3")]
+            &[("version", Scalar("1.0.1")), ("build", Scalar("3"))]
         );
         assert_eq!(
             parse_bracket_list("[version='1.0.1', build=3]")
                 .unwrap()
                 .as_ref(),
-            &[("version", "1.0.1"), ("build", "3")]
+            &[("version", Scalar("1.0.1")), ("build", Scalar("3"))]
         );
         assert_eq!(
             parse_bracket_list("[version=\"1.0.1\", build=3]")
                 .unwrap()
                 .as_ref(),
-            &[("version", "1.0.1"), ("build", "3")]
+            &[("version", Scalar("1.0.1")), ("build", Scalar("3"))]
         );
 
         assert_eq!(
             parse_bracket_list("[build=\"py2*\"]").unwrap().as_ref(),
-            &[("build", "py2*")]
+            &[("build", Scalar("py2*"))]
         );
 
         assert_eq!(
             parse_bracket_list("[build=py2*]").unwrap().as_ref(),
-            &[("build", "py2*")]
+            &[("build", Scalar("py2*"))]
         );
 
         assert_eq!(
             parse_bracket_list("[version=\"1.3,2.0\"]")
                 .unwrap()
                 .as_ref(),
-            &[("version", "1.3,2.0")]
+            &[("version", Scalar("1.3,2.0"))]
         );
     }
 
@@ -1517,6 +1794,27 @@ mod tests {
         assert!(spec.namespace.is_none());
     }
 
+    /// An empty channel component (e.g. the leading `::` in `::foo`) means no
+    /// channel was specified at all, mirroring how an empty namespace
+    /// component is handled above. Regression tests for <https://github.com/conda/rattler/issues/2736>
+    #[test]
+    fn test_empty_channel() {
+        let spec = MatchSpec::from_str("::foo", Strict).unwrap();
+        assert!(spec.channel.is_none());
+        assert!(spec.namespace.is_none());
+
+        let spec = MatchSpec::from_str(":ns:foo", Strict).unwrap();
+        assert!(spec.channel.is_none());
+        assert_eq!(spec.namespace.as_deref(), Some("ns"));
+
+        let nameless = NamelessMatchSpec::from_str("::", Strict).unwrap();
+        assert!(nameless.channel.is_none());
+
+        // The bracket form `[channel=""]` must behave the same way.
+        let spec = MatchSpec::from_str("foo[channel=\"\"]", Strict).unwrap();
+        assert!(spec.channel.is_none());
+    }
+
     #[test]
     fn test_multiple_semicolons() {
         // "; if" pattern should produce DeprecatedIfSyntax even with multiple semicolons
@@ -1611,6 +1909,38 @@ mod tests {
     }
 
     #[test]
+    fn test_parsing_license_family() {
+        let spec = MatchSpec::from_str("python[license_family=MIT]", Strict).unwrap();
+        assert_eq!(spec.license_family, Some("MIT".into()));
+
+        // Roundtrip: Display -> parse must produce the same spec.
+        let reparsed = MatchSpec::from_str(&spec.to_string(), Strict).unwrap();
+        assert_eq!(reparsed.license_family, Some("MIT".into()));
+    }
+
+    #[test]
+    fn test_license_family_matching() {
+        use crate::{
+            PackageName, PackageRecord, Version, match_spec::Matches, package::BuildString,
+        };
+
+        let mut record = PackageRecord::new(
+            PackageName::from_str("numpy").unwrap(),
+            Version::from_str("1.24.0").unwrap(),
+            "py310h1234_0".parse::<BuildString>().unwrap(),
+        );
+        record.license_family = Some("MIT".to_string());
+
+        // license_family match.
+        let spec = MatchSpec::from_str("numpy[license_family=MIT]", Strict).unwrap();
+        assert!(spec.matches(&record));
+
+        // license_family mismatch.
+        let spec = MatchSpec::from_str("numpy[license_family=GPL]", Strict).unwrap();
+        assert!(!spec.matches(&record));
+    }
+
+    #[test]
     fn test_parsing_track_features() {
         let cases = vec![
             "python[track_features=\"pypy debug\"]",  // Space
@@ -1693,6 +2023,7 @@ mod tests {
             build_number: Some(BuildNumberSpec::from_str(">=6").unwrap()),
             file_name: Some("foo-1.0-py27_0.tar.bz2".to_string()),
             extras: None,
+            flags: None,
             channel: Some(
                 Channel::from_str("conda-forge", &channel_config())
                     .map(Arc::new)
@@ -1714,6 +2045,7 @@ mod tests {
                 .unwrap(),
             ),
             license: Some("MIT".into()),
+            license_family: Some("MIT".into()),
             condition: None,
             track_features: None,
         });
@@ -1731,6 +2063,114 @@ mod tests {
     }
 
     #[test]
+    fn test_build_only_matchspec_roundtrips() {
+        // A build without a version renders in brackets: the historic
+        // `foo * py39h123_0` placeholder reparsed with `version: Any` instead
+        // of `version: None`.
+        let spec = MatchSpec::from_str("foo[build=py39h123_0]", Strict).unwrap();
+        assert_eq!(spec.version, None);
+        assert!(spec.build.is_some());
+
+        let rendered = spec.to_string();
+        assert_eq!(rendered, r#"foo[build="py39h123_0"]"#);
+
+        for strictness in [ParseStrictness::Lenient, Strict] {
+            let reparsed = MatchSpec::from_str(&rendered, strictness).unwrap();
+            assert_eq!(reparsed, spec);
+        }
+    }
+
+    /// Legacy `Display` must quote scalars losslessly, never escape them:
+    /// the parser keeps escape sequences in scalar bracket values in place
+    /// (only `when=` and `flags=` unescape), so an escaped value reparses to
+    /// a different value.
+    #[test]
+    fn test_display_scalar_quoting_roundtrips() {
+        // Baseline fact about the parser: escapes are kept verbatim.
+        let parsed = MatchSpec::from_str(r#"python[fn="a\b"]"#, Strict).unwrap();
+        assert_eq!(parsed.file_name.as_deref(), Some(r"a\b"));
+
+        // Backslash value: Display -> parse must give back the same file_name.
+        let spec = MatchSpec {
+            file_name: Some(r"a\b".to_string()),
+            ..MatchSpec::from_str("python", Strict).unwrap()
+        };
+        let rendered = spec.to_string();
+        let reparsed = MatchSpec::from_str(&rendered, Strict)
+            .unwrap_or_else(|e| panic!("Display output {rendered:?} unparsable: {e}"));
+        assert_eq!(reparsed.file_name.as_deref(), Some(r"a\b"));
+
+        // Quote value: whenever the rendered form parses, the value must
+        // survive.
+        let spec = MatchSpec {
+            file_name: Some(r#"qu"ote"#.to_string()),
+            ..MatchSpec::from_str("python", Strict).unwrap()
+        };
+        let rendered = spec.to_string();
+        if let Ok(reparsed) = MatchSpec::from_str(&rendered, Strict) {
+            assert_eq!(reparsed.file_name.as_deref(), Some(r#"qu"ote"#));
+        }
+    }
+
+    /// A nested `when` has no syntax; `Display` must render it so parsing
+    /// fails loudly instead of panicking or dropping the condition.
+    #[test]
+    fn test_nested_when_display_fails_loudly() {
+        let leaf = MatchSpec {
+            condition: Some(MatchSpecCondition::MatchSpec(Box::new(
+                MatchSpec::from_str("__linux", Strict).unwrap(),
+            ))),
+            ..MatchSpec::from_str("python", Strict).unwrap()
+        };
+        let spec = MatchSpec {
+            condition: Some(MatchSpecCondition::MatchSpec(Box::new(leaf))),
+            ..MatchSpec::from_str("target", Strict).unwrap()
+        };
+
+        let rendered = spec.to_string();
+        assert!(
+            parse_conditional(&rendered).is_err(),
+            "rendered: {rendered}"
+        );
+    }
+
+    /// A channel whose own name ends in a platform segment must not render
+    /// positionally: `conda-forge/linux-64::demo` would reparse as channel
+    /// `conda-forge` plus `subdir=linux-64`.
+    #[test]
+    fn test_channel_with_platform_suffix_name_roundtrips() {
+        let spec = MatchSpec {
+            channel: Some(Arc::new(
+                Channel::from_str("conda-forge/linux-64", &channel_config()).unwrap(),
+            )),
+            ..MatchSpec::from_str("demo", Strict).unwrap()
+        };
+
+        let rendered = spec.to_string();
+        let reparsed = MatchSpec::from_str(&rendered, Strict).unwrap();
+        assert_eq!(reparsed, spec, "rendered: {rendered}");
+    }
+
+    /// A build matcher containing a version-group separator must not render
+    /// positionally: `python ==1 ,*` merges the build back into the version
+    /// group on reparse.
+    #[test]
+    fn test_group_separator_build_display_roundtrips() {
+        let spec = MatchSpec {
+            version: Some(VersionSpec::from_str("==1", Strict).unwrap()),
+            build: Some(",*".parse().unwrap()),
+            ..MatchSpec::from_str("python", Strict).unwrap()
+        };
+
+        let rendered = spec.to_string();
+        for strictness in [Strict, ParseStrictness::Lenient] {
+            if let Ok(reparsed) = MatchSpec::from_str(&rendered, strictness) {
+                assert_eq!(reparsed, spec, "rendered: {rendered}");
+            }
+        }
+    }
+
+    #[test]
     fn test_pixi_issue_3922() {
         let match_spec = MatchSpec::from_str(
             "bird_tool_utils_python =0.*,>=0.4.1",
@@ -1743,17 +2183,43 @@ mod tests {
     }
 
     #[test]
+    fn test_pixi_issue_6618() {
+        // A trailing underscore belongs to the version, not the build string
+        for strictness in [ParseStrictness::Lenient, ParseStrictness::Strict] {
+            let match_spec = MatchSpec::from_str("tmux=3.7b_", strictness).unwrap();
+            assert_eq!(
+                match_spec.version,
+                Some(VersionSpec::from_str("3.7b_.*", strictness).unwrap())
+            );
+            assert_eq!(match_spec.build, None);
+            assert!(
+                match_spec
+                    .version
+                    .unwrap()
+                    .matches(&Version::from_str("3.7b_").unwrap())
+            );
+
+            let match_spec = MatchSpec::from_str("tmux==3.7b_", strictness).unwrap();
+            assert_eq!(
+                match_spec.version,
+                Some(VersionSpec::from_str("==3.7b_", strictness).unwrap())
+            );
+            assert_eq!(match_spec.build, None);
+        }
+    }
+
+    #[test]
     fn test_conditional_parsing_bracket_syntax() {
         // Basic usage with new bracket syntax
         let spec = MatchSpec::from_str(
             r#"foo[when="python >=3.6"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
         assert_eq!(spec.name, "foo".parse().unwrap());
         assert_eq!(
             spec.condition.unwrap().to_string(),
-            "python >=3.6".to_string()
+            "python>=3.6".to_string()
         );
     }
 
@@ -1762,7 +2228,7 @@ mod tests {
         // Bracket syntax with version spec
         let spec = MatchSpec::from_str(
             r#"numpy >=2.0[when="python >=3.10"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
         assert_eq!(spec.name, "numpy".parse().unwrap());
@@ -1772,7 +2238,7 @@ mod tests {
         );
         assert_eq!(
             spec.condition.unwrap().to_string(),
-            "python >=3.10".to_string()
+            "python>=3.10".to_string()
         );
     }
 
@@ -1781,13 +2247,13 @@ mod tests {
         // Single quotes for the when value
         let spec = MatchSpec::from_str(
             r#"foo[when='python >=3.6']"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
         assert_eq!(spec.name, "foo".parse().unwrap());
         assert_eq!(
             spec.condition.unwrap().to_string(),
-            "python >=3.6".to_string()
+            "python>=3.6".to_string()
         );
     }
 
@@ -1795,7 +2261,7 @@ mod tests {
     fn parse_conditional(input: &str) -> Result<MatchSpec, ParseMatchSpecError> {
         MatchSpec::from_str(
             input,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
     }
 
@@ -1803,10 +2269,7 @@ mod tests {
     fn test_conditional_parsing_with_and_or() {
         // Complex condition with AND/OR
         let spec = parse_conditional(r#"foo[when="python >=3.6 and linux"]"#).unwrap();
-        assert_eq!(
-            spec.condition.unwrap().to_string(),
-            "(python >=3.6 and linux)"
-        );
+        assert_eq!(spec.condition.unwrap().to_string(), "python>=3.6 and linux");
     }
 
     #[test]
@@ -1823,13 +2286,13 @@ mod tests {
     fn test_conditional_parsing_complex_version() {
         // Complex version constraints in condition
         let spec = parse_conditional(r#"foo[when="python >=3.6,<4.0"]"#).unwrap();
-        assert_eq!(spec.condition.unwrap().to_string(), "python >=3.6,<4.0");
+        assert_eq!(spec.condition.unwrap().to_string(), "python>=3.6,<4.0");
 
         // Multiple conditions with or
         let spec = parse_conditional(r#"foo[when="python >=3.6 or python <3.0"]"#).unwrap();
         assert_eq!(
             spec.condition.unwrap().to_string(),
-            "(python >=3.6 or python <3.0)"
+            "python>=3.6 or python<3.0"
         );
     }
 
@@ -1845,7 +2308,7 @@ mod tests {
         // Old "; if" syntax should return an error
         let spec = MatchSpec::from_str(
             "foo; if python >=3.6",
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert_matches!(spec, Err(ParseMatchSpecError::DeprecatedIfSyntax));
 
@@ -1859,7 +2322,7 @@ mod tests {
         // Test that parsing and displaying a conditional spec produces a valid spec
         let spec = MatchSpec::from_str(
             r#"foo >=1.0[when="python >=3.6"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
 
@@ -1869,7 +2332,7 @@ mod tests {
         // Parse the displayed string back
         let reparsed = MatchSpec::from_str(
             &spec_str,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
         assert_eq!(spec, reparsed);
@@ -1885,7 +2348,7 @@ mod tests {
             spec.version,
             Some(VersionSpec::from_str(">=1.0", Strict).unwrap())
         );
-        assert_eq!(spec.condition.unwrap().to_string(), "python >=3.6");
+        assert_eq!(spec.condition.unwrap().to_string(), "python>=3.6");
         assert_eq!(spec.build.unwrap().to_string(), "py*");
     }
 
@@ -1928,21 +2391,21 @@ mod tests {
         let result = strip_brackets(r#"foo[version="1.0", build="py\"37\"_0"]"#).unwrap();
         assert_eq!(result.0, "foo");
         assert_eq!(result.1.len(), 2);
-        assert_eq!(result.1[0], ("version", "1.0"));
+        assert_eq!(result.1[0], ("version", Scalar("1.0")));
         // The value should still contain the escape sequences
-        assert_eq!(result.1[1], ("build", r#"py\"37\"_0"#));
+        assert_eq!(result.1[1], ("build", Scalar(r#"py\"37\"_0"#)));
     }
 
     #[test]
     fn test_nested_when_conditions_not_allowed() {
         // According to the CEP, inner MatchSpec queries MUST NOT feature their own `when` field.
-        // The inner condition parser uses strict mode without experimental conditionals,
+        // The inner condition parser uses strict mode without conditionals enabled,
         // so nested when conditions should fail with an InvalidCondition error.
 
         // Test case 1: Simple nested when
         let spec = MatchSpec::from_str(
             r#"foo[when="bar[when=\"baz\"]"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert!(spec.is_err());
         let err = spec.unwrap_err();
@@ -1952,7 +2415,7 @@ mod tests {
         // Test case 2: Nested when in OR condition
         let spec = MatchSpec::from_str(
             r#"foo[when="bar or baz[when=\"qux\"]"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert!(spec.is_err());
         assert_matches!(
@@ -1963,7 +2426,7 @@ mod tests {
         // Test case 3: Nested when in AND condition
         let spec = MatchSpec::from_str(
             r#"foo[when="bar and baz[when=\"qux\"]"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert!(spec.is_err());
         assert_matches!(
@@ -1974,7 +2437,7 @@ mod tests {
         // Test case 4: Deeply nested when (when inside when inside when)
         let spec = MatchSpec::from_str(
             r#"foo[when="bar[when=\"baz[when=\\\"qux\\\"]\"]"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert!(spec.is_err());
         assert_matches!(
@@ -1999,7 +2462,7 @@ mod tests {
         // Multiple when keys in strict mode should error
         let spec = MatchSpec::from_str(
             r#"foo[when="a", when="b"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         );
         assert_matches!(spec, Err(ParseMatchSpecError::MultipleValueForKey(_)));
     }
@@ -2008,7 +2471,7 @@ mod tests {
     fn test_conditional_package_name_with_and_or_substring() {
         // Package names containing "and"/"or" substrings should not be split
         let spec = parse_conditional(r#"foo[when="pandoc >=2.0"]"#).unwrap();
-        assert_eq!(spec.condition.unwrap().to_string(), "pandoc >=2.0");
+        assert_eq!(spec.condition.unwrap().to_string(), "pandoc>=2.0");
     }
 
     #[test]
@@ -2034,18 +2497,104 @@ mod tests {
     }
 
     #[test]
+    fn test_conditional_render_bracket_form_with_build() {
+        // A leaf with a build constraint cannot use the compact `name op version`
+        // form, so the renderer falls back to the bracket syntax.
+        let spec = parse_conditional(r#"foo[when="python >=3.8[build=\"py39*\"]"]"#).unwrap();
+        let condition = spec.condition.as_ref().unwrap().to_string();
+        assert_eq!(condition, r#"python[version=">=3.8", build="py39*"]"#);
+
+        // Round-trip: the rendered MatchSpec parses back to the same value.
+        let reparsed = parse_conditional(&spec.to_string()).unwrap();
+        assert_eq!(spec, reparsed);
+    }
+
+    #[test]
+    fn test_conditional_render_bracket_form_startswith_version() {
+        // Bare `3.9.*` parses to StrictRange(StartsWith, ...) which renders as
+        // `3.9.*` — no leading operator char. The compact form `python3.9.*`
+        // would not parse back, so we must fall back to the bracket form.
+        let spec = parse_conditional(r#"foo[when="python 3.9.*"]"#).unwrap();
+        let condition = spec.condition.as_ref().unwrap().to_string();
+        assert_eq!(condition, r#"python[version="3.9.*"]"#);
+
+        let reparsed = parse_conditional(&spec.to_string()).unwrap();
+        assert_eq!(spec, reparsed);
+    }
+
+    #[test]
+    fn test_conditional_render_bracket_form_extra_keys() {
+        // Each non-version bracket key forces the bracket form. Round-trip
+        // every supported key to keep `fmt_in_condition` aligned with the
+        // parser's accepted set.
+        let cases = [
+            r#"foo[when="python[md5=\"8b1a9953c4611296a827abf8c47804d7\"]"]"#,
+            r#"foo[when="python[sha256=\"315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3\"]"]"#,
+            r#"foo[when="python >=3.8[build_number=\">=6\"]"]"#,
+            r#"foo[when="python[fn=\"python-3.9-0.tar.bz2\"]"]"#,
+            r#"foo[when="python[license=\"MIT\"]"]"#,
+            r#"foo[when="python[license_family=\"MIT\"]"]"#,
+            r#"foo[when="python[track_features=\"feat1 feat2\"]"]"#,
+        ];
+        for input in cases {
+            let spec = parse_conditional(input).expect(input);
+            let reparsed = parse_conditional(&spec.to_string()).expect(input);
+            assert_eq!(spec, reparsed, "round-trip failed for {input}");
+        }
+    }
+
+    #[test]
+    fn test_conditional_render_bracket_form_channel_subdir_namespace() {
+        // Channel, subdir, and namespace must be expressed via bracket keys
+        // inside a `when=` condition (no `channel/subdir:namespace:name`
+        // prefix), since the spec mandates pure square-bracket syntax.
+        let spec = parse_conditional(
+            r#"foo[when="python[channel=\"conda-forge\", subdir=\"linux-64\", namespace=\"py\"]"]"#,
+        )
+        .unwrap();
+        let condition = spec.condition.as_ref().unwrap().to_string();
+        assert_eq!(
+            condition,
+            r#"python[channel="conda-forge", subdir="linux-64", namespace="py"]"#
+        );
+
+        let reparsed = parse_conditional(&spec.to_string()).unwrap();
+        assert_eq!(spec, reparsed);
+    }
+
+    #[test]
+    fn test_conditional_render_compound_with_bracket_leaf() {
+        // A compound expression where one leaf must use the bracket form.
+        // Confirms that inner double quotes get escaped at the outer
+        // `when="..."` boundary and the whole thing parses back.
+        let spec = parse_conditional(
+            r#"foo[when="(python >=3.8[build=\"py39*\"] and __linux) or __win"]"#,
+        )
+        .unwrap();
+        let condition = spec.condition.as_ref().unwrap().to_string();
+        assert_eq!(
+            condition,
+            r#"python[version=">=3.8", build="py39*"] and __linux or __win"#
+        );
+
+        let rendered = spec.to_string();
+        let reparsed = parse_conditional(&rendered).unwrap();
+        assert_eq!(spec, reparsed);
+    }
+
+    #[test]
     fn test_nameless_match_spec_with_when() {
         // NamelessMatchSpec with when should work
         let spec = NamelessMatchSpec::from_str(
             r#">=1.0[when="python >=3.6"]"#,
-            ParseMatchSpecOptions::strict().with_experimental_conditionals(true),
+            ParseMatchSpecOptions::strict().with_conditionals(true),
         )
         .unwrap();
         assert_eq!(
             spec.version,
             Some(VersionSpec::from_str(">=1.0", Strict).unwrap())
         );
-        assert_eq!(spec.condition.unwrap().to_string(), "python >=3.6");
+        assert_eq!(spec.condition.unwrap().to_string(), "python>=3.6");
     }
 
     #[test]
@@ -2076,23 +2625,25 @@ mod tests {
     fn test_simple_extras() {
         let spec = MatchSpec::from_str(
             "foo[extras=[bar]]",
-            ParseMatchSpecOptions::strict().with_experimental_extras(true),
+            ParseMatchSpecOptions::strict().with_extras(true),
         )
         .unwrap();
 
         assert_eq!(spec.extras, Some(vec!["bar".to_string()]));
-        assert!(MatchSpec::from_str(
-            "foo[extras=[bar,baz]",
-            ParseMatchSpecOptions::strict().with_experimental_extras(true)
-        )
-        .is_err());
+        assert!(
+            MatchSpec::from_str(
+                "foo[extras=[bar,baz]",
+                ParseMatchSpecOptions::strict().with_extras(true)
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn test_multiple_extras() {
         let spec = MatchSpec::from_str(
             "foo[extras=[bar,baz]]",
-            ParseMatchSpecOptions::strict().with_experimental_extras(true),
+            ParseMatchSpecOptions::strict().with_extras(true),
         )
         .unwrap();
         assert_eq!(
@@ -2116,14 +2667,124 @@ mod tests {
     }
 
     #[test]
+    fn test_quoted_extras() {
+        let opts = ParseMatchSpecOptions::strict().with_extras(true);
+
+        // Double-quoted list items (Python-style list syntax).
+        let spec = MatchSpec::from_str("foobar[extras=[\"science\", \"plot\"]]", opts).unwrap();
+        assert_eq!(
+            spec.extras,
+            Some(vec!["science".to_string(), "plot".to_string()])
+        );
+
+        // A single group may be given as a bare or quoted string.
+        for spec in [
+            "foobar[extras=plot]",
+            "foobar[extras=\"plot\"]",
+            "foobar[extras=' plot ']",
+        ] {
+            let spec = MatchSpec::from_str(spec, opts).unwrap();
+            assert_eq!(spec.extras, Some(vec!["plot".to_string()]));
+        }
+
+        // Single-quoted and a mix of quoted/unquoted items should also work.
+        let spec = MatchSpec::from_str("foobar[extras=['science', plot]]", opts).unwrap();
+        assert_eq!(
+            spec.extras,
+            Some(vec!["science".to_string(), "plot".to_string()])
+        );
+
+        // Direct parse_extras checks.
+        assert_eq!(
+            parse_extras("\"science\", \"plot\"").unwrap(),
+            vec!["science".to_string(), "plot".to_string()]
+        );
+        assert_eq!(
+            parse_extras("'bar' , baz").unwrap(),
+            vec!["bar".to_string(), "baz".to_string()]
+        );
+
+        // CEP 44 group names allow `.` and `+` (regex `[a-z0-9_.+-]{1,64}`);
+        // these must parse both bare and quoted.
+        assert_eq!(
+            parse_extras("foo.bar, c++").unwrap(),
+            vec!["foo.bar".to_string(), "c++".to_string()]
+        );
+        assert_eq!(
+            parse_extras("\"foo.bar\"").unwrap(),
+            vec!["foo.bar".to_string()]
+        );
+
+        // Empty quoted feature names are still rejected.
+        assert!(parse_extras("\"\"").is_err());
+        // Quotes cannot smuggle in characters outside the group-name grammar.
+        assert!(parse_extras("\"foo bar\"").is_err());
+        assert!(parse_extras("\"foo/bar\"").is_err());
+    }
+
+    #[test]
+    fn test_extras_cep44_grammar() {
+        // CEP 44 group names MUST match `[a-z0-9_.+-]{1,64}`. Enforce it so we
+        // never accept (and later serialize) metadata that is not up to spec.
+
+        // Uppercase is rejected (bare and quoted).
+        assert!(matches!(
+            parse_extras("GPU"),
+            Err(ParseMatchSpecError::InvalidExtraName(name)) if name == "GPU"
+        ));
+        assert!(parse_extras("\"GPU\"").is_err());
+        assert!(parse_extras("gpu, MKL").is_err());
+
+        // Non-ASCII "alphanumerics" are rejected even though `char::is_alphanumeric` accepts them.
+        assert!(parse_extras("\u{e9}").is_err());
+        assert!(parse_extras("\u{3b1}").is_err());
+
+        // Length: 1..=64 characters.
+        assert!(parse_extras("").is_err());
+        let max = "a".repeat(64);
+        assert_eq!(parse_extras(&max).unwrap(), vec![max.clone()]);
+        let too_long = "a".repeat(65);
+        assert!(matches!(
+            parse_extras(&too_long),
+            Err(ParseMatchSpecError::InvalidExtraName(_))
+        ));
+
+        // All allowed symbols parse.
+        assert_eq!(
+            parse_extras("a_b-c.d+e").unwrap(),
+            vec!["a_b-c.d+e".to_string()]
+        );
+    }
+
+    #[test]
     fn test_invalid_extras() {
-        let opts = ParseMatchSpecOptions::strict().with_experimental_extras(true);
+        let opts = ParseMatchSpecOptions::strict().with_extras(true);
 
         // Empty extras value
         assert!(MatchSpec::from_str("foo[extras=]", opts).is_err());
 
         // Missing brackets around extras list
         assert!(MatchSpec::from_str("foo[extras=bar,baz]", opts).is_err());
+
+        // A string selects a single group; commas do not split it (CEP 44)
+        assert!(matches!(
+            MatchSpec::from_str("foo[extras=\"bar,baz\"]", opts),
+            Err(ParseMatchSpecError::InvalidExtraName(name)) if name == "bar,baz"
+        ));
+        assert!(MatchSpec::from_str("foo[extras='bar, baz']", opts).is_err());
+        // The same rule applies to flags.
+        let flag_opts = ParseMatchSpecOptions::strict().with_flags(true);
+        assert!(matches!(
+            MatchSpec::from_str("foo[flags=\"cuda,mkl\"]", flag_opts),
+            Err(ParseMatchSpecError::InvalidFlagMatcher(flag)) if flag == "cuda,mkl"
+        ));
+        assert!(MatchSpec::from_str("foo[flags=\"cuda\"]", flag_opts).is_ok());
+        // Lenient parsing applies the same rule to both keys.
+        let lenient = ParseMatchSpecOptions::lenient()
+            .with_extras(true)
+            .with_flags(true);
+        assert!(MatchSpec::from_str("foo[extras=\"bar,baz\"]", lenient).is_err());
+        assert!(MatchSpec::from_str("foo[flags=\"cuda,mkl\"]", lenient).is_err());
 
         // Trailing comma in extras list
         assert!(MatchSpec::from_str("foo[extras=[bar,]]", opts).is_err());

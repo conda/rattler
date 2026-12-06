@@ -1,11 +1,92 @@
+//! `rattler_config` is the shared configuration model of the rattler
+//! ecosystem: the same `config.toml` keys are understood by pixi,
+//! rattler-build, rattler-index and any other tool built on rattler.
+//!
+//! # Extending the configuration
+//!
+//! Tools plug their own keys into the shared model by defining an
+//! *extension* struct and using it as the type parameter of
+//! [`config::ConfigBase`]. Extension keys live at the top level of the same
+//! TOML document, next to the shared keys:
+//!
+//! ```rust
+//! use rattler_config::config::{Config, ConfigBase, MergeError};
+//! use serde::{Deserialize, Serialize};
+//!
+//! /// Keys that only make sense for *my* tool.
+//! #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+//! #[serde(rename_all = "kebab-case")]
+//! pub struct MyToolConfig {
+//!     #[serde(default, skip_serializing_if = "Option::is_none")]
+//!     pub fancy_output: Option<bool>,
+//! }
+//!
+//! impl Config for MyToolConfig {
+//!     fn merge_config(self, other: &Self) -> Result<Self, MergeError> {
+//!         Ok(Self {
+//!             fancy_output: other.fancy_output.or(self.fancy_output),
+//!         })
+//!     }
+//!
+//!     // `validate` and `keys` have sensible defaults, override as needed.
+//!     fn keys(&self) -> Vec<String> {
+//!         vec!["fancy-output".to_string()]
+//!     }
+//! }
+//!
+//! pub type MyConfig = ConfigBase<MyToolConfig>;
+//!
+//! let (config, unused_keys) = MyConfig::from_toml_str(
+//!     r#"
+//!     default-channels = ["conda-forge"]
+//!     fancy-output = true
+//!     definitely-a-typo = 1
+//!     "#,
+//! )
+//! .unwrap();
+//! assert_eq!(config.default_channels.as_ref().map(Vec::len), Some(1));
+//! assert_eq!(config.extensions.fancy_output, Some(true));
+//! assert!(unused_keys.contains("definitely-a-typo"));
+//! ```
+//!
+//! Extensions must not use `#[serde(deny_unknown_fields)]`: every extension
+//! is deserialized from the full configuration document and has to tolerate
+//! the shared keys (and the keys of sibling tools).
+//!
+//! # Loading
+//!
+//! [`config::ConfigBase::load_from_files`] merges a list of files in order
+//! (later files win) and validates the result.
+//! [`config::ConfigBase::load_from_default_locations`] does the same for the
+//! conventional locations described in [`locations`]: the shared `rattler`
+//! configuration files, which every rattler-based tool reads and which may
+//! only contain the [`config::CommonConfig`] keys, layered with the tool's
+//! own files. This is how tools share one configuration without reading
+//! each other's files.
+//!
+//! # Editing
+//!
+//! With the `edit` feature (enabled by default), [`config::ConfigBase::set`]
+//! sets or unsets any key — including extension keys — by its dotted TOML
+//! path, and [`config::ConfigBase::save`] writes the configuration back to
+//! disk.
+
 pub mod config;
 #[cfg(feature = "edit")]
 pub mod edit;
+pub mod locations;
+
+pub use config::{CommonConfig, Config, ConfigBase, LoadError, MergeError, NoExtension};
+pub use locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath, UntrustedReason,
+};
 
 #[cfg(test)]
 mod tests {
     use crate::config::build::PackageFormatAndCompression;
-    use crate::config::{Config, ConfigBase, MergeError, ValidationError};
+    use crate::config::s3::S3AddressingStyle;
+    use crate::config::tls::TlsRootCerts;
+    use crate::config::{CommonConfig, Config, ConfigBase, MergeError, ValidationError};
     use serde::{Deserialize, Serialize};
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -28,10 +109,6 @@ mod tests {
     }
 
     impl Config for TestExtension {
-        fn get_extension_name(&self) -> String {
-            "test".to_string()
-        }
-
         fn merge_config(self, other: &Self) -> Result<Self, MergeError> {
             Ok(Self {
                 custom_field: other.custom_field.clone().or(self.custom_field),
@@ -51,13 +128,13 @@ mod tests {
         }
 
         fn validate(&self) -> Result<(), ValidationError> {
-            if let Some(numeric) = self.numeric_field {
-                if numeric > 100 {
-                    return Err(ValidationError::InvalidValue(
-                        "numeric_field".to_string(),
-                        "must be <= 100".to_string(),
-                    ));
-                }
+            if let Some(numeric) = self.numeric_field
+                && numeric > 100
+            {
+                return Err(ValidationError::InvalidValue(
+                    "numeric_field".to_string(),
+                    "must be <= 100".to_string(),
+                ));
             }
             Ok(())
         }
@@ -80,7 +157,8 @@ mod tests {
         let config = TestConfig::default();
         assert_eq!(config.default_channels, None);
         assert_eq!(config.authentication_override_file, None);
-        assert_eq!(config.tls_no_verify, Some(false));
+        assert_eq!(config.tls_no_verify, None);
+        assert_eq!(config.tls_root_certs, None);
         assert!(config.mirrors.is_empty());
         assert!(config.s3_options.0.is_empty());
         assert_eq!(config.extensions, TestExtension::default());
@@ -120,6 +198,12 @@ mod tests {
             .unwrap();
         assert_eq!(config.tls_no_verify, Some(true));
 
+        // Test editing TLS root certificates
+        config
+            .set("tls-root-certs", Some("system".to_string()))
+            .unwrap();
+        assert_eq!(config.tls_root_certs, Some(TlsRootCerts::System));
+
         // Test editing mirrors
         config
             .set(
@@ -128,6 +212,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(config.mirrors.len(), 1);
+    }
+
+    #[test]
+    fn test_edit_extension_values() {
+        let mut config = TestConfig::default();
+
+        // Extension keys are editable without any extension-specific code.
+        config
+            .set("custom_field", Some("hello".to_string()))
+            .unwrap();
+        assert_eq!(config.extensions.custom_field, Some("hello".to_string()));
+
+        config.set("numeric_field", Some("42".to_string())).unwrap();
+        assert_eq!(config.extensions.numeric_field, Some(42));
+
+        // ... and can be unset again.
+        config.set("custom_field", None).unwrap();
+        assert_eq!(config.extensions.custom_field, None);
     }
 
     #[test]
@@ -213,7 +315,7 @@ mod tests {
         config
             .set(
                 "s3-options.mybucket",
-                Some(r#"{"endpoint-url": "https://s3.example.com", "region": "us-west-2", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.example.com", "region": "us-west-2", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
@@ -225,7 +327,7 @@ mod tests {
             Url::parse("https://s3.example.com").unwrap()
         );
         assert_eq!(bucket_config.region, "us-west-2");
-        assert!(bucket_config.force_path_style);
+        assert_eq!(bucket_config.addressing_style, S3AddressingStyle::Path);
 
         // Test editing individual bucket properties
         config
@@ -249,11 +351,14 @@ mod tests {
 
         config
             .set(
-                "s3-options.mybucket.force-path-style",
-                Some("false".to_string()),
+                "s3-options.mybucket.addressing-style",
+                Some("virtual-host".to_string()),
             )
             .unwrap();
-        assert!(!config.s3_options.0["mybucket"].force_path_style);
+        assert_eq!(
+            config.s3_options.0["mybucket"].addressing_style,
+            S3AddressingStyle::VirtualHost
+        );
     }
 
     #[test]
@@ -263,15 +368,18 @@ mod tests {
         config
             .set("run-post-link-scripts", Some("insecure".to_string()))
             .unwrap();
-        // Note: The actual implementation would need to be checked for the exact enum value
         assert!(config.run_post_link_scripts.is_some());
     }
 
     #[test]
     fn test_config_merge() {
         let config1 = TestConfig {
-            default_channels: Some(vec!["conda-forge".parse().unwrap()]),
-            tls_no_verify: Some(false),
+            common: CommonConfig {
+                default_channels: Some(vec!["conda-forge".parse().unwrap()]),
+                tls_no_verify: Some(false),
+                tls_root_certs: Some(TlsRootCerts::Webpki),
+                ..Default::default()
+            },
             extensions: TestExtension {
                 custom_field: Some("original".to_string()),
                 numeric_field: Some(42),
@@ -281,8 +389,12 @@ mod tests {
         };
 
         let config2 = TestConfig {
-            default_channels: Some(vec!["bioconda".parse().unwrap()]),
-            authentication_override_file: Some(PathBuf::from("/new/auth")),
+            common: CommonConfig {
+                default_channels: Some(vec!["bioconda".parse().unwrap()]),
+                authentication_override_file: Some(PathBuf::from("/new/auth")),
+                tls_root_certs: Some(TlsRootCerts::System),
+                ..Default::default()
+            },
             extensions: TestExtension {
                 custom_field: Some("updated".to_string()),
                 bool_field: Some(true),
@@ -308,12 +420,146 @@ mod tests {
             Some(PathBuf::from("/new/auth"))
         );
         assert_eq!(merged.tls_no_verify, Some(false)); // from config1
+        assert_eq!(merged.tls_root_certs, Some(TlsRootCerts::System));
 
         // Extension fields should be merged properly
         assert_eq!(merged.extensions.custom_field, Some("updated".to_string())); // from config2
         assert_eq!(merged.extensions.numeric_field, Some(42)); // from config1
         assert_eq!(merged.extensions.bool_field, Some(true)); // from config2
         assert_eq!(merged.extensions.array_field.len(), 2); // from config2
+    }
+
+    #[test]
+    fn test_from_toml_str_reports_unused_keys() {
+        let toml = r#"
+            default-channels = ["conda-forge"]
+            custom_field = "consumed by the extension"
+            definitely-a-typo = true
+
+            [concurrency]
+            solves = 3
+            bogus = 1
+
+            [repodata-config]
+            disable-bzip2 = true
+            disable-jlap = true
+        "#;
+
+        let (config, unused) = TestConfig::from_toml_str(toml).unwrap();
+
+        // Values consumed by either the common config or the extension.
+        assert_eq!(config.default_channels.as_ref().map(Vec::len), Some(1));
+        assert_eq!(
+            config.extensions.custom_field.as_deref(),
+            Some("consumed by the extension")
+        );
+        assert_eq!(config.concurrency.solves, 3);
+        assert_eq!(config.repodata_config.default.disable_bzip2, Some(true));
+
+        // Keys nobody understands are reported, at full depth.
+        assert!(unused.contains("definitely-a-typo"));
+        assert!(unused.contains("concurrency.bogus"));
+        assert!(unused.contains("repodata-config.disable-jlap"));
+
+        // Known keys are not reported.
+        assert!(!unused.iter().any(|k| k.starts_with("default-channels")));
+        assert!(!unused.contains("custom_field"));
+    }
+
+    #[test]
+    fn test_no_extension_reports_extension_keys_as_unused() {
+        let toml = r#"
+            default-channels = ["conda-forge"]
+            custom_field = "nobody consumes this"
+        "#;
+
+        let (_, unused) = ConfigBase::<crate::NoExtension>::from_toml_str(toml).unwrap();
+        assert!(unused.contains("custom_field"));
+    }
+
+    #[test]
+    fn test_from_toml_str_shared_rejects_extension_keys() {
+        let toml = r#"
+            default-channels = ["conda-forge"]
+            tls-no-verify = true
+            custom_field = "an extension key"
+            definitely-a-typo = true
+        "#;
+
+        let (config, unused) = TestConfig::from_toml_str_shared(toml).unwrap();
+
+        // Common keys are consumed as usual.
+        assert_eq!(config.default_channels.as_ref().map(Vec::len), Some(1));
+        assert_eq!(config.tls_no_verify, Some(true));
+
+        // A shared file means the same thing to every tool: extension keys
+        // are reported as unused even though the extension knows them, and
+        // the extension stays at its default.
+        assert!(unused.contains("custom_field"));
+        assert!(unused.contains("definitely-a-typo"));
+        assert_eq!(config.extensions, TestExtension::default());
+    }
+
+    #[test]
+    fn test_load_from_locations_layers_shared_and_tool_files() {
+        use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath};
+
+        let temp_dir = TempDir::new().unwrap();
+        let shared_path = temp_dir.path().join("shared.toml");
+        let tool_path = temp_dir.path().join("tool.toml");
+        std::fs::write(
+            &shared_path,
+            r#"
+            default-channels = ["conda-forge"]
+            tls-no-verify = true
+            "#,
+        )
+        .unwrap();
+        std::fs::write(
+            &tool_path,
+            r#"
+            default-channels = ["bioconda"]
+            custom_field = "tool files accept extension keys"
+            "#,
+        )
+        .unwrap();
+
+        let config = TestConfig::load_from_locations([
+            ConfigLocation {
+                path: ConfigPath::User(shared_path.clone()),
+                layer: ConfigLayer::Shared,
+            },
+            ConfigLocation {
+                path: ConfigPath::User(tool_path.clone()),
+                layer: ConfigLayer::Tool,
+            },
+        ])
+        .unwrap();
+
+        // The tool file wins where both set a key…
+        assert_eq!(
+            config.default_channels.as_ref().and_then(|c| c.first()),
+            Some(&"bioconda".parse().unwrap())
+        );
+        // …values only in the shared file are kept…
+        assert_eq!(config.tls_no_verify, Some(true));
+        // …and extension keys from the tool file are consumed.
+        assert_eq!(
+            config.extensions.custom_field.as_deref(),
+            Some("tool files accept extension keys")
+        );
+        assert_eq!(config.loaded_from, vec![shared_path, tool_path]);
+    }
+
+    #[test]
+    fn test_validation_recurses_into_extension() {
+        let toml = "numeric_field = 101";
+        let (config, _) = TestConfig::from_toml_str(toml).unwrap();
+        assert!(config.validate().is_err());
+
+        let toml = "[concurrency]\nsolves = 0";
+        let (config, _) = TestConfig::from_toml_str(toml).unwrap();
+        assert!(config.validate().is_err());
     }
 
     #[test]
@@ -324,21 +570,21 @@ mod tests {
         config
             .set(
                 "s3-options.production",
-                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
         config
             .set(
                 "s3-options.development",
-                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "dev-region", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "dev-region", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
         config
             .set(
                 "s3-options.staging",
-                Some(r#"{"endpoint-url": "https://s3.staging.example.com", "region": "us-west-2", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.staging.example.com", "region": "us-west-2", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
@@ -349,7 +595,10 @@ mod tests {
 
         // Verify different configurations
         assert_eq!(config.s3_options.0["production"].region, "us-east-1");
-        assert!(config.s3_options.0["development"].force_path_style);
+        assert_eq!(
+            config.s3_options.0["development"].addressing_style,
+            S3AddressingStyle::Path
+        );
         assert_eq!(
             config.s3_options.0["staging"].endpoint_url,
             Url::parse("https://s3.staging.example.com").unwrap()
@@ -383,6 +632,315 @@ mod tests {
 
         let conda_forge_mirrors = &config.mirrors[&Url::parse("https://conda-forge.org").unwrap()];
         assert_eq!(conda_forge_mirrors.len(), 2);
+    }
+
+    #[test]
+    fn test_edit_exclude_newer() {
+        use crate::config::exclude_newer::{ExcludeNewerConfig, ExcludeNewerExemption};
+
+        let mut config = TestConfig::default();
+
+        // A plain value is a cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(ExcludeNewerConfig::from_cutoff("7d".parse().unwrap()))
+        );
+
+        // A table is given as JSON.
+        config
+            .set(
+                "exclude-newer",
+                Some(r#"{"cutoff": "14d", "exemptions": {"ruff": "*"}}"#.to_string()),
+            )
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "14d");
+        assert_eq!(exclude_newer.exemptions.len(), 1);
+
+        // The cutoff of the table can be set on its own.
+        config
+            .set("exclude-newer.cutoff", Some("1d".to_string()))
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "1d");
+        assert_eq!(exclude_newer.exemptions.len(), 1);
+
+        // An exemption that looks like a number is kept as a version.
+        config
+            .set("exclude-newer.exemptions.ruff", Some("1.10".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.exclude_newer.as_ref().unwrap().exemptions
+                [&rattler_conda_types::PackageName::new_unchecked("ruff")],
+            ExcludeNewerExemption::from_version(
+                rattler_conda_types::VersionSpec::from_str(
+                    "1.10",
+                    rattler_conda_types::ParseStrictness::Lenient
+                )
+                .unwrap()
+            )
+        );
+
+        // Exemptions can be added to a bare cutoff key by key, which keeps the
+        // cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        config
+            .set("exclude-newer.exemptions.ruff", Some("*".to_string()))
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "7d");
+        assert_eq!(
+            exclude_newer.exemptions[&rattler_conda_types::PackageName::new_unchecked("ruff")],
+            ExcludeNewerExemption::from_version(rattler_conda_types::VersionSpec::Any)
+        );
+
+        // So can the cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        config
+            .set("exclude-newer.cutoff", Some("14d".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(ExcludeNewerConfig::from_cutoff("14d".parse().unwrap()))
+        );
+
+        config.set("exclude-newer", None).unwrap();
+        assert_eq!(config.exclude_newer, None);
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_names_are_normalized() {
+        use rattler_conda_types::{NamelessMatchSpec, ParseStrictness};
+
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "exclude-newer",
+                Some(
+                    r#"{"cutoff": "7d", "exemptions": {"ruff": {"version": "*", "build": "py*"}}}"#
+                        .to_string(),
+                ),
+            )
+            .unwrap();
+
+        // A field of an exemption that is written in a different case keeps
+        // the other fields, under the name as it is edited.
+        config
+            .set(
+                "exclude-newer.exemptions.Ruff.version",
+                Some("==1".to_string()),
+            )
+            .unwrap();
+        let exemptions = &config.exclude_newer.as_ref().unwrap().exemptions;
+        assert_eq!(exemptions.len(), 1);
+        let (name, exemption) = exemptions.first().unwrap();
+        assert_eq!(name.as_source(), "Ruff");
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str("==1 py*", ParseStrictness::Lenient).unwrap()
+        );
+
+        // Setting an exemption replaces it.
+        config
+            .set("exclude-newer.exemptions.RUFF", Some("*".to_string()))
+            .unwrap();
+        let exemptions = &config.exclude_newer.as_ref().unwrap().exemptions;
+        assert_eq!(exemptions.len(), 1);
+        assert_eq!(exemptions.first().unwrap().0.as_source(), "RUFF");
+
+        // Unsetting it removes it, and the cutoff is left on its own.
+        config.set("exclude-newer.exemptions.ruff", None).unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(
+                crate::config::exclude_newer::ExcludeNewerConfig::from_cutoff(
+                    "7d".parse().unwrap()
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_field_keeps_version() {
+        use rattler_conda_types::{NamelessMatchSpec, PackageName, ParseStrictness};
+
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "exclude-newer",
+                Some(r#"{"cutoff": "7d", "exemptions": {"ruff": ">=0.5,<0.6"}}"#.to_string()),
+            )
+            .unwrap();
+
+        // Editing a field of an exemption that is written as a version keeps
+        // the version.
+        config
+            .set(
+                "exclude-newer.exemptions.ruff.build",
+                Some("py*".to_string()),
+            )
+            .unwrap();
+        let exemption =
+            &config.exclude_newer.as_ref().unwrap().exemptions[&PackageName::new_unchecked("ruff")];
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str(">=0.5,<0.6 py*", ParseStrictness::Lenient).unwrap()
+        );
+
+        config
+            .set("exclude-newer.exemptions.ruff", Some(">=1".to_string()))
+            .unwrap();
+        config
+            .set(
+                "exclude-newer.exemptions.ruff.cutoff",
+                Some("2026-10-12".to_string()),
+            )
+            .unwrap();
+        let exemption =
+            &config.exclude_newer.as_ref().unwrap().exemptions[&PackageName::new_unchecked("ruff")];
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str(">=1", ParseStrictness::Lenient).unwrap()
+        );
+        assert_eq!(
+            exemption
+                .cutoff
+                .as_ref()
+                .map(crate::config::exclude_newer::ExcludeNewerCutoff::as_str),
+            Some("2026-10-12")
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_reports_error_of_string_value() {
+        let mut config = TestConfig::default();
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+
+        // `2026` parses as a number, but the error is about the cutoff it
+        // is as a string.
+        let error = config
+            .set("exclude-newer", Some("2026".to_string()))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid cutoff `2026`"),
+            "{error}"
+        );
+
+        // A field that doesn't take a string reports the error of the
+        // number.
+        let error = config
+            .set("concurrency.solves", Some("1.5".to_string()))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid type: floating point"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_rejects_invalid_values() {
+        let mut config = TestConfig::default();
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+
+        for (key, value) in [
+            ("exclude-newer", "7 weeks ago"),
+            ("exclude-newer.cutoff", "yesterday"),
+            ("exclude-newer.exemptions.ruff", ">>>"),
+            ("exclude-newer.exemptions.ruff.bogus", "*"),
+            ("exclude-newer.exemptions.ruff.cutoff", "7d"),
+            (
+                "exclude-newer",
+                r#"{"cutoff": "7d", "exemptions": {"ruff": {}}}"#,
+            ),
+            ("exclude-newer", r#"{"cutoff": "7d", "bogus": 1}"#),
+        ] {
+            let error = config.set(key, Some(value.to_string())).unwrap_err();
+            assert!(
+                matches!(error, crate::edit::ConfigEditError::InvalidValue { .. }),
+                "{key} = {value}: {error}"
+            );
+        }
+
+        assert_eq!(
+            config.exclude_newer,
+            Some(
+                crate::config::exclude_newer::ExcludeNewerConfig::from_cutoff(
+                    "7d".parse().unwrap()
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_requires_cutoff() {
+        let mut config = TestConfig::default();
+        for key in [
+            "exclude-newer.exemptions.ruff",
+            "exclude-newer.exemptions.ruff.version",
+        ] {
+            let error = config.set(key, Some("*".to_string())).unwrap_err();
+            assert!(
+                error.to_string().contains(
+                    "`exclude-newer` is not set, set its cutoff before adding exemptions"
+                ),
+                "{key}: {error}"
+            );
+        }
+        let error = config
+            .set(
+                "exclude-newer.exemptions",
+                Some(r#"{"ruff": "*"}"#.to_string()),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("`exclude-newer` is not set"),
+            "{error}"
+        );
+        assert_eq!(config.exclude_newer, None);
+
+        // Unsetting an exemption that is not set is fine.
+        config.set("exclude-newer.exemptions.ruff", None).unwrap();
+    }
+
+    #[test]
+    fn test_unknown_exclude_newer_key_is_rejected() {
+        let error = TestConfig::from_toml_str(
+            r#"
+            [exclude-newer]
+            cutoff = "7d"
+            exemption = { ruff = "*" }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `exemption`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_merge_exclude_newer() {
+        let (config1, _) = TestConfig::from_toml_str(r#"exclude-newer = "7d""#).unwrap();
+        let (config2, _) = TestConfig::from_toml_str(
+            r#"
+            [exclude-newer]
+            cutoff = "1d"
+            exemptions = { ruff = "*" }
+            "#,
+        )
+        .unwrap();
+
+        // The value is replaced as a whole, not merged.
+        let merged = config1.clone().merge_config(&config2).unwrap();
+        assert_eq!(merged.exclude_newer, config2.exclude_newer);
+        let merged = config2.merge_config(&config1).unwrap();
+        assert_eq!(merged.exclude_newer, config1.exclude_newer);
+        let merged = config1
+            .clone()
+            .merge_config(&TestConfig::default())
+            .unwrap();
+        assert_eq!(merged.exclude_newer, config1.exclude_newer);
     }
 
     #[test]
@@ -425,6 +983,7 @@ mod tests {
         );
         assert_eq!(loaded_config.tls_no_verify, Some(true));
         assert_eq!(loaded_config.concurrency.solves, 8);
+        assert_eq!(loaded_config.loaded_from, vec![config_path]);
     }
 
     #[test]
@@ -522,13 +1081,13 @@ mod tests {
         config
             .set(
                 "s3-options.production-bucket",
-                Some(r#"{"endpoint-url": "https://s3.us-east-1.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.us-east-1.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
         config
             .set(
                 "s3-options.dev-bucket",
-                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "us-west-2", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "us-west-2", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
@@ -598,7 +1157,7 @@ mod tests {
         config
             .set(
                 "s3-options.company-bucket",
-                Some(r#"{"endpoint-url": "https://s3.company.com", "region": "company-region", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.company.com", "region": "company-region", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
         config
@@ -630,7 +1189,7 @@ mod tests {
         original_config
             .set(
                 "s3-options.test-bucket",
-                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
@@ -666,12 +1225,19 @@ mod tests {
             crate::edit::ConfigEditError::UnknownKey { .. }
         ));
 
-        // Test invalid JSON for mirrors
+        // Unsetting an unknown key is also rejected
+        let result = config.set("unknown-key", None);
+        assert!(matches!(
+            result.unwrap_err(),
+            crate::edit::ConfigEditError::UnknownKey { .. }
+        ));
+
+        // Test invalid value for mirrors (a map is required)
         let result = config.set("mirrors", Some("invalid json".to_string()));
         assert!(result.is_err());
         assert!(matches!(
             result.unwrap_err(),
-            crate::edit::ConfigEditError::JsonParseError { .. }
+            crate::edit::ConfigEditError::InvalidValue { .. }
         ));
 
         // Test invalid boolean
@@ -679,7 +1245,15 @@ mod tests {
         assert!(result.is_err());
         assert!(matches!(
             result.unwrap_err(),
-            crate::edit::ConfigEditError::BoolParseError { .. }
+            crate::edit::ConfigEditError::InvalidValue { .. }
+        ));
+
+        // Test invalid TLS root certificate selection
+        let result = config.set("tls-root-certs", Some("not-a-store".to_string()));
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err(),
+            crate::edit::ConfigEditError::InvalidValue { .. }
         ));
 
         // Test invalid number
@@ -687,7 +1261,7 @@ mod tests {
         assert!(result.is_err());
         assert!(matches!(
             result.unwrap_err(),
-            crate::edit::ConfigEditError::NumberParseError { .. }
+            crate::edit::ConfigEditError::InvalidValue { .. }
         ));
 
         // Test invalid URL
@@ -695,7 +1269,7 @@ mod tests {
         assert!(result.is_err());
         assert!(matches!(
             result.unwrap_err(),
-            crate::edit::ConfigEditError::UrlParseError { .. }
+            crate::edit::ConfigEditError::InvalidValue { .. }
         ));
     }
 
@@ -706,29 +1280,38 @@ mod tests {
 
         // Verify that all expected key categories are present
         assert!(keys.iter().any(|k| k.starts_with("build.")));
-        assert!(keys.iter().any(|k| k.starts_with("repodata.")));
+        assert!(keys.iter().any(|k| k.starts_with("repodata-config.")));
         assert!(keys.iter().any(|k| k.starts_with("concurrency.")));
-        assert!(keys.iter().any(|k| k.starts_with("proxy.")));
-        assert!(keys.iter().any(|k| k.starts_with("test.")));
+        assert!(keys.iter().any(|k| k.starts_with("proxy-config.")));
+
+        // Extension keys are listed as well
+        assert!(keys.contains(&"custom_field".to_string()));
 
         // Verify core keys are present
-        assert!(keys.contains(&"default_channels".to_string()));
-        assert!(keys.contains(&"authentication_override_file".to_string()));
-        assert!(keys.contains(&"tls_no_verify".to_string()));
+        assert!(keys.contains(&"default-channels".to_string()));
+        assert!(keys.contains(&"authentication-override-file".to_string()));
+        assert!(keys.contains(&"tls-no-verify".to_string()));
+        assert!(keys.contains(&"tls-root-certs".to_string()));
         assert!(keys.contains(&"mirrors".to_string()));
     }
 
     #[test]
     fn test_merge_multiple_configs() {
         let base_config = TestConfig {
-            default_channels: Some(vec!["defaults".parse().unwrap()]),
-            tls_no_verify: Some(false),
+            common: CommonConfig {
+                default_channels: Some(vec!["defaults".parse().unwrap()]),
+                tls_no_verify: Some(false),
+                ..Default::default()
+            },
             ..Default::default()
         };
 
         let user_config = TestConfig {
-            default_channels: Some(vec!["conda-forge".parse().unwrap()]),
-            authentication_override_file: Some(PathBuf::from("/home/user/.conda-auth")),
+            common: CommonConfig {
+                default_channels: Some(vec!["conda-forge".parse().unwrap()]),
+                authentication_override_file: Some(PathBuf::from("/home/user/.conda-auth")),
+                ..Default::default()
+            },
             extensions: TestExtension {
                 custom_field: Some("user-value".to_string()),
                 ..Default::default()
@@ -737,9 +1320,12 @@ mod tests {
         };
 
         let project_config = TestConfig {
-            concurrency: crate::config::concurrency::ConcurrencyConfig {
-                solves: 4,
-                downloads: 8,
+            common: CommonConfig {
+                concurrency: crate::config::concurrency::ConcurrencyConfig {
+                    solves: 4,
+                    downloads: 8,
+                },
+                ..Default::default()
             },
             extensions: TestExtension {
                 numeric_field: Some(50),
@@ -820,7 +1406,7 @@ mod tests {
             PathBuf::from("/path/to/your/channels")
         );
         assert_ne!(
-            config.channel_config.channel_alias,
+            *config.channel_config.channel_alias,
             Url::parse("https://friendly.conda.server").unwrap()
         );
     }

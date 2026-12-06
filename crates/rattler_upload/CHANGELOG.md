@@ -7,6 +7,337 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1](https://github.com/conda/rattler/compare/rattler_upload-v0.17.0...rattler_upload-v0.17.1) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.17.0](https://github.com/conda/rattler/compare/rattler_upload-v0.16.0...rattler_upload-v0.17.0) - 2026-12-02
+
+### Added
+
+- *(upload)* add --skip-existing to artifactory upload ([#1617](https://github.com/conda/rattler/pull/1617)) ([#3203](https://github.com/conda/rattler/pull/3203))
+- *(upload)* add --skip-existing to cloudsmith upload ([#1617](https://github.com/conda/rattler/pull/1617)) ([#3204](https://github.com/conda/rattler/pull/3204))
+- *(upload)* [**breaking**] add --skip-existing to s3 upload ([#1617](https://github.com/conda/rattler/pull/1617)) ([#3190](https://github.com/conda/rattler/pull/3190))
+- *(upload)* add --skip-existing to quetz upload ([#1617](https://github.com/conda/rattler/pull/1617)) ([#3201](https://github.com/conda/rattler/pull/3201))
+
+### Fixed
+
+- *(rattler_upload)* fix Cloudsmith multipart upload for packages >= 100 MiB ([#3149](https://github.com/conda/rattler/pull/3149)) ([#3198](https://github.com/conda/rattler/pull/3198))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.16.0](https://github.com/conda/rattler/compare/rattler_upload-v0.15.6...rattler_upload-v0.16.0) - 2026-11-16
+
+### Added
+
+- *(upload)* add --skip-existing to anaconda upload ([#1617](https://github.com/conda/rattler/pull/1617)) ([#3160](https://github.com/conda/rattler/pull/3160))
+
+## [0.15.6](https://github.com/conda/rattler/compare/rattler_upload-v0.15.5...rattler_upload-v0.15.6) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.15.5](https://github.com/conda/rattler/compare/rattler_upload-v0.15.4...rattler_upload-v0.15.5) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.15.4](https://github.com/conda/rattler/compare/rattler_upload-v0.15.3...rattler_upload-v0.15.4) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.15.3](https://github.com/conda/rattler/compare/rattler_upload-v0.15.2...rattler_upload-v0.15.3) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.15.2](https://github.com/conda/rattler/compare/rattler_upload-v0.15.1...rattler_upload-v0.15.2) - 2026-10-30
+
+### Other
+
+- bump rust to 1.99.0 ([#3030](https://github.com/conda/rattler/pull/3030))
+
+## [0.15.1](https://github.com/conda/rattler/compare/rattler_upload-v0.15.0...rattler_upload-v0.15.1) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_solve
+
+## [0.15.0](https://github.com/conda/rattler/compare/rattler_upload-v0.14.1...rattler_upload-v0.15.0) - 2026-10-28
+
+### Added
+
+- *(upload)* support `--force` (republish) in cloudsmith upload ([#2461](https://github.com/conda/rattler/pull/2461)) ([#2984](https://github.com/conda/rattler/pull/2984))
+
+## [0.14.1](https://github.com/conda/rattler/compare/rattler_upload-v0.14.0...rattler_upload-v0.14.1) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_solve, rattler_config, rattler_s3
+
+## [0.14.0](https://github.com/conda/rattler/compare/rattler_upload-v0.13.5...rattler_upload-v0.14.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** `S3Opts::credentials` is a `rattler_s3` 0.4 `S3CredentialsOpts` ([#2979](https://github.com/conda/rattler/pull/2979))
+
+### Fixed
+
+- update sigstore to 0.15.1 and fix cargo audit findings ([#2977](https://github.com/conda/rattler/pull/2977))
+
+### Other
+
+- bump opendal to 0.59 ([#2979](https://github.com/conda/rattler/pull/2979))
+
+## [0.13.5](https://github.com/conda/rattler/compare/rattler_upload-v0.13.4...rattler_upload-v0.13.5) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_package_streaming, rattler_solve, rattler_config, rattler_networking, rattler_s3
+
+## [0.13.4](https://github.com/conda/rattler/compare/rattler_upload-v0.13.3...rattler_upload-v0.13.4) - 2026-10-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_solve, rattler_config, rattler_s3
+
+## [0.13.3](https://github.com/conda/rattler/compare/rattler_upload-v0.13.2...rattler_upload-v0.13.3) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming, rattler_solve, rattler_s3
+
+## [0.13.2](https://github.com/conda/rattler/compare/rattler_upload-v0.13.1...rattler_upload-v0.13.2) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.13.1](https://github.com/conda/rattler/compare/rattler_upload-v0.13.0...rattler_upload-v0.13.1) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_solve, rattler_config, rattler_package_streaming, rattler_s3
+
+## [0.13.0](https://github.com/conda/rattler/compare/rattler_upload-v0.12.2...rattler_upload-v0.13.0) - 2026-10-06
+
+### Added
+
+- *(auth)* [**breaking**] Add RFC 8693 workload-identity login ([#2897](https://github.com/conda/rattler/pull/2897))
+
+## [0.12.2](https://github.com/conda/rattler/compare/rattler_upload-v0.12.1...rattler_upload-v0.12.2) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.12.1](https://github.com/conda/rattler/compare/rattler_upload-v0.12.0...rattler_upload-v0.12.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_solve, rattler_package_streaming, rattler_s3
+
+## [0.12.0](https://github.com/conda/rattler/compare/rattler_upload-v0.11.0...rattler_upload-v0.12.0) - 2026-09-29
+
+### Added
+
+- *(sigstore)* add FulcioCiClaims from `1.3.6.1.4.1.57264.1` ([#2844](https://github.com/conda/rattler/pull/2844))
+
+### Other
+
+- *(index)* [**breaking**] build S3 operators from `S3CredentialSource` ([#2847](https://github.com/conda/rattler/pull/2847))
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.11.0](https://github.com/conda/rattler/compare/rattler_upload-v0.10.9...rattler_upload-v0.11.0) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+- Add attestations to PackageRecord and rattler-index/upload ([#2773](https://github.com/conda/rattler/pull/2773))
+
+### Fixed
+
+- respect force option when uploading to Quetz ([#2816](https://github.com/conda/rattler/pull/2816))
+
+## [0.10.9](https://github.com/conda/rattler/compare/rattler_upload-v0.10.8...rattler_upload-v0.10.9) - 2026-09-17
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_solve, rattler_s3
+
+## [0.10.8](https://github.com/conda/rattler/compare/rattler_upload-v0.10.7...rattler_upload-v0.10.8) - 2026-09-08
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.10.7](https://github.com/conda/rattler/compare/rattler_upload-v0.10.6...rattler_upload-v0.10.7) - 2026-09-04
+
+### Other
+
+- updated the following local packages: rattler_package_streaming, rattler_solve
+
+## [0.10.6](https://github.com/conda/rattler/compare/rattler_upload-v0.10.5...rattler_upload-v0.10.6) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_redaction, rattler_package_streaming, rattler_solve, rattler_conda_types, rattler_config, rattler_networking, rattler_s3
+
+## [0.10.5](https://github.com/conda/rattler/compare/rattler_upload-v0.10.4...rattler_upload-v0.10.5) - 2026-08-26
+
+### Other
+
+- updated the following local packages: rattler_redaction, rattler_conda_types, rattler_config, rattler_package_streaming, rattler_solve, rattler_networking, rattler_s3
+
+## [0.10.4](https://github.com/conda/rattler/compare/rattler_upload-v0.10.3...rattler_upload-v0.10.4) - 2026-08-21
+
+### Other
+
+- updated the following local packages: rattler_redaction, rattler_conda_types, rattler_config, rattler_package_streaming, rattler_networking, rattler_solve, rattler_s3
+
+## [0.10.3](https://github.com/conda/rattler/compare/rattler_upload-v0.10.2...rattler_upload-v0.10.3) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_config, rattler_package_streaming, rattler_solve, rattler_s3
+
+## [0.10.2](https://github.com/conda/rattler/compare/rattler_upload-v0.10.1...rattler_upload-v0.10.2) - 2026-08-11
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_solve, rattler_s3
+
+## [0.10.1](https://github.com/conda/rattler/compare/rattler_upload-v0.10.0...rattler_upload-v0.10.1) - 2026-07-28
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.10.0](https://github.com/conda/rattler/compare/rattler_upload-v0.9.0...rattler_upload-v0.10.0) - 2026-07-24
+
+### Added
+
+- *(rattler_upload)* support basic Artifactory auth again ([#2595](https://github.com/conda/rattler/pull/2595))
+
+## [0.9.0](https://github.com/conda/rattler/compare/rattler_upload-v0.8.3...rattler_upload-v0.9.0) - 2026-07-14
+
+### Fixed
+
+- *(upload)* surface server response body in prefix.dev upload errors ([#2592](https://github.com/conda/rattler/pull/2592))
+
+## [0.8.3](https://github.com/conda/rattler/compare/rattler_upload-v0.8.2...rattler_upload-v0.8.3) - 2026-07-09
+
+### Fixed
+
+- add missing opendal feature ([#2550](https://github.com/conda/rattler/pull/2550))
+
+## [0.8.2](https://github.com/conda/rattler/compare/rattler_upload-v0.8.1...rattler_upload-v0.8.2) - 2026-06-26
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.8.1](https://github.com/conda/rattler/compare/rattler_upload-v0.8.0...rattler_upload-v0.8.1) - 2026-06-17
+
+### Other
+
+- update opendal and upload concurrently ([#2518](https://github.com/conda/rattler/pull/2518))
+
+## [0.8.0](https://github.com/conda/rattler/compare/rattler_upload-v0.7.4...rattler_upload-v0.8.0) - 2026-06-17
+
+### Added
+
+- [**breaking**] challenge-reactive AuthChallengeMiddleware with prefix.dev OIDC wiring ([#2504](https://github.com/conda/rattler/pull/2504))
+
+### Other
+
+- update, and use latest sigstore ([#2516](https://github.com/conda/rattler/pull/2516))
+
+## [0.7.4](https://github.com/conda/rattler/compare/rattler_upload-v0.7.3...rattler_upload-v0.7.4) - 2026-06-09
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.7.3](https://github.com/conda/rattler/compare/rattler_upload-v0.7.2...rattler_upload-v0.7.3) - 2026-06-02
+
+### Other
+
+- update sigstore-rust ([#2431](https://github.com/conda/rattler/pull/2431))
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [0.7.2](https://github.com/conda/rattler/compare/rattler_upload-v0.7.1...rattler_upload-v0.7.2) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_solve, rattler_s3
+
+## [0.7.1](https://github.com/conda/rattler/compare/rattler_upload-v0.7.0...rattler_upload-v0.7.1) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+- add trusted publisher middleware in rattler_networking ([#2426](https://github.com/conda/rattler/pull/2426))
+
+## [0.7.0](https://github.com/conda/rattler/compare/rattler_upload-v0.6.1...rattler_upload-v0.7.0) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- remove reqwest 0.12 ([#2427](https://github.com/conda/rattler/pull/2427))
+- upgrade reqwest to 0.13 and bump related crates ([#2419](https://github.com/conda/rattler/pull/2419))
+- Use resolved credentials, like in rattler_index ([#2422](https://github.com/conda/rattler/pull/2422))
+
+## [0.6.1](https://github.com/conda/rattler/compare/rattler_upload-v0.6.0...rattler_upload-v0.6.1) - 2026-05-07
+
+### Added
+
+- add oauth default login ([#2402](https://github.com/conda/rattler/pull/2402))
+
+## [0.6.0](https://github.com/conda/rattler/compare/rattler_upload-v0.5.8...rattler_upload-v0.6.0) - 2026-05-01
+
+### Added
+
+- [**breaking**] lockfile v7 ([#2348](https://github.com/conda/rattler/pull/2348))
+
+## [0.5.8](https://github.com/conda/rattler/compare/rattler_upload-v0.5.7...rattler_upload-v0.5.8) - 2026-04-30
+
+### Fixed
+
+- skip existing upload to prefix ([#2378](https://github.com/conda/rattler/pull/2378))
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [0.5.7](https://github.com/conda/rattler/compare/rattler_upload-v0.5.6...rattler_upload-v0.5.7) - 2026-04-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_config, rattler_solve, rattler_s3
+
+## [0.5.6](https://github.com/conda/rattler/compare/rattler_upload-v0.5.5...rattler_upload-v0.5.6) - 2026-04-08
+
+### Fixed
+
+- fail when uploading with --generate-attestation and api key ([#2313](https://github.com/conda/rattler/pull/2313))
+
+## [0.5.5](https://github.com/conda/rattler/compare/rattler_upload-v0.5.4...rattler_upload-v0.5.5) - 2026-04-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
 ## [0.5.4](https://github.com/conda/rattler/compare/rattler_upload-v0.5.3...rattler_upload-v0.5.4) - 2026-03-27
 
 ### Other

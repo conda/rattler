@@ -7,6 +7,297 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [14.0.0](https://github.com/conda/rattler/compare/rattler_solve-v13.0.2...rattler_solve-v14.0.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [13.0.2](https://github.com/conda/rattler/compare/rattler_solve-v13.0.1...rattler_solve-v13.0.2) - 2026-12-02
+
+### Fixed
+
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [13.0.1](https://github.com/conda/rattler/compare/rattler_solve-v13.0.0...rattler_solve-v13.0.1) - 2026-11-12
+
+### Other
+
+- *(solve)* test version specs once per version ([#2947](https://github.com/conda/rattler/pull/2947))
+
+## [13.0.0](https://github.com/conda/rattler/compare/rattler_solve-v12.0.4...rattler_solve-v13.0.0) - 2026-11-06
+
+### Added
+
+- *(rattler_solve)* add version-first channel priority, matching conda's disabled sort order ([#2974](https://github.com/conda/rattler/pull/2974))
+- add `additional_packages` option to solver ([#2968](https://github.com/conda/rattler/pull/2968))
+
+## [12.0.4](https://github.com/conda/rattler/compare/rattler_solve-v12.0.3...rattler_solve-v12.0.4) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [12.0.3](https://github.com/conda/rattler/compare/rattler_solve-v12.0.2...rattler_solve-v12.0.3) - 2026-10-30
+
+### Fixed
+
+- *(config)* validate exclude-newer and edit its keys by package name ([#3024](https://github.com/conda/rattler/pull/3024))
+
+## [12.0.2](https://github.com/conda/rattler/compare/rattler_solve-v12.0.1...rattler_solve-v12.0.2) - 2026-10-30
+
+### Fixed
+
+- *(solve)* warn and skip identical duplicate records ([#3043](https://github.com/conda/rattler/pull/3043))
+
+## [12.0.1](https://github.com/conda/rattler/compare/rattler_solve-v12.0.0...rattler_solve-v12.0.1) - 2026-10-28
+
+### Other
+
+- updated the following local packages: rattler_cache
+
+## [12.0.0](https://github.com/conda/rattler/compare/rattler_solve-v11.2.3...rattler_solve-v12.0.0) - 2026-10-27
+
+### Added
+
+- *(solve)* add exemptions with a cutoff to `ExcludeNewer` ([#2985](https://github.com/conda/rattler/pull/2985))
+- *(repodata_gateway)* [**breaking**] select package formats the same way for every source ([#2887](https://github.com/conda/rattler/pull/2887))
+
+## [11.2.3](https://github.com/conda/rattler/compare/rattler_solve-v11.2.2...rattler_solve-v11.2.3) - 2026-10-16
+
+### Other
+
+- *(solve)* rank candidate versions once per package ([#2948](https://github.com/conda/rattler/pull/2948))
+
+## [11.2.2](https://github.com/conda/rattler/compare/rattler_solve-v11.2.1...rattler_solve-v11.2.2) - 2026-10-13
+
+### Fixed
+
+- *(rattler_solve)* apply exclude_newer to locked and pinned packages ([#2940](https://github.com/conda/rattler/pull/2940))
+
+### Other
+
+- *(solve)* cache dependency scores while sorting candidates ([#2923](https://github.com/conda/rattler/pull/2923))
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [11.2.1](https://github.com/conda/rattler/compare/rattler_solve-v11.2.0...rattler_solve-v11.2.1) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_cache
+
+## [11.2.0](https://github.com/conda/rattler/compare/rattler_solve-v11.1.2...rattler_solve-v11.2.0) - 2026-10-07
+
+### Added
+
+- *(solve)* Add exemptions to exclude-newer, deprecate package_cutoffs ([#2910](https://github.com/conda/rattler/pull/2910))
+
+## [11.1.2](https://github.com/conda/rattler/compare/rattler_solve-v11.1.1...rattler_solve-v11.1.2) - 2026-10-07
+
+### Other
+
+- bump rust to 1.98.1 ([#2906](https://github.com/conda/rattler/pull/2906))
+
+## [11.1.1](https://github.com/conda/rattler/compare/rattler_solve-v11.1.0...rattler_solve-v11.1.1) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_cache
+
+## [11.1.0](https://github.com/conda/rattler/compare/rattler_solve-v11.0.0...rattler_solve-v11.1.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [11.0.0](https://github.com/conda/rattler/compare/rattler_solve-v10.0.1...rattler_solve-v11.0.0) - 2026-10-05
+
+### Added
+
+- *(rattler_solve)* [**breaking**] let channels of a multichannel share a priority tier ([#2881](https://github.com/conda/rattler/pull/2881))
+
+## [10.0.1](https://github.com/conda/rattler/compare/rattler_solve-v10.0.0...rattler_solve-v10.0.1) - 2026-09-29
+
+### Other
+
+- updated the following local packages: rattler_digest, rattler_conda_types, rattler_cache
+
+## [10.0.0](https://github.com/conda/rattler/compare/rattler_solve-v9.0.8...rattler_solve-v10.0.0) - 2026-09-23
+
+### Added
+
+- *(rattler_solve)* Use indexed_timestamp in exclude-newer ([#2798](https://github.com/conda/rattler/pull/2798))
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [9.0.8](https://github.com/conda/rattler/compare/rattler_solve-v9.0.7...rattler_solve-v9.0.8) - 2026-09-17
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_libsolv_c, rattler_cache
+
+## [9.0.7](https://github.com/conda/rattler/compare/rattler_solve-v9.0.6...rattler_solve-v9.0.7) - 2026-09-08
+
+### Other
+
+- updated the following local packages: rattler_libsolv_c
+
+## [9.0.6](https://github.com/conda/rattler/compare/rattler_solve-v9.0.5...rattler_solve-v9.0.6) - 2026-09-04
+
+### Other
+
+- updated the following local packages: rattler_cache
+
+## [9.0.5](https://github.com/conda/rattler/compare/rattler_solve-v9.0.4...rattler_solve-v9.0.5) - 2026-08-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [9.0.4](https://github.com/conda/rattler/compare/rattler_solve-v9.0.3...rattler_solve-v9.0.4) - 2026-08-26
+
+### Other
+
+- speed up Resolvo candidate ordering ([#2711](https://github.com/conda/rattler/pull/2711))
+
+## [9.0.3](https://github.com/conda/rattler/compare/rattler_solve-v9.0.2...rattler_solve-v9.0.3) - 2026-08-21
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache
+
+## [9.0.2](https://github.com/conda/rattler/compare/rattler_solve-v9.0.1...rattler_solve-v9.0.2) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache
+
+## [9.0.1](https://github.com/conda/rattler/compare/rattler_solve-v9.0.0...rattler_solve-v9.0.1) - 2026-08-11
+
+### Fixed
+
+- *(rattler_solve)* rate candidates by their most restrictive requirement ([#2649](https://github.com/conda/rattler/pull/2649))
+
+## [9.0.0](https://github.com/conda/rattler/compare/rattler_solve-v8.0.0...rattler_solve-v9.0.0) - 2026-07-28
+
+### Fixed
+
+- Implement Flexible Channel Priority ([#2617](https://github.com/conda/rattler/pull/2617))
+
+## [8.0.0](https://github.com/conda/rattler/compare/rattler_solve-v7.2.2...rattler_solve-v8.0.0) - 2026-07-24
+
+### Added
+
+- let callers restrict which candidates a solve may pick ([#2609](https://github.com/conda/rattler/pull/2609))
+
+## [7.2.2](https://github.com/conda/rattler/compare/rattler_solve-v7.2.1...rattler_solve-v7.2.2) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [7.2.1](https://github.com/conda/rattler/compare/rattler_solve-v7.2.0...rattler_solve-v7.2.1) - 2026-07-09
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [7.2.0](https://github.com/conda/rattler/compare/rattler_solve-v7.1.4...rattler_solve-v7.2.0) - 2026-06-17
+
+### Added
+
+- update resolvo to 0.11.1 and use gateway for snapshot tool ([#2520](https://github.com/conda/rattler/pull/2520))
+
+## [7.1.4](https://github.com/conda/rattler/compare/rattler_solve-v7.1.3...rattler_solve-v7.1.4) - 2026-06-17
+
+### Other
+
+- avoid parsing matchspecs when checking dependency overrides ([#2506](https://github.com/conda/rattler/pull/2506))
+
+## [7.1.3](https://github.com/conda/rattler/compare/rattler_solve-v7.1.2...rattler_solve-v7.1.3) - 2026-06-09
+
+### Fixed
+
+- abbreviate long version lists in unsolvable errors ([#2481](https://github.com/conda/rattler/pull/2481))
+
+## [7.1.2](https://github.com/conda/rattler/compare/rattler_solve-v7.1.1...rattler_solve-v7.1.2) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- graduate extras, conditionals, and flags from experimental ([#2450](https://github.com/conda/rattler/pull/2450))
+- replace `chrono` with `jiff` ([#1905](https://github.com/conda/rattler/pull/1905))
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [7.1.1](https://github.com/conda/rattler/compare/rattler_solve-v7.1.0...rattler_solve-v7.1.1) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [7.1.0](https://github.com/conda/rattler/compare/rattler_solve-v7.0.0...rattler_solve-v7.1.0) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [7.0.0](https://github.com/conda/rattler/compare/rattler_solve-v6.0.2...rattler_solve-v7.0.0) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- preserve Arc when crossing the Python custom-source boundary ([#2400](https://github.com/conda/rattler/pull/2400))
+
+## [6.0.2](https://github.com/conda/rattler/compare/rattler_solve-v6.0.1...rattler_solve-v6.0.2) - 2026-05-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [6.0.1](https://github.com/conda/rattler/compare/rattler_solve-v6.0.0...rattler_solve-v6.0.1) - 2026-05-01
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [6.0.0](https://github.com/conda/rattler/compare/rattler_solve-v5.2.2...rattler_solve-v6.0.0) - 2026-04-30
+
+### Added
+
+- implement simplified variant selection with `flags` ([#2381](https://github.com/conda/rattler/pull/2381))
+- Add `Hash` derive to `SolveStrategy` enum ([#2377](https://github.com/conda/rattler/pull/2377))
+- Add `Hash` derive to `ChannelPriority` enum ([#2373](https://github.com/conda/rattler/pull/2373))
+- *(solve)* add cancellation token for in-flight solves ([#2369](https://github.com/conda/rattler/pull/2369))
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
+## [5.2.2](https://github.com/conda/rattler/compare/rattler_solve-v5.2.1...rattler_solve-v5.2.2) - 2026-04-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [5.2.1](https://github.com/conda/rattler/compare/rattler_solve-v5.2.0...rattler_solve-v5.2.1) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [5.2.0](https://github.com/conda/rattler/compare/rattler_solve-v5.1.0...rattler_solve-v5.2.0) - 2026-04-07
+
+### Added
+
+- Remove `exclude_newer` from rattler_lock, add `package_cutoffs` ([#2296](https://github.com/conda/rattler/pull/2296))
+
 ## [5.1.0](https://github.com/conda/rattler/compare/rattler_solve-v5.0.3...rattler_solve-v5.1.0) - 2026-03-27
 
 ### Added

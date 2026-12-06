@@ -2,7 +2,7 @@ use rattler_conda_types::{ParseStrictness, VersionSpec};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::parse_strictness::JsParseStrictness;
-use crate::{version::JsVersion, JsResult};
+use crate::{JsResult, version::JsVersion};
 
 /// Represents a version specification in the conda ecosystem.
 ///
@@ -34,7 +34,7 @@ impl AsRef<VersionSpec> for JsVersionSpec {
 
 #[wasm_bindgen(js_class = "VersionSpec")]
 impl JsVersionSpec {
-    /// Constructs a new VersionSpec object from a string representation.
+    /// Constructs a new `VersionSpec` object from a string representation.
     #[wasm_bindgen(constructor)]
     pub fn new(
         #[wasm_bindgen(param_description = "The string representation of the version spec.")]

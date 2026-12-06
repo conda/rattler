@@ -12,7 +12,9 @@ export declare type PackageRecordJson = {
     arch?: Arch;
     constrains?: string[];
     depends?: string[];
+    extra_depends?: Record<string, string[]>;
     features?: string;
+    flags?: string[];
     license?: string;
     license_family?: string;
     md5?: string;
@@ -24,5 +26,6 @@ export declare type PackageRecordJson = {
     size?: number;
     noarch?: NoArchType;
     timestamp?: number;
+    indexed_timestamp?: number;
     track_features?: string;
 };

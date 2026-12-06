@@ -4,8 +4,8 @@
 use std::{cmp::Ordering, collections::HashMap};
 
 use rattler_conda_types::{
+    GenericVirtualPackage, RepoDataRecord, RepodataRevision,
     package::{ArchiveIdentifier, DistArchiveType},
-    GenericVirtualPackage, RepoDataRecord,
 };
 use rattler_conda_types::{MatchSpec, MatchSpecCondition, ParseMatchSpecOptions};
 use std::collections::HashSet;
@@ -29,6 +29,18 @@ use super::{
     },
 };
 use crate::SolveError;
+
+fn parse_libsolv_match_spec(match_spec_str: &str) -> Result<Option<MatchSpec>, SolveError> {
+    let Ok(match_spec) = MatchSpec::from_str(
+        match_spec_str,
+        ParseMatchSpecOptions::lenient().with_repodata_revision(RepodataRevision::V3),
+    ) else {
+        return Ok(None);
+    };
+
+    super::ensure_matchspec_flags_supported(&match_spec)?;
+    Ok(Some(match_spec))
+}
 
 #[cfg(not(target_family = "unix"))]
 /// Adds solvables to a repo from an in-memory .solv file
@@ -105,9 +117,12 @@ pub fn add_repodata_records<'a>(
     // Custom id
     let solvable_index_id = pool.intern_str(SOLVABLE_REPODATA_RECORD_INDEX);
 
-    // Keeps a mapping from packages added to the repo to the type and solvable
-    let mut package_to_type: HashMap<&ArchiveIdentifier, (DistArchiveType, SolvableId)> =
-        HashMap::new();
+    // Retain the original record as well, to distinguish exact duplicates from
+    // conflicting records with the same package identity.
+    let mut package_to_type: HashMap<
+        &ArchiveIdentifier,
+        (DistArchiveType, SolvableId, &RepoDataRecord),
+    > = HashMap::new();
 
     // Through `data` we can manipulate solvables (see the `Repodata` docs for
     // details)
@@ -118,14 +133,10 @@ pub fn add_repodata_records<'a>(
     // Track all extras we encounter so we can create synthetic solvables for them
     let mut extras: HashSet<(String, String)> = HashSet::new();
     for (repo_data_index, repo_data) in repo_data.into_iter().enumerate() {
-        if let Some(config) = exclude_newer {
-            if config.is_excluded(
-                &repo_data.package_record.name,
-                repo_data.channel.as_deref(),
-                repo_data.package_record.timestamp.as_ref(),
-            ) {
-                continue;
-            }
+        if let Some(config) = exclude_newer
+            && config.is_excluded(repo_data)
+        {
+            continue;
         }
 
         // Create a solvable for the package
@@ -159,27 +170,23 @@ pub fn add_repodata_records<'a>(
 
         // Dependencies
         for match_spec_str in record.depends.iter() {
-            // Parse the match spec to check for conditions
-            if let Ok(match_spec) = MatchSpec::from_str(
-                match_spec_str,
-                ParseMatchSpecOptions::lenient().with_experimental_conditionals(true),
-            ) {
-                if let Some(condition) = match_spec.condition.as_ref() {
-                    // Create the dependency without the condition
-                    let mut dep_spec = match_spec.clone();
-                    dep_spec.condition = None;
-                    let dep_id = pool.conda_matchspec(&c_string(dep_spec.to_string()));
+            if let Some(match_spec) = parse_libsolv_match_spec(match_spec_str)?
+                && let Some(condition) = match_spec.condition.as_ref()
+            {
+                // Create the dependency without the condition
+                let mut dep_spec = match_spec.clone();
+                dep_spec.condition = None;
+                let dep_id = pool.conda_matchspec(&c_string(dep_spec.to_string()));
 
-                    // Parse the condition
-                    let condition_id = parse_condition(condition, pool);
+                // Parse the condition
+                let condition_id = parse_condition(condition, pool);
 
-                    // Create a conditional dependency
-                    let conditional_dep_id = pool.rel_cond(dep_id, condition_id);
+                // Create a conditional dependency
+                let conditional_dep_id = pool.rel_cond(dep_id, condition_id);
 
-                    // Add it to the list of requirements
-                    repo.add_requires(solvable, conditional_dep_id);
-                    continue;
-                }
+                // Add it to the list of requirements
+                repo.add_requires(solvable, conditional_dep_id);
+                continue;
             }
 
             // Regular dependency without condition
@@ -189,6 +196,8 @@ pub fn add_repodata_records<'a>(
 
         // Constraints
         for match_spec in record.constrains.iter() {
+            parse_libsolv_match_spec(match_spec)?;
+
             // Create a reldep id from a matchspec
             let match_spec_id = pool.conda_matchspec(&c_string(match_spec));
 
@@ -196,13 +205,15 @@ pub fn add_repodata_records<'a>(
             data.add_idarray(solvable_id, solvable_constraints, match_spec_id);
         }
 
-        // Process experimental_extra_depends: convert them into conditional requirements
-        for (extra_name, deps) in record.experimental_extra_depends.iter() {
+        // Process extra_depends: convert them into conditional requirements
+        for (extra_name, deps) in record.extra_depends.iter() {
             // Track this extra for synthetic solvable creation
             extras.insert((record.name.as_normalized().to_string(), extra_name.clone()));
 
             // Create conditional dependencies: dep[when="package[extra]"]
             for dep_str in deps.iter() {
+                parse_libsolv_match_spec(dep_str)?;
+
                 // Parse the dependency matchspec
                 let dep_id = pool.conda_matchspec(&c_string(dep_str));
 
@@ -248,7 +259,7 @@ pub fn add_repodata_records<'a>(
         data.add_poolstr_array(
             solvable_id,
             solvable_buildflavor_id,
-            &c_string(&record.build),
+            &c_string(record.build.as_str()),
         );
 
         // Build number
@@ -269,7 +280,7 @@ pub fn add_repodata_records<'a>(
                 solvable_id,
                 solvable_pkg_id,
                 repo_type_md5,
-                &c_string(format!("{md5:x}")),
+                &c_string(hex::encode(md5)),
             );
         }
 
@@ -279,7 +290,7 @@ pub fn add_repodata_records<'a>(
                 solvable_id,
                 solvable_checksum,
                 repo_type_sha256,
-                &c_string(format!("{sha256:x}")),
+                &c_string(hex::encode(sha256)),
             );
         }
 
@@ -321,28 +332,34 @@ pub fn add_repodata_records<'a>(
     Ok(solvable_ids)
 }
 
-/// When adding packages, we want to make sure that `.conda` packages have
-/// preference over `.tar.bz` packages. For that reason, when adding a solvable
-/// we check first if a `.conda` version of the package has already been added,
-/// in which case we forgo adding its `.tar.bz` version (and return `None`). If
-/// no `.conda` version has been added, we create a new solvable (replacing any
-/// existing solvable for the `.tar.bz` version of the package).
+/// When adding packages, we want to make sure that the preferred archive type
+/// of a build is used (`.conda` > `.whl` > `.tar.bz2`, see
+/// [`DistArchiveType::cmp_preference`]). For that reason, when adding a
+/// solvable we check first if a more preferred archive of the same build has
+/// already been added, in which case we forgo adding this one (and return
+/// `None`). Otherwise we create a new solvable (replacing any existing solvable
+/// for a less preferred archive of the same build).
 fn add_or_reuse_solvable<'a>(
     pool: &Pool,
     repo: &Repo<'_>,
     data: &Repodata<'_>,
-    package_to_type: &mut HashMap<&'a ArchiveIdentifier, (DistArchiveType, SolvableId)>,
+    package_to_type: &mut HashMap<
+        &'a ArchiveIdentifier,
+        (DistArchiveType, SolvableId, &'a RepoDataRecord),
+    >,
     repo_data: &'a RepoDataRecord,
 ) -> Result<Option<SolvableId>, SolveError> {
     // Sometimes we can reuse an existing solvable
     let identifier = &repo_data.identifier.identifier;
     let archive_type = repo_data.identifier.archive_type;
 
-    if let Some(&(other_package_type, old_solvable_id)) = package_to_type.get(identifier) {
+    if let Some(&(other_package_type, old_solvable_id, other_record)) =
+        package_to_type.get(identifier)
+    {
         match archive_type.cmp_preference(other_package_type) {
             Ordering::Less => {
                 // A previous package that we already stored is actually a package of a better
-                // "type" so we'll just use that instead (.conda > .tar.bz)
+                // "type" so we'll just use that instead (.conda > .whl > .tar.bz2)
                 Ok(None)
             }
             Ordering::Greater => {
@@ -350,17 +367,25 @@ fn add_or_reuse_solvable<'a>(
                 // overwrite its attributes
 
                 // Update the package to the new type mapping
-                package_to_type.insert(identifier, (archive_type, old_solvable_id));
+                package_to_type.insert(identifier, (archive_type, old_solvable_id, repo_data));
 
                 // Reset and reuse the old solvable
                 reset_solvable(pool, repo, data, old_solvable_id);
                 Ok(Some(old_solvable_id))
             }
+            Ordering::Equal if other_record == repo_data => {
+                tracing::warn!(
+                    identifier = %repo_data.identifier,
+                    url = %repo_data.url,
+                    "ignoring identical duplicate package record; keeping the first record"
+                );
+                Ok(None)
+            }
             Ordering::Equal => Err(SolveError::DuplicateRecords(identifier.to_string())),
         }
     } else {
         let solvable_id = repo.add_solvable();
-        package_to_type.insert(identifier, (archive_type, solvable_id));
+        package_to_type.insert(identifier, (archive_type, solvable_id, repo_data));
         Ok(Some(solvable_id))
     }
 }
@@ -388,7 +413,7 @@ pub fn add_virtual_packages(pool: &Pool, repo: &Repo<'_>, packages: &[GenericVir
         data.add_poolstr_array(
             solvable_id,
             solvable_buildflavor_id,
-            &c_string(&package.build_string),
+            &c_string(package.build_string.as_str()),
         );
     }
 }

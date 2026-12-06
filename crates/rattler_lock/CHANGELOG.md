@@ -7,6 +7,311 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.17](https://github.com/conda/rattler/compare/rattler_lock-v0.34.16...rattler_lock-v0.34.17) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.16](https://github.com/conda/rattler/compare/rattler_lock-v0.34.15...rattler_lock-v0.34.16) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.34.15](https://github.com/conda/rattler/compare/rattler_lock-v0.34.14...rattler_lock-v0.34.15) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.14](https://github.com/conda/rattler/compare/rattler_lock-v0.34.13...rattler_lock-v0.34.14) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.13](https://github.com/conda/rattler/compare/rattler_lock-v0.34.12...rattler_lock-v0.34.13) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.12](https://github.com/conda/rattler/compare/rattler_lock-v0.34.11...rattler_lock-v0.34.12) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_lock-v0.34.10...rattler_lock-v0.34.11) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_lock-v0.34.9...rattler_lock-v0.34.10) - 2026-10-28
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_lock-v0.34.8...rattler_lock-v0.34.9) - 2026-10-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.8](https://github.com/conda/rattler/compare/rattler_lock-v0.34.7...rattler_lock-v0.34.8) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.7](https://github.com/conda/rattler/compare/rattler_lock-v0.34.6...rattler_lock-v0.34.7) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.34.6](https://github.com/conda/rattler/compare/rattler_lock-v0.34.5...rattler_lock-v0.34.6) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.34.5](https://github.com/conda/rattler/compare/rattler_lock-v0.34.4...rattler_lock-v0.34.5) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.34.4](https://github.com/conda/rattler/compare/rattler_lock-v0.34.3...rattler_lock-v0.34.4) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.3](https://github.com/conda/rattler/compare/rattler_lock-v0.34.2...rattler_lock-v0.34.3) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.34.2](https://github.com/conda/rattler/compare/rattler_lock-v0.34.1...rattler_lock-v0.34.2) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.34.1](https://github.com/conda/rattler/compare/rattler_lock-v0.34.0...rattler_lock-v0.34.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve, rattler_conda_lock
+
+## [0.34.0](https://github.com/conda/rattler/compare/rattler_lock-v0.33.1...rattler_lock-v0.34.0) - 2026-09-29
+
+### Added
+
+- *(conda_lock)* read and write CEP-37 lockfiles ([#2781](https://github.com/conda/rattler/pull/2781))
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
+## [0.33.1](https://github.com/conda/rattler/compare/rattler_lock-v0.33.0...rattler_lock-v0.33.1) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+- Add attestations to PackageRecord and rattler-index/upload ([#2773](https://github.com/conda/rattler/pull/2773))
+
+## [0.33.0](https://github.com/conda/rattler/compare/rattler_lock-v0.32.7...rattler_lock-v0.33.0) - 2026-09-17
+
+### Added
+
+- *(rattler_conda_types)* Add indexed_timestamp ([#2790](https://github.com/conda/rattler/pull/2790))
+
+### Other
+
+- [**breaking**] remove Platform::Unknown, make Platform::current() return Option ([#2786](https://github.com/conda/rattler/pull/2786))
+
+## [0.32.7](https://github.com/conda/rattler/compare/rattler_lock-v0.32.6...rattler_lock-v0.32.7) - 2026-09-08
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.32.6](https://github.com/conda/rattler/compare/rattler_lock-v0.32.5...rattler_lock-v0.32.6) - 2026-09-04
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.32.5](https://github.com/conda/rattler/compare/rattler_lock-v0.32.4...rattler_lock-v0.32.5) - 2026-08-27
+
+### Other
+
+- updated the following local packages: rattler_solve, rattler_conda_types
+
+## [0.32.4](https://github.com/conda/rattler/compare/rattler_lock-v0.32.3...rattler_lock-v0.32.4) - 2026-08-26
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.32.3](https://github.com/conda/rattler/compare/rattler_lock-v0.32.2...rattler_lock-v0.32.3) - 2026-08-21
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.32.2](https://github.com/conda/rattler/compare/rattler_lock-v0.32.1...rattler_lock-v0.32.2) - 2026-08-15
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.32.1](https://github.com/conda/rattler/compare/rattler_lock-v0.32.0...rattler_lock-v0.32.1) - 2026-08-11
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.32.0](https://github.com/conda/rattler/compare/rattler_lock-v0.31.7...rattler_lock-v0.32.0) - 2026-08-03
+
+### Added
+
+- add `lfs` field to git source locations in the lock file ([#2633](https://github.com/conda/rattler/pull/2633))
+
+## [0.31.7](https://github.com/conda/rattler/compare/rattler_lock-v0.31.6...rattler_lock-v0.31.7) - 2026-07-28
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.31.6](https://github.com/conda/rattler/compare/rattler_lock-v0.31.5...rattler_lock-v0.31.6) - 2026-07-24
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.31.5](https://github.com/conda/rattler/compare/rattler_lock-v0.31.4...rattler_lock-v0.31.5) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.31.4](https://github.com/conda/rattler/compare/rattler_lock-v0.31.3...rattler_lock-v0.31.4) - 2026-07-09
+
+### Fixed
+
+- preserve leading '..' in UrlOrPath normalize so distinct relative paths don't dedup ([#2548](https://github.com/conda/rattler/pull/2548))
+
+## [0.31.3](https://github.com/conda/rattler/compare/rattler_lock-v0.31.2...rattler_lock-v0.31.3) - 2026-06-17
+
+### Other
+
+- updated the following local packages: rattler_solve
+
+## [0.31.2](https://github.com/conda/rattler/compare/rattler_lock-v0.31.1...rattler_lock-v0.31.2) - 2026-06-17
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.31.1](https://github.com/conda/rattler/compare/rattler_lock-v0.31.0...rattler_lock-v0.31.1) - 2026-06-09
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.31.0](https://github.com/conda/rattler/compare/rattler_lock-v0.30.3...rattler_lock-v0.31.0) - 2026-06-02
+
+### Fixed
+
+- make sdist PEP 625 conformant and trim test data ([#2470](https://github.com/conda/rattler/pull/2470))
+
+### Other
+
+- graduate extras, conditionals, and flags from experimental ([#2450](https://github.com/conda/rattler/pull/2450))
+- replace `chrono` with `jiff` ([#1905](https://github.com/conda/rattler/pull/1905))
+
+## [0.30.3](https://github.com/conda/rattler/compare/rattler_lock-v0.30.2...rattler_lock-v0.30.3) - 2026-05-19
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.30.2](https://github.com/conda/rattler/compare/rattler_lock-v0.30.1...rattler_lock-v0.30.2) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+
+## [0.30.1](https://github.com/conda/rattler/compare/rattler_lock-v0.30.0...rattler_lock-v0.30.1) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+- reuse pep508_rs Display via GivenVerbatimUrl ([#2421](https://github.com/conda/rattler/pull/2421))
+
+## [0.30.0](https://github.com/conda/rattler/compare/rattler_lock-v0.29.1...rattler_lock-v0.30.0) - 2026-05-07
+
+### Added
+
+- *(rattler_lock)* preserve license on partial source records ([#2415](https://github.com/conda/rattler/pull/2415))
+
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_lock-v0.29.0...rattler_lock-v0.29.1) - 2026-05-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_lock-v0.28.1...rattler_lock-v0.29.0) - 2026-05-01
+
+### Added
+
+- [**breaking**] lockfile v7 ([#2348](https://github.com/conda/rattler/pull/2348))
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_lock-v0.27.6...rattler_lock-v0.28.0) - 2026-04-30
+
+### Added
+
+- implement simplified variant selection with `flags` ([#2381](https://github.com/conda/rattler/pull/2381))
+
+### Fixed
+
+- *(rattler_lock)* downgrade version from 0.27.7 to 0.27.6
+- [**breaking**] Fix rattler_lock version to 0.28.0 ([#2338](https://github.com/conda/rattler/pull/2338))
+- [**breaking**] Lockfile version bump ([#2335](https://github.com/conda/rattler/pull/2335))
+
+### Other
+
+- revert lockfile-v7 ([#2339](https://github.com/conda/rattler/pull/2339))
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+- release ([#2323](https://github.com/conda/rattler/pull/2323))
+- lock-file v7 ([#2026](https://github.com/conda/rattler/pull/2026))
+
+## [0.27.7](https://github.com/conda/rattler/compare/rattler_lock-v0.27.6...rattler_lock-v0.27.7) - 2026-04-13
+
+### Other
+
+- lock-file v7 ([#2026](https://github.com/conda/rattler/pull/2026))
+
+## [0.27.6](https://github.com/conda/rattler/compare/rattler_lock-v0.27.5...rattler_lock-v0.27.6) - 2026-04-08
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.27.5](https://github.com/conda/rattler/compare/rattler_lock-v0.27.4...rattler_lock-v0.27.5) - 2026-04-07
+
+### Added
+
+- Remove `exclude_newer` from rattler_lock, add `package_cutoffs` ([#2296](https://github.com/conda/rattler/pull/2296))
+
 ## [0.27.4](https://github.com/conda/rattler/compare/rattler_lock-v0.27.3...rattler_lock-v0.27.4) - 2026-03-27
 
 ### Other

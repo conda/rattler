@@ -2,7 +2,6 @@ use std::{collections::HashMap, env, path::PathBuf, str::FromStr};
 
 use clap::Parser;
 use miette::IntoDiagnostic;
-use rattler_conda_types::Platform;
 use rattler_shell::{
     activation::{ActivationVariables, Activator, PathModificationBehavior},
     shell::ShellEnum,
@@ -10,8 +9,11 @@ use rattler_shell::{
 
 /// Print the shell activation hook for a conda prefix to stdout.
 #[derive(Debug, Parser)]
+#[clap(after_help = r#"Examples:
+  rattler shell-hook -p ./env                          # activate with: eval "$(rattler shell-hook -p ./env)"
+  rattler shell-hook -p ./env --shell fish             # generate the hook for another shell"#)]
 pub struct Opt {
-    /// Target prefix to generate the shell hook for
+    /// Target prefix (environment path) to generate the shell hook for
     #[clap(
         short = 'p',
         long = "prefix",
@@ -20,7 +22,7 @@ pub struct Opt {
     )]
     target_prefix: PathBuf,
 
-    /// Shell to generate the hook for (bash, zsh, fish, xonsh, cmd, nushell, powershell)
+    /// Shell to generate the hook for (bash, zsh, fish, xonsh, cmd, nushell, powershell, brush)
     #[clap(short, long)]
     shell: Option<String>,
 }
@@ -49,7 +51,7 @@ pub async fn shell_hook(opt: Opt) -> miette::Result<()> {
     let shell = determine_shell(opt.shell.as_deref())?;
     let target_prefix = std::path::absolute(opt.target_prefix).into_diagnostic()?;
     let activator =
-        Activator::from_path(&target_prefix, shell, Platform::current()).into_diagnostic()?;
+        Activator::from_path(&target_prefix, shell, crate::host_platform()?).into_diagnostic()?;
     let activation = activator
         .activation(activation_variables_from_env())
         .into_diagnostic()?;

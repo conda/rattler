@@ -6,6 +6,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1](https://github.com/conda/rattler/compare/rattler_digest-v2.1.0...rattler_digest-v2.1.1) - 2026-12-02
+
+### Other
+
+- *(rattler_digest)* make serde deps optional ([#3238](https://github.com/conda/rattler/pull/3238))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [2.1.0](https://github.com/conda/rattler/compare/rattler_digest-v2.0.0...rattler_digest-v2.1.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [2.0.0](https://github.com/conda/rattler/compare/rattler_digest-v1.4.0...rattler_digest-v2.0.0) - 2026-09-29
+
+### Other
+
+- *(ci)* Update Rust crate generic-array to v0.14.9 ([#2747](https://github.com/conda/rattler/pull/2747))
+
+## [1.4.0](https://github.com/conda/rattler/compare/rattler_digest-v1.3.2...rattler_digest-v1.4.0) - 2026-09-23
+
+### Added
+
+- add standalone Sigstore attestation verification ([#2794](https://github.com/conda/rattler/pull/2794))
+
+## [1.3.2](https://github.com/conda/rattler/compare/rattler_digest-v1.3.1...rattler_digest-v1.3.2) - 2026-07-14
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [1.3.1](https://github.com/conda/rattler/compare/rattler_digest-v1.3.0...rattler_digest-v1.3.1) - 2026-06-02
+
+### Other
+
+- update some crates (sigstore, md5, sha2, ...) ([#2444](https://github.com/conda/rattler/pull/2444))
+
+## [1.3.0](https://github.com/conda/rattler/compare/rattler_digest-v1.2.5...rattler_digest-v1.3.0) - 2026-05-19
+
+### Added
+
+- channel index options (TOML) for `rattler-index` ([#2390](https://github.com/conda/rattler/pull/2390))
+- support conda-pypi channel ([#2435](https://github.com/conda/rattler/pull/2435))
+
+## [1.2.5](https://github.com/conda/rattler/compare/rattler_digest-v1.2.4...rattler_digest-v1.2.5) - 2026-05-13
+
+### Other
+
+- bump Rust edition to 2024 ([#2429](https://github.com/conda/rattler/pull/2429))
+
+## [1.2.4](https://github.com/conda/rattler/compare/rattler_digest-v1.2.3...rattler_digest-v1.2.4) - 2026-04-30
+
+### Other
+
+- Added a getting started explainer to README ([#2334](https://github.com/conda/rattler/pull/2334))
+
 ## [1.2.3](https://github.com/conda/rattler/compare/rattler_digest-v1.2.2...rattler_digest-v1.2.3) - 2026-03-18
 
 ### Other
