@@ -1069,6 +1069,13 @@ mod resolvo {
     }
 
     #[test]
+    fn test_conditional_root_requirement_binds_channel() {
+        crate::conditional_tests::solve_conditional_root_requirement_binds_channel::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
     fn test_multichannel_channel_specific_specs() {
         crate::multichannel_tests::multichannel_channel_specific_specs::<
             rattler_solve::resolvo::Solver,

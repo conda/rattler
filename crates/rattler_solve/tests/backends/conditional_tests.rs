@@ -371,3 +371,30 @@ pub(super) fn rattler_issue_1917_version_conditionals<T: SolverImpl + Default>()
             .expect_absent([&package, &osx_dep, &linux_dep, &win_dep, &side_dep_v02]),
     ]);
 }
+
+/// A condition's channel binds like a dependency's. Root requirements are
+/// channel-specific, and their conditions follow them.
+pub(super) fn solve_conditional_root_requirement_binds_channel<T: SolverImpl + Default>() {
+    let python = PackageBuilder::new("python")
+        .version("3.9.0")
+        .channel("https://conda.anaconda.org/chan-a/")
+        .build();
+    let numpy = PackageBuilder::new("numpy")
+        .version("1.0.0")
+        .channel("https://conda.anaconda.org/chan-a/")
+        .build();
+
+    run_solver_cases::<T>(&[
+        SolverCase::new(
+            "conditional root spec accepts a condition on the selected package's channel",
+        )
+        .repository([python.clone(), numpy.clone()])
+        .specs(["python", r#"numpy[when="chan-a::python"]"#])
+        .expect_present([&python, &numpy]),
+        SolverCase::new("conditional root spec rejects a condition on another channel")
+            .repository([python.clone(), numpy.clone()])
+            .specs(["python", r#"numpy[when="chan-b::python"]"#])
+            .expect_present([&python])
+            .expect_absent([&numpy]),
+    ]);
+}

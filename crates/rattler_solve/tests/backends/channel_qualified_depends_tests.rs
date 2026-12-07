@@ -70,5 +70,13 @@ pub(super) fn channel_qualified_depends<T: SolverImpl + Default>() {
             .channel_priority(ChannelPriority::Flexible)
             .specs(["foo"])
             .expect_present([&zlib_no_channel]),
+        SolverCase::new(
+            "a channel-qualified dependency is unsatisfiable when strict priority excludes its channel",
+        )
+        .repository([foo_pkg.clone(), zlib_high.clone()])
+        .repository([zlib_low.clone()])
+        .channel_priority(ChannelPriority::Strict)
+        .specs(["foo"])
+        .expect_unsolvable(),
     ]);
 }

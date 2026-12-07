@@ -814,9 +814,17 @@ fn is_in_requested_channel(
     }
 }
 
-/// Dependency specs use the default channel alias, so the record channel is
-/// also matched by name. A record without a channel matches, since its origin
-/// cannot be verified.
+/// Returns true if `record` satisfies the channel of a dependency spec.
+///
+/// The spec channel is resolved with the default channel alias, while records
+/// carry the channel they were fetched from. Match the record's canonical
+/// channel URL or the channel name at the end of that URL, which covers
+/// mirrors.
+///
+/// A record without a channel matches any channel. Caller-supplied records such
+/// as `additional_packages` may not carry their origin, and refusing them would
+/// force a reinstall; this is intentionally looser than
+/// [`is_in_requested_channel`].
 fn dependency_channel_matches(spec_channel: &Channel, record: &RepoDataRecord) -> bool {
     record.channel.as_deref().is_none_or(|record_channel| {
         record_channel == spec_channel.canonical_name().as_str()

@@ -93,9 +93,9 @@ impl WhoNeedsTarget {
 ///   parsed rather than filtered by its scanned name.
 /// * Leading whitespace makes the scan stop immediately and yield `""`.
 ///
-/// Neither form occurs in the `depends` of published repodata, but a
-/// dependency string is not validated on publication, so correctness here
-/// cannot rest on that.
+/// Published repodata does contain channel-qualified dependencies (for
+/// example the `rapids` metapackage). Dependency strings are not validated on
+/// publication, so the filter cannot rely on the scanned name alone.
 fn cannot_reference(dependency: &str, target_name: &str) -> bool {
     if dependency.contains(':') || dependency.starts_with(char::is_whitespace) {
         return false;

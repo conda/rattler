@@ -2779,6 +2779,45 @@ mod test {
         }
     }
 
+    /// A channel-qualified dependency (`channel::name`) must be fetched by its
+    /// package name. If the qualifier leaked into the fetched name, the solver
+    /// would never see the dependency at all.
+    #[tokio::test]
+    async fn channel_qualified_dependency_is_fetched_by_name() {
+        let gateway = Gateway::new();
+        let (mut src, fetched) = RecordingSource::new();
+        src.add(
+            Subdir::Linux64,
+            make_test_record_full("outer", "1.0.0", "linux-64", &["conda-forge::zlib"], &[]),
+        );
+        src.add(
+            Subdir::Linux64,
+            make_test_record_full("zlib", "1.3.1", "linux-64", &[], &[]),
+        );
+        let source: Arc<dyn super::RepoDataSource> = Arc::new(src);
+
+        gateway
+            .query(
+                vec![super::Source::Custom(source)],
+                vec![Subdir::Linux64],
+                vec![MatchSpec::from_str("outer", Lenient).unwrap()].into_iter(),
+            )
+            .recursive(true)
+            .await
+            .unwrap();
+
+        let names = fetched.lock().unwrap().clone();
+        assert!(names.contains(&"outer".to_string()));
+        assert!(
+            names.contains(&"zlib".to_string()),
+            "channel-qualified dependency must be fetched by name; got {names:?}"
+        );
+        assert!(
+            !names.contains(&"conda-forge::zlib".to_string()),
+            "the channel qualifier must not leak into the fetched name; got {names:?}"
+        );
+    }
+
     /// `outer` depends on `black` (no extras). Black is reached via the
     /// transitive walk; aiohttp lives in black's [d] extra. Since [d] was
     /// never activated, aiohttp must not be fetched.

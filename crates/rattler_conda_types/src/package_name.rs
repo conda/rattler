@@ -52,7 +52,8 @@ impl PackageName {
     /// the entire matchspec.
     ///
     /// This extracts the package name by splitting on whitespace or version
-    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`).
+    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped.
     ///
     /// # Examples
     ///
@@ -64,6 +65,9 @@ impl PackageName {
     ///
     /// let name = PackageName::from_matchspec_str("numpy>=1.0,<2.0").unwrap();
     /// assert_eq!(name.as_source(), "numpy");
+    ///
+    /// let name = PackageName::from_matchspec_str("conda-forge::numpy >=1.0").unwrap();
+    /// assert_eq!(name.as_source(), "numpy");
     /// ```
     pub fn from_matchspec_str(spec: &str) -> Result<Self, InvalidPackageNameError> {
         Self::try_from(name_from_matchspec_str(spec))
@@ -74,7 +78,8 @@ impl PackageName {
     /// valid matchspec.
     ///
     /// This extracts the package name by splitting on whitespace or version
-    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). The original
+    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped. The original
     /// capitalization is preserved in the source, while the normalized version
     /// is lowercase.
     ///
@@ -92,6 +97,9 @@ impl PackageName {
     /// let name = PackageName::from_matchspec_str_unchecked("Pillow >=10");
     /// assert_eq!(name.as_source(), "Pillow");
     /// assert_eq!(name.as_normalized(), "pillow");
+    ///
+    /// let name = PackageName::from_matchspec_str_unchecked("conda-forge::Pillow >=10");
+    /// assert_eq!(name.as_source(), "Pillow");
     /// ```
     pub fn from_matchspec_str_unchecked(spec: &str) -> Self {
         let (name, has_upper) = scan_matchspec_name(spec);
@@ -112,7 +120,8 @@ impl PackageName {
     /// This is a lightweight alternative to [`Self::from_matchspec_str_unchecked`]
     /// that avoids allocation when the package name is already lowercase.
     /// Returns a borrowed string slice when no normalization is needed, or an
-    /// owned string when the name contains uppercase characters.
+    /// owned string when the name contains uppercase characters. A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped.
     ///
     /// # Examples
     ///
@@ -123,6 +132,10 @@ impl PackageName {
     /// // Lowercase names are borrowed (no allocation)
     /// let name = PackageName::normalized_name_from_matchspec_str("numpy>=1.0");
     /// assert!(matches!(name, Cow::Borrowed("numpy")));
+    ///
+    /// // A channel qualifier is skipped
+    /// let name = PackageName::normalized_name_from_matchspec_str("conda-forge::numpy>=1.0");
+    /// assert_eq!(name, "numpy");
     ///
     /// // Uppercase names are normalized and owned (allocation required)
     /// let name = PackageName::normalized_name_from_matchspec_str("Pillow >=10");
