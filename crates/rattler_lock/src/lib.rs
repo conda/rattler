@@ -1471,9 +1471,6 @@ packages:
         assert_eq!(rendered_lock_file, rerendered_lock_file_two);
     }
 
-    /// Verify that a source package with partial metadata (no version/subdir)
-    /// round-trips correctly: `record()` returns `None`, the name is preserved,
-    /// and re-serializing + re-parsing produces identical output.
     /// The multichannel of a channel survives a roundtrip, and channels
     /// without one are written without the key.
     #[test]
@@ -1516,6 +1513,9 @@ packages: []
         similar_asserts::assert_eq!(rendered, reparsed.render_to_string().unwrap());
     }
 
+    /// Verify that a source package with partial metadata (no version/subdir)
+    /// round-trips correctly: `record()` returns `None`, the name is preserved,
+    /// and re-serializing + re-parsing produces identical output.
     #[test]
     fn test_partial_metadata_roundtrip() {
         let lock_file_str = "\
