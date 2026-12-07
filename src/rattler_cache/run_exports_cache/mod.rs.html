@@ -261,7 +261,7 @@
 <a href=#259 id=259 data-nosnippet>259</a>                    <span class="comment">// Extract any potential error
 <a href=#260 id=260 data-nosnippet>260</a>                    </span><span class="kw">let </span>err = <span class="kw">match </span>temp_file {
 <a href=#261 id=261 data-nosnippet>261</a>                        <span class="prelude-val">Ok</span>(result) =&gt; {
-<a href=#262 id=262 data-nosnippet>262</a>                            <span class="kw">let </span>output_temp_file = NamedTempFile::new()<span class="question-mark">?</span>;
+<a href=#262 id=262 data-nosnippet>262</a>                            <span class="kw">let </span>output_temp_file = rattler_conda_types::utils::shared_tempfile_builder().tempfile()<span class="question-mark">?</span>;
 <a href=#263 id=263 data-nosnippet>263</a>                            <span class="comment">// Clone the file handler to be able to pass it to the blocking task
 <a href=#264 id=264 data-nosnippet>264</a>                            </span><span class="kw">let </span><span class="kw-2">mut </span>file_handler = output_temp_file.as_file().try_clone()<span class="question-mark">?</span>;
 <a href=#265 id=265 data-nosnippet>265</a>                            <span class="comment">// now extract run_exports.json from the archive without unpacking

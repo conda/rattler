@@ -29,7 +29,7 @@
 <a href=#27 id=27 data-nosnippet>27</a>    str::FromStr,
 <a href=#28 id=28 data-nosnippet>28</a>};
 <a href=#29 id=29 data-nosnippet>29</a>
-<a href=#30 id=30 data-nosnippet>30</a><span class="kw">const </span>CACHE_FILE_NAME: <span class="kw-2">&amp;</span>str = <span class="string">"cuda-info-v1.json"</span>;
+<a href=#30 id=30 data-nosnippet>30</a><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">const </span>CACHE_FILE_NAME: <span class="kw-2">&amp;</span>str = <span class="string">"cuda-info-v1.json"</span>;
 <a href=#31 id=31 data-nosnippet>31</a>
 <a href=#32 id=32 data-nosnippet>32</a><span class="doccomment">/// Full detections (with compute capability) are trusted for a day; the fingerprints catch most
 <a href=#33 id=33 data-nosnippet>33</a>/// changes sooner, so this is only a staleness backstop.
@@ -448,7 +448,7 @@
 <a href=#446 id=446 data-nosnippet>446</a>    <span class="comment">// Write to a temporary file in the cache directory and persist it into place so concurrent
 <a href=#447 id=447 data-nosnippet>447</a>    // readers never see a partial cache file.
 <a href=#448 id=448 data-nosnippet>448</a>    </span><span class="kw">let </span>path = cache_dir.join(CACHE_FILE_NAME);
-<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">let </span><span class="kw-2">mut </span>tmp = <span class="kw">match </span>tempfile::NamedTempFile::new_in(cache_dir) {
+<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">let </span><span class="kw-2">mut </span>tmp = <span class="kw">match </span>rattler_conda_types::utils::shared_tempfile_in(cache_dir) {
 <a href=#450 id=450 data-nosnippet>450</a>        <span class="prelude-val">Ok</span>(tmp) =&gt; tmp,
 <a href=#451 id=451 data-nosnippet>451</a>        <span class="prelude-val">Err</span>(err) =&gt; {
 <a href=#452 id=452 data-nosnippet>452</a>            <span class="macro">tracing::debug!</span>(

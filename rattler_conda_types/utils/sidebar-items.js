@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["ensure_safe_path_component"],"mod":["url_with_trailing_slash"],"struct":["InvalidPathComponentError","TimestampMs"]};
+window.SIDEBAR_ITEMS = {"fn":["ensure_safe_path_component","shared_tempfile_builder","shared_tempfile_in"],"mod":["url_with_trailing_slash"],"struct":["InvalidPathComponentError","TimestampMs"]};
