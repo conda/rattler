@@ -89,9 +89,8 @@ impl WhoNeedsTarget {
 /// [`PackageName::normalized_name_from_matchspec_str`] where that name is
 /// certain to be the spec's name:
 ///
-/// * A `channel::name` or `channel/subdir::name` spec keeps the channel in
-///   the extracted name, so the scan yields `conda-forge::numpy` where the
-///   parsed name is `numpy`.
+/// * A `channel::name` or `channel/subdir::name` spec contains `:`, so it is
+///   parsed rather than filtered by its scanned name.
 /// * Leading whitespace makes the scan stop immediately and yield `""`.
 ///
 /// Neither form occurs in the `depends` of published repodata, but a

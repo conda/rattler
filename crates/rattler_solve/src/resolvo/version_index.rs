@@ -1,4 +1,7 @@
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use rattler_conda_types::{
     GenericVirtualPackage, Matches, NamelessMatchSpec, Version, VersionSpec,
@@ -99,12 +102,22 @@ fn matches_one_by_one(
     spec: &NamelessMatchSpec,
 ) -> bool {
     match &pool.resolve_solvable(candidate).record {
-        SolverPackageRecord::Record(record) => spec.matches(*record),
+        SolverPackageRecord::Record(record) => {
+            if let Some(channel) = spec.channel.as_deref()
+                && !super::is_in_requested_channel(channel, record, None, &HashSet::new())
+            {
+                return false;
+            }
+            spec.matches(*record)
+        }
         SolverPackageRecord::VirtualPackage(GenericVirtualPackage {
             version,
             build_string,
             ..
         }) => {
+            if spec.channel.is_some() {
+                return false;
+            }
             spec.version.as_ref().is_none_or(|v| v.matches(version))
                 && spec
                     .build

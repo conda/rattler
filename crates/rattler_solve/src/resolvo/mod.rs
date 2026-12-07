@@ -1300,7 +1300,7 @@ impl super::SolverImpl for Solver {
                 None
             };
 
-            version_sets_for_match_spec(&provider.pool, spec)
+            version_sets_for_match_spec(&provider.pool, spec, false)
                 .into_iter()
                 .map(move |version_set_id| ConditionalRequirement {
                     requirement: version_set_id.into(),
@@ -1317,9 +1317,11 @@ impl super::SolverImpl for Solver {
             .constraints
             .iter()
             .map(|spec| {
-                let (PackageNameMatcher::Exact(name), spec) = spec.clone().into_nameless() else {
+                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
+                else {
                     unimplemented!("only exact package names are supported");
                 };
+                spec.channel = None;
                 let name_id = provider.pool.intern_package_name(NameType::from(&name));
                 provider.pool.intern_version_set(name_id, spec.into())
             })
@@ -1388,7 +1390,7 @@ fn parse_match_spec(
     };
 
     // Get the version sets for the match spec.
-    let version_set_ids = version_sets_for_match_spec(pool, match_spec);
+    let version_set_ids = version_sets_for_match_spec(pool, match_spec, true);
 
     // Store in the match spec cache
     parse_match_spec_cache.insert(
@@ -1402,10 +1404,15 @@ fn parse_match_spec(
 fn version_sets_for_match_spec(
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
     spec: MatchSpec,
+    filter_by_channel: bool,
 ) -> Vec<VersionSetId> {
-    let (PackageNameMatcher::Exact(name), spec) = spec.into_nameless() else {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.into_nameless() else {
         unimplemented!("only exact package names are supported");
     };
+
+    if !filter_by_channel {
+        spec.channel = None;
+    }
 
     // Add a dependency on each extra.
     let mut version_set_ids = vec![];
@@ -1471,7 +1478,7 @@ fn parse_condition(
                 match_spec.condition.is_none(),
                 "conditions cannot be nested"
             );
-            let spec = version_sets_for_match_spec(pool, (**match_spec).clone());
+            let spec = version_sets_for_match_spec(pool, (**match_spec).clone(), true);
             let conditions = spec.into_iter().map(resolvo::Condition::Requirement);
             // Intern the conditions
             let condition_ids = conditions

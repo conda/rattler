@@ -20,6 +20,7 @@ use rattler_solve::{
 use rstest::rstest;
 use url::Url;
 
+mod channel_qualified_depends_tests;
 mod conditional_tests;
 mod extras_tests;
 mod helpers;
@@ -1059,6 +1060,13 @@ mod resolvo {
     };
 
     solver_backend_tests!(rattler_solve::resolvo::Solver);
+
+    #[test]
+    fn test_channel_qualified_depends() {
+        crate::channel_qualified_depends_tests::channel_qualified_depends::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
 
     #[test]
     fn test_multichannel_channel_specific_specs() {

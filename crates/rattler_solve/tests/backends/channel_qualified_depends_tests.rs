@@ -1,0 +1,50 @@
+//! Dependencies that name a channel (`channel::name`) bind to that channel.
+
+use super::helpers::{PackageBuilder, SolverCase, run_solver_cases};
+use rattler_conda_types::RepoDataRecord;
+use rattler_solve::{ChannelPriority, SolverImpl};
+
+fn package(name: &str, version: &str, channel: &str) -> RepoDataRecord {
+    PackageBuilder::new(name)
+        .version(version)
+        .channel(&format!("https://conda.anaconda.org/{channel}/"))
+        .build()
+}
+
+pub(super) fn channel_qualified_depends<T: SolverImpl + Default>() {
+    let foo_pkg = PackageBuilder::new("foo")
+        .version("1.0")
+        .channel("https://conda.anaconda.org/chan-high/")
+        .depends(["chan-low::zlib"])
+        .build();
+    let zlib_high = package("zlib", "2.0", "chan-high");
+    let zlib_low = package("zlib", "1.0", "chan-low");
+
+    let pinner = PackageBuilder::new("pinner")
+        .version("1.0")
+        .channel("https://conda.anaconda.org/chan-high/")
+        .depends(["chan-low::zlib"])
+        .build();
+    let bar_pkg = PackageBuilder::new("bar")
+        .version("1.0")
+        .channel("https://conda.anaconda.org/chan-high/")
+        .depends(["zlib >=2"])
+        .build();
+
+    run_solver_cases::<T>(&[
+        SolverCase::new("a channel-qualified dependency is bound to its channel")
+            .repository([foo_pkg.clone(), zlib_high.clone()])
+            .repository([zlib_low.clone()])
+            .channel_priority(ChannelPriority::Flexible)
+            .specs(["foo"])
+            .expect_present([&zlib_low])
+            .expect_absent([&zlib_high]),
+        SolverCase::new("a channel-qualified dependency of an unselected package does not apply")
+            .repository([pinner.clone(), bar_pkg.clone(), zlib_high.clone()])
+            .repository([zlib_low.clone()])
+            .channel_priority(ChannelPriority::Flexible)
+            .specs(["bar"])
+            .expect_present([&zlib_high])
+            .expect_absent([&zlib_low]),
+    ]);
+}
