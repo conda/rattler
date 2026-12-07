@@ -599,14 +599,5 @@
 <a href=#597 id=597 data-nosnippet>597</a>        <span class="kw">let </span>versions = versions.iter().collect_vec();
 <a href=#598 id=598 data-nosnippet>598</a>        <span class="macro">assert_eq!</span>(rank_versions(<span class="kw-2">&amp;</span>versions), [<span class="number">1</span>, <span class="number">2</span>, <span class="number">0</span>, <span class="number">1</span>]);
 <a href=#599 id=599 data-nosnippet>599</a>    }
-<a href=#600 id=600 data-nosnippet>600</a>
-<a href=#601 id=601 data-nosnippet>601</a>    <span class="attr">#[test]
-<a href=#602 id=602 data-nosnippet>602</a>    </span><span class="kw">fn </span>rank_versions_ranks_by_cmp_not_eq() {
-<a href=#603 id=603 data-nosnippet>603</a>        <span class="kw">let </span>underscore: Version = <span class="string">"1.0_"</span>.parse().unwrap();
-<a href=#604 id=604 data-nosnippet>604</a>        <span class="kw">let </span>dash: Version = <span class="string">"1.0-"</span>.parse().unwrap();
-<a href=#605 id=605 data-nosnippet>605</a>        <span class="macro">assert_ne!</span>(underscore, dash);
-<a href=#606 id=606 data-nosnippet>606</a>        <span class="macro">assert_eq!</span>(underscore.cmp(<span class="kw-2">&amp;</span>dash), Ordering::Equal);
-<a href=#607 id=607 data-nosnippet>607</a>        <span class="macro">assert_eq!</span>(rank_versions(<span class="kw-2">&amp;</span>[<span class="kw-2">&amp;</span>underscore, <span class="kw-2">&amp;</span>dash]), [<span class="number">0</span>, <span class="number">0</span>]);
-<a href=#608 id=608 data-nosnippet>608</a>    }
-<a href=#609 id=609 data-nosnippet>609</a>}
+<a href=#600 id=600 data-nosnippet>600</a>}
 </code></pre></div></section></main></body></html>

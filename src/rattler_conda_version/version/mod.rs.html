@@ -292,7 +292,7 @@
 <a href=#290 id=290 data-nosnippet>290</a>    /// ```
 <a href=#291 id=291 data-nosnippet>291</a>    /// # use rattler_conda_version::Version;
 <a href=#292 id=292 data-nosnippet>292</a>    /// # use std::str::FromStr;
-<a href=#293 id=293 data-nosnippet>293</a>    /// let version = Version::from_str("1.3a.4-alpha3+build").unwrap();
+<a href=#293 id=293 data-nosnippet>293</a>    /// let version = Version::from_str("1.3a.4_alpha3+build").unwrap();
 <a href=#294 id=294 data-nosnippet>294</a>    /// let selected = version.with_segments(1..3).unwrap();
 <a href=#295 id=295 data-nosnippet>295</a>    ///
 <a href=#296 id=296 data-nosnippet>296</a>    /// assert_eq!(selected.to_string(), "3a.4+build");
@@ -1681,14 +1681,14 @@
 <a href=#1679 id=1679 data-nosnippet>1679</a>        <span class="macro">assert_eq!</span>(Version::from_str(<span class="string">"1.2.3"</span>).unwrap().to_string(), <span class="string">"1.2.3"</span>);
 <a href=#1680 id=1680 data-nosnippet>1680</a>        <span class="macro">assert_eq!</span>(Version::from_str(<span class="string">"1!1.2.3"</span>).unwrap().to_string(), <span class="string">"1!1.2.3"</span>);
 <a href=#1681 id=1681 data-nosnippet>1681</a>        <span class="macro">assert_eq!</span>(
-<a href=#1682 id=1682 data-nosnippet>1682</a>            Version::from_str(<span class="string">"1.2.3-alpha.2"</span>).unwrap().to_string(),
-<a href=#1683 id=1683 data-nosnippet>1683</a>            <span class="string">"1.2.3-alpha.2"
+<a href=#1682 id=1682 data-nosnippet>1682</a>            Version::from_str(<span class="string">"1.2.3_alpha.2"</span>).unwrap().to_string(),
+<a href=#1683 id=1683 data-nosnippet>1683</a>            <span class="string">"1.2.3_alpha.2"
 <a href=#1684 id=1684 data-nosnippet>1684</a>        </span>);
 <a href=#1685 id=1685 data-nosnippet>1685</a>        <span class="macro">assert_eq!</span>(
-<a href=#1686 id=1686 data-nosnippet>1686</a>            Version::from_str(<span class="string">"1!1.2.3-alpha.2+3beta5rc"</span>)
+<a href=#1686 id=1686 data-nosnippet>1686</a>            Version::from_str(<span class="string">"1!1.2.3_alpha.2+3beta5rc"</span>)
 <a href=#1687 id=1687 data-nosnippet>1687</a>                .unwrap()
 <a href=#1688 id=1688 data-nosnippet>1688</a>                .to_string(),
-<a href=#1689 id=1689 data-nosnippet>1689</a>            <span class="string">"1!1.2.3-alpha.2+3beta5rc"
+<a href=#1689 id=1689 data-nosnippet>1689</a>            <span class="string">"1!1.2.3_alpha.2+3beta5rc"
 <a href=#1690 id=1690 data-nosnippet>1690</a>        </span>);
 <a href=#1691 id=1691 data-nosnippet>1691</a>    }
 <a href=#1692 id=1692 data-nosnippet>1692</a>

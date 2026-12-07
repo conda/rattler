@@ -53,7 +53,7 @@ E.g.:</p>
 <p>The local part is retained. Returns <code>None</code> when the range is empty or
 falls outside the release segments.</p>
 
-<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>version = Version::from_str(<span class="string">"1.3a.4-alpha3+build"</span>).unwrap();
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>version = Version::from_str(<span class="string">"1.3a.4_alpha3+build"</span>).unwrap();
 <span class="kw">let </span>selected = version.with_segments(<span class="number">1</span>..<span class="number">3</span>).unwrap();
 
 <span class="macro">assert_eq!</span>(selected.to_string(), <span class="string">"3a.4+build"</span>);</code></pre></div></div></details><details class="toggle method-toggle" open><summary><section id="method.pop_segments" class="method"><a class="src rightside" href="../../src/rattler_conda_version/version/mod.rs.html#378-385">Source</a><h4 class="code-header">pub fn <a href="#method.pop_segments" class="fn">pop_segments</a>(&amp;self, n: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.usize.html">usize</a>) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.100.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;<a class="struct" href="struct.Version.html" title="struct rattler_conda_version::version::Version">Version</a>&gt;</h4></section></summary><div class="docblock"><p>Removes <code>n</code> release segments, returning <code>None</code> if no release segment would remain.</p>
