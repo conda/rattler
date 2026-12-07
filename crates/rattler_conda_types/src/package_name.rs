@@ -197,9 +197,9 @@ fn is_matchspec_delimiter(b: u8) -> bool {
 /// A channel qualifier (`channel::name`, e.g. `conda-forge::zlib`) is skipped
 /// so the returned name never includes the channel.
 fn scan_matchspec_name(spec: &str) -> (&str, bool) {
-    let spec = match spec.rfind("::") {
-        Some(idx) => &spec[idx + 2..],
-        None => spec,
+    let spec = match spec.find("::") {
+        Some(idx) if !spec[..idx].bytes().any(is_matchspec_delimiter) => &spec[idx + 2..],
+        _ => spec,
     };
     let bytes = spec.as_bytes();
     let mut has_upper = false;
@@ -515,6 +515,9 @@ mod test {
     #[case("conda-forge::zlib >=1.2", "zlib")]
     #[case("https://conda.anaconda.org/conda-forge::zlib", "zlib")]
     #[case("channel/subdir::name", "name")]
+    // A `::` inside a condition is not a channel qualifier.
+    #[case(r#"foo[when="conda-forge::bar"]"#, "foo")]
+    #[case("foo; if conda-forge::bar", "foo")]
     fn test_from_matchspec_str(#[case] spec: &str, #[case] expected: &str) {
         let name = PackageName::from_matchspec_str(spec).unwrap();
         assert_eq!(name.as_source(), expected);
