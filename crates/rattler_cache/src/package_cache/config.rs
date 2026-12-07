@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use rattler_config::config::{
     CommonConfig,
-    package_cache::{PackageCacheLayerConfig, PackageCacheValidation},
+    package_cache::{
+        CacheWritability, PackageCacheConfig, PackageCacheLayerConfig, PackageCacheValidation,
+    },
 };
 
 use super::{PackageCache, PackageCacheLayer};
@@ -23,7 +25,10 @@ impl From<PackageCacheValidation> for ValidationMode {
 impl PackageCacheLayer {
     fn from_config(layer: &PackageCacheLayerConfig, default_validation: ValidationMode) -> Self {
         let mut result = PackageCacheLayer::new(&layer.path)
-            .with_read_only(layer.read_only)
+            .with_writable(match layer.writable {
+                CacheWritability::Detect => None,
+                CacheWritability::Explicit(value) => Some(value),
+            })
             .with_validation_mode(layer.validation.map_or(default_validation, Into::into));
         result.filter.includes.clone_from(&layer.include);
         result.filter.excludes.clone_from(&layer.exclude);
@@ -32,24 +37,23 @@ impl PackageCacheLayer {
 }
 
 impl PackageCache {
-    /// Constructs a cache from the `package-cache` section of the shared
-    /// rattler configuration (see [`rattler_config`]).
-    ///
-    /// The configured layers are queried in order, followed by
-    /// `default_path`, the tool's own package cache. A package that is not
-    /// found in any layer is written to the first layer that accepts it and is
-    /// writable. Without configured layers this is [`PackageCache::new`] with
-    /// the configured validation.
-    ///
-    /// Accepts a [`CommonConfig`]; a `&ConfigBase<T>` of any extension
-    /// coerces into it.
+    /// Builds a cache from the shared configuration, with `default_path` as the last layer.
     pub fn from_config(config: &CommonConfig, default_path: impl Into<PathBuf>) -> Self {
-        let section = &config.package_cache;
+        Self::from_package_cache_config(&config.package_cache, default_path)
+    }
+
+    /// Searches the configured layers in order, then `default_path`.
+    pub fn from_package_cache_config(
+        section: &PackageCacheConfig,
+        default_path: impl Into<PathBuf>,
+    ) -> Self {
         let validation = section
             .validation
             .map_or_else(ValidationMode::default, Into::into);
         let layers = section
             .layers
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .map(|layer| PackageCacheLayer::from_config(layer, validation))
             .chain(std::iter::once(
@@ -74,7 +78,7 @@ validation = "fast"
 
 [[package-cache.layers]]
 path = "/shared/pkgs"
-read-only = true
+writable = false
 
 [[package-cache.layers]]
 path = "/team/pkgs"

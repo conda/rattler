@@ -210,7 +210,7 @@ impl CacheMetadataFile {
                 .truncate(false)
                 .open(&lock_file_path)
                 .map_err(|e| {
-                    PackageCacheLayerError::LockError(
+                    PackageCacheLayerError::DestinationWrite(
                         format!(
                             "failed to open cache metadata file: '{}'",
                             lock_file_path.display()
@@ -248,8 +248,8 @@ impl CacheMetadataFile {
             // Write the bytes of the revision
             let revision_bytes = revision.to_be_bytes();
             (&*file).write_all(&revision_bytes).map_err(|e| {
-                PackageCacheLayerError::LockError(
-                    "failed to write revision from cache lock".to_string(),
+                PackageCacheLayerError::DestinationWrite(
+                    "failed to write cache revision".to_string(),
                     e,
                 )
             })?;
@@ -259,8 +259,8 @@ impl CacheMetadataFile {
                 let len = sha.len();
                 let sha = &sha[..];
                 (&*file).write_all(sha).map_err(|e| {
-                    PackageCacheLayerError::LockError(
-                        "failed to write sha256 from cache lock".to_string(),
+                    PackageCacheLayerError::DestinationWrite(
+                        "failed to write cache sha256".to_string(),
                         e,
                     )
                 })?;
@@ -271,7 +271,7 @@ impl CacheMetadataFile {
 
             // Ensure all bytes are written to disk
             (&*file).flush().map_err(|e| {
-                PackageCacheLayerError::LockError(
+                PackageCacheLayerError::DestinationWrite(
                     "failed to flush cache lock after writing revision".to_string(),
                     e,
                 )
@@ -280,7 +280,7 @@ impl CacheMetadataFile {
             // Update the length of the file
             let file_length = revision_bytes.len() + sha_bytes;
             file.set_len(file_length as u64).map_err(|e| {
-                PackageCacheLayerError::LockError(
+                PackageCacheLayerError::DestinationWrite(
                     "failed to truncate cache lock after writing revision".to_string(),
                     e,
                 )

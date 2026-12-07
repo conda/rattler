@@ -163,7 +163,7 @@ expression: "(unused, normalized(config))"
             },
             package_cache: PackageCacheConfig {
                 validation: None,
-                layers: [],
+                layers: None,
             },
         },
         extensions: NoExtension,

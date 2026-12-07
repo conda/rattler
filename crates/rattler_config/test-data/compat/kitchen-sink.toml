@@ -57,11 +57,11 @@ timeout-seconds = 60
 validation = "fast"
 
 [[package-cache.layers]]
-path = "/cvmfs/software/conda-pkgs"
-read-only = true
+path = "//server/shared/conda-pkgs"
+writable = false
 
 [[package-cache.layers]]
-path = "/shared/team/pkgs"
+path = "//server/team/pkgs"
 include = ["pytorch", "cuda-toolkit >=12"]
 exclude = ["pytorch *cpu*"]
 validation = "full"
