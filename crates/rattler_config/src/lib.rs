@@ -697,6 +697,7 @@ mod tests {
             "[multichannels]\ncorp = [\"defaults\"]\ndefaults = [\"conda-forge\"]",
             "[multichannels]\n\"a/b\" = [\"conda-forge\"]",
             "[multichannels]\ndefaults = [\"conda-forge\", \"\"]",
+            "[multichannels]\ndefaults = [\"conda-forge[linux-64]\"]",
             // The same channel written differently.
             "[multichannels]\ndefaults = [\"conda-forge\", \"https://conda.anaconda.org/conda-forge\"]",
         ] {
