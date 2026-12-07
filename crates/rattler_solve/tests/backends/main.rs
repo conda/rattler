@@ -1171,19 +1171,19 @@ mod resolvo {
         };
 
         let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
-        insta::assert_snapshot!(err, @r###"
+        insta::assert_snapshot!(err, @"
         Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of mpi
         ├─ mpich * can be installed with any of the following options:
         │  └─ mpich 4.3.0 would require
-        │     └─ mpi ==1.0 mpich, which can be installed with any of the following options:
+        │     └─ (A) mpi ==1.0 mpich, which can be installed with any of the following options:
         │        └─ mpi 1.0 mpich
         └─ openmpi * cannot be installed because there are no viable options:
            └─ openmpi 5.0.8 would require
               └─ mpi ==1.0 openmpi, which cannot be installed because there are no viable options:
-                 └─ mpi 1.0 openmpi, which conflicts with mpi 1.0 mpich reported above.
+                 └─ mpi 1.0 openmpi, which conflicts with mpi ==1.0 mpich (A)
         The conflict comes from these requested packages:
         └─ openmpi * conflicts with mpich *
-        "###);
+        ");
     }
 
     #[test]
@@ -1621,7 +1621,7 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
+        insta::assert_snapshot!(result.unwrap_err(), @"
         Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
@@ -1629,11 +1629,13 @@ mod resolvo {
         │  └─ conflicting-extras[extra2]
         └─ conflicting-extras [extras=[extra1, extra2]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              ├─ bar >=2, which can be installed with any of the following options:
+              ├─ (A) bar >=2; if conflicting-extras[extra2], which can be installed with any of the following options:
               │  └─ bar 2
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with bar 2 reported above.
-        "###);
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1, extra2]] conflicts with conflicting-extras[extra1] and conflicting-extras[extra2]
+        ");
     }
 
     /// A test that checks that extras can cause conflicts with other package
@@ -1648,19 +1650,19 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
+        insta::assert_snapshot!(result.unwrap_err(), @"
         Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
-        ├─ bar >=2 can be installed with any of the following options:
+        ├─ (A) bar >=2 can be installed with any of the following options:
         │  └─ bar 2
         └─ conflicting-extras [extras=[extra1]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with bar 2 reported above.
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
         The conflict comes from these requested packages:
-        └─ conflicting-extras [extras=[extra1]] conflicts with bar >=2
-        "###);
+        └─ conflicting-extras [extras=[extra1]] conflicts with conflicting-extras[extra1] and bar >=2
+        ");
     }
 
     #[test]

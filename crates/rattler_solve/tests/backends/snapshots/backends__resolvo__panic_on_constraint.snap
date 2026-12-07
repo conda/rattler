@@ -3,8 +3,8 @@ source: crates/rattler_solve/tests/backends/main.rs
 expression: result.unwrap_err()
 ---
 Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of xfoo
-└─ xbar * can be installed with any of the following options:
+└─ xbar * cannot be installed because there are no viable options:
    └─ xbar 1 would require
-      └─ xfoo >=2, which can be installed with any of the following options:
+      └─ xfoo >=2, which cannot be installed because there are no viable options:
          └─ xfoo 2
 └─ the constraint xfoo ==1 cannot be fulfilled
