@@ -112,9 +112,6 @@ fn matches_one_by_one(
             build_string,
             ..
         }) => {
-            if spec.channel.is_some() {
-                return false;
-            }
             spec.version.as_ref().is_none_or(|v| v.matches(version))
                 && spec
                     .build

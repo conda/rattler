@@ -814,6 +814,8 @@ impl<'a, T: IntoIterator<Item = &'a RepoDataRecord>, S: SolverRepoData<'a>> Into
 /// their channel, matched by the record's canonical channel URL or the channel
 /// name at the end of that URL, and do not expand a multichannel. A record
 /// without a channel matches any channel because its origin cannot be verified.
+/// Virtual packages have no channel, so a channel qualifier on a dependency that
+/// names one does not constrain it.
 ///
 /// The binding does not override [`ChannelPriority::Strict`]: strict priority
 /// excludes the named channel's records before dependency matching, so the

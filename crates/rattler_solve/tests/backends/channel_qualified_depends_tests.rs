@@ -1,7 +1,7 @@
 //! Dependencies that name a channel (`channel::name`) bind to that channel.
 
 use super::helpers::{PackageBuilder, SolverCase, run_solver_cases};
-use rattler_conda_types::RepoDataRecord;
+use rattler_conda_types::{GenericVirtualPackage, RepoDataRecord};
 use rattler_solve::{ChannelPriority, SolverImpl};
 
 fn package(name: &str, version: &str, channel: &str) -> RepoDataRecord {
@@ -41,6 +41,17 @@ pub(super) fn channel_qualified_depends<T: SolverImpl + Default>() {
         .build();
     let zlib_no_channel = PackageBuilder::new("zlib").version("1.0").build();
 
+    let foo_cuda = PackageBuilder::new("foo")
+        .version("1.0")
+        .channel("https://conda.anaconda.org/chan-high/")
+        .depends(["chan-low::__cuda >=11"])
+        .build();
+    let cuda_virtual = GenericVirtualPackage {
+        name: "__cuda".parse().unwrap(),
+        version: "12.0".parse().unwrap(),
+        build_string: "0".parse().unwrap(),
+    };
+
     run_solver_cases::<T>(&[
         SolverCase::new("a channel-qualified dependency is bound to its channel")
             .repository([foo_pkg.clone(), zlib_high.clone()])
@@ -70,6 +81,12 @@ pub(super) fn channel_qualified_depends<T: SolverImpl + Default>() {
             .channel_priority(ChannelPriority::Flexible)
             .specs(["foo"])
             .expect_present([&zlib_no_channel]),
+        SolverCase::new("a channel qualifier on a virtual package does not constrain it")
+            .repository([foo_cuda.clone()])
+            .virtual_packages(vec![cuda_virtual])
+            .channel_priority(ChannelPriority::Flexible)
+            .specs(["foo"])
+            .expect_present([&foo_cuda]),
         SolverCase::new(
             "a channel-qualified dependency is unsatisfiable when strict priority excludes its channel",
         )
