@@ -4,10 +4,12 @@
 
 use std::{
     fmt::{Display, Formatter},
+    ops::Index,
     str::FromStr,
 };
 
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{Channel, ChannelConfig, NamedChannelOrUrl, ParseChannelError};
@@ -21,7 +23,15 @@ use super::{Channel, ChannelConfig, NamedChannelOrUrl, ParseChannelError};
 /// [multichannels]
 /// defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
 /// ```
-pub type MultiChannels = IndexMap<String, Vec<NamedChannelOrUrl>>;
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MultiChannels(IndexMap<String, Vec<NamedChannelOrUrl>>);
+
+impl std::fmt::Debug for MultiChannels {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// A named, ordered group of channels that is requested as a whole.
 ///
@@ -78,24 +88,11 @@ impl From<MultiChannel> for ChannelOrMultiChannel {
     }
 }
 
-/// Returns true if `name` can be used as the name of a multichannel.
-///
-/// A name must be non-empty and must not contain a path separator, a `:`
-/// (which every URL and Windows path contains), a `,`, a `=` or whitespace.
-/// This keeps a multichannel name distinguishable from a channel URL or path
-/// and makes it usable in the `NAME=CHANNEL,CHANNEL,...` syntax of
-/// [`ChannelSpecifier`].
-pub fn is_valid_multi_channel_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains(['/', '\\', ':', ',', '='])
-        && !name.chars().any(char::is_whitespace)
-}
-
 /// An error that can occur when defining or resolving a multichannel.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum MultiChannelError {
     /// The name is not a valid multichannel name, see
-    /// [`is_valid_multi_channel_name`].
+    /// [`MultiChannel::is_valid_name`].
     #[error(
         "'{0}' is not a valid multichannel name: it must be non-empty and must not contain '/', '\\', ':', ',', '=' or whitespace"
     )]
@@ -128,72 +125,189 @@ pub enum MultiChannelError {
     InvalidChannel(#[from] ParseChannelError),
 }
 
-/// Checks that `name` and `channels` form a valid multichannel definition
-/// given the other `multi_channels`: the name is valid, there is at least one
-/// channel, no channel is named after a multichannel, and no channel occurs
-/// more than once.
-///
-/// Duplicates are detected by how the channels are written, the URLs they
-/// resolve to are compared when the multichannel is resolved.
-pub fn validate_multi_channel(
-    name: &str,
-    channels: &[NamedChannelOrUrl],
-    multi_channels: &MultiChannels,
-) -> Result<(), MultiChannelError> {
-    if !is_valid_multi_channel_name(name) {
-        return Err(MultiChannelError::InvalidName(name.to_string()));
+impl MultiChannel {
+    /// Returns true if `name` can be used as the name of a multichannel.
+    ///
+    /// A name must be non-empty and must not contain a path separator, a `:`
+    /// (which every URL and Windows path contains), a `,`, a `=` or
+    /// whitespace. This keeps a multichannel name distinguishable from a
+    /// channel URL or path and makes it usable in the
+    /// `NAME=CHANNEL,CHANNEL,...` syntax of [`ChannelSpecifier`].
+    pub fn is_valid_name(name: &str) -> bool {
+        !name.is_empty()
+            && !name.contains(['/', '\\', ':', ',', '='])
+            && !name.chars().any(char::is_whitespace)
     }
-    if channels.is_empty() {
-        return Err(MultiChannelError::Empty(name.to_string()));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for channel in channels {
-        if let NamedChannelOrUrl::Name(member) = channel
-            && (member == name || multi_channels.contains_key(member))
-        {
-            return Err(MultiChannelError::Nested {
-                name: name.to_string(),
-                nested: member.clone(),
-            });
-        }
-        if !seen.insert(channel.as_str()) {
-            return Err(MultiChannelError::DuplicateChannel {
-                name: name.to_string(),
-                channel: channel.to_string(),
-            });
-        }
-    }
-    Ok(())
 }
 
-/// Resolves the channels of a multichannel called `name` and checks that it
-/// is a valid multichannel given the other `multi_channels`.
-fn resolve_multi_channel(
-    name: &str,
-    channels: Vec<NamedChannelOrUrl>,
-    multi_channels: &MultiChannels,
-    config: &ChannelConfig,
-) -> Result<MultiChannel, MultiChannelError> {
-    validate_multi_channel(name, &channels, multi_channels)?;
-    let channels = channels
-        .into_iter()
-        .map(|channel| channel.into_channel(config))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut seen = std::collections::HashSet::new();
-    for channel in &channels {
-        if !seen.insert(&channel.base_url) {
-            return Err(MultiChannelError::DuplicateChannel {
-                name: name.to_string(),
-                channel: channel.base_url.to_string(),
-            });
-        }
+impl MultiChannels {
+    /// Creates an empty set of multichannel definitions.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    Ok(MultiChannel {
-        name: name.to_string(),
-        channels,
-    })
+    /// Returns true if no multichannel is defined.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Returns the number of defined multichannels.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Returns true if a multichannel called `name` is defined.
+    pub fn contains(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// Returns the channels of the multichannel called `name`, if defined.
+    pub fn get(&self, name: &str) -> Option<&[NamedChannelOrUrl]> {
+        self.0.get(name).map(Vec::as_slice)
+    }
+
+    /// Defines the multichannel `name`, replacing and returning a previous
+    /// definition with the same name. The definition is not validated, see
+    /// [`MultiChannels::validate_definition`].
+    pub fn insert(
+        &mut self,
+        name: impl Into<String>,
+        channels: Vec<NamedChannelOrUrl>,
+    ) -> Option<Vec<NamedChannelOrUrl>> {
+        self.0.insert(name.into(), channels)
+    }
+
+    /// Removes and returns the definition of the multichannel `name`.
+    pub fn remove(&mut self, name: &str) -> Option<Vec<NamedChannelOrUrl>> {
+        self.0.shift_remove(name)
+    }
+
+    /// Iterates over the definitions in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[NamedChannelOrUrl])> {
+        self.0
+            .iter()
+            .map(|(name, channels)| (name.as_str(), channels.as_slice()))
+    }
+
+    /// Checks every definition, see [`MultiChannels::validate_definition`].
+    pub fn validate(&self) -> Result<(), MultiChannelError> {
+        self.iter()
+            .try_for_each(|(name, channels)| self.validate_definition(name, channels))
+    }
+
+    /// Checks that `name` and `channels` form a valid multichannel
+    /// definition given these definitions: the name is valid, there is at
+    /// least one channel, no channel is named after a multichannel, and no
+    /// channel occurs more than once.
+    ///
+    /// Duplicates are detected by how the channels are written, the URLs
+    /// they resolve to are compared when the multichannel is resolved.
+    pub fn validate_definition(
+        &self,
+        name: &str,
+        channels: &[NamedChannelOrUrl],
+    ) -> Result<(), MultiChannelError> {
+        if !MultiChannel::is_valid_name(name) {
+            return Err(MultiChannelError::InvalidName(name.to_string()));
+        }
+        if channels.is_empty() {
+            return Err(MultiChannelError::Empty(name.to_string()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for channel in channels {
+            if let NamedChannelOrUrl::Name(member) = channel
+                && (member == name || self.contains(member))
+            {
+                return Err(MultiChannelError::Nested {
+                    name: name.to_string(),
+                    nested: member.clone(),
+                });
+            }
+            if !seen.insert(channel.as_str()) {
+                return Err(MultiChannelError::DuplicateChannel {
+                    name: name.to_string(),
+                    channel: channel.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves the multichannel called `name`. Returns `None` if no such
+    /// multichannel is defined.
+    pub fn resolve(
+        &self,
+        name: &str,
+        config: &ChannelConfig,
+    ) -> Option<Result<MultiChannel, MultiChannelError>> {
+        let channels = self.get(name)?;
+        Some(self.resolve_definition(name, channels.to_vec(), config))
+    }
+
+    /// Resolves the multichannel `name` that consists of `channels` and
+    /// checks that it is valid given these definitions.
+    fn resolve_definition(
+        &self,
+        name: &str,
+        channels: Vec<NamedChannelOrUrl>,
+        config: &ChannelConfig,
+    ) -> Result<MultiChannel, MultiChannelError> {
+        self.validate_definition(name, &channels)?;
+        let channels = channels
+            .into_iter()
+            .map(|channel| channel.into_channel(config))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut seen = std::collections::HashSet::new();
+        for channel in &channels {
+            if !seen.insert(&channel.base_url) {
+                return Err(MultiChannelError::DuplicateChannel {
+                    name: name.to_string(),
+                    channel: channel.base_url.to_string(),
+                });
+            }
+        }
+
+        Ok(MultiChannel {
+            name: name.to_string(),
+            channels,
+        })
+    }
+}
+
+impl Index<&str> for MultiChannels {
+    type Output = [NamedChannelOrUrl];
+
+    fn index(&self, name: &str) -> &Self::Output {
+        &self.0[name]
+    }
+}
+
+impl From<IndexMap<String, Vec<NamedChannelOrUrl>>> for MultiChannels {
+    fn from(definitions: IndexMap<String, Vec<NamedChannelOrUrl>>) -> Self {
+        Self(definitions)
+    }
+}
+
+impl FromIterator<(String, Vec<NamedChannelOrUrl>)> for MultiChannels {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<NamedChannelOrUrl>)>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Extend<(String, Vec<NamedChannelOrUrl>)> for MultiChannels {
+    fn extend<I: IntoIterator<Item = (String, Vec<NamedChannelOrUrl>)>>(&mut self, iter: I) {
+        self.0.extend(iter);
+    }
+}
+
+impl IntoIterator for MultiChannels {
+    type Item = (String, Vec<NamedChannelOrUrl>);
+    type IntoIter = indexmap::map::IntoIter<String, Vec<NamedChannelOrUrl>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 impl NamedChannelOrUrl {
@@ -207,10 +321,9 @@ impl NamedChannelOrUrl {
         config: &ChannelConfig,
     ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
         if let NamedChannelOrUrl::Name(name) = &self
-            && let Some(channels) = multi_channels.get(name)
+            && let Some(multi_channel) = multi_channels.resolve(name, config)
         {
-            return resolve_multi_channel(name, channels.clone(), multi_channels, config)
-                .map(ChannelOrMultiChannel::MultiChannel);
+            return multi_channel.map(ChannelOrMultiChannel::MultiChannel);
         }
         Ok(ChannelOrMultiChannel::Channel(self.into_channel(config)?))
     }
@@ -219,7 +332,7 @@ impl NamedChannelOrUrl {
 /// A channel as it can be specified on the command line: a single channel,
 /// or an inline multichannel written as `NAME=CHANNEL,CHANNEL,...`.
 ///
-/// Only a valid multichannel name (see [`is_valid_multi_channel_name`])
+/// Only a valid multichannel name (see [`MultiChannel::is_valid_name`])
 /// before the `=` makes a multichannel. URLs and Windows paths contain a `:`
 /// and other paths a separator, so a channel that happens to contain a `=`
 /// stays a channel.
@@ -266,10 +379,9 @@ impl ChannelSpecifier {
             ChannelSpecifier::Channel(channel) => {
                 channel.into_channel_or_multi_channel(multi_channels, config)
             }
-            ChannelSpecifier::MultiChannel { name, channels } => {
-                resolve_multi_channel(&name, channels, multi_channels, config)
-                    .map(ChannelOrMultiChannel::MultiChannel)
-            }
+            ChannelSpecifier::MultiChannel { name, channels } => multi_channels
+                .resolve_definition(&name, channels, config)
+                .map(ChannelOrMultiChannel::MultiChannel),
         }
     }
 }
@@ -309,7 +421,7 @@ impl FromStr for ChannelSpecifier {
 
         let Some((name, channels)) = s
             .split_once('=')
-            .filter(|(name, _)| is_valid_multi_channel_name(name))
+            .filter(|(name, _)| MultiChannel::is_valid_name(name))
         else {
             return parse(s).map(ChannelSpecifier::Channel);
         };
@@ -367,7 +479,7 @@ mod tests {
     fn defaults() -> MultiChannels {
         let mut multi_channels = MultiChannels::new();
         multi_channels.insert(
-            "defaults".to_string(),
+            "defaults",
             vec![
                 "https://repo.anaconda.com/pkgs/main".parse().unwrap(),
                 "https://repo.anaconda.com/pkgs/r".parse().unwrap(),
@@ -501,11 +613,11 @@ mod tests {
         ));
 
         assert_eq!(
-            validate_multi_channel("a/b", &[], &MultiChannels::new()),
+            MultiChannels::new().validate_definition("a/b", &[]),
             Err(MultiChannelError::InvalidName("a/b".to_string()))
         );
         assert_eq!(
-            validate_multi_channel("empty", &[], &MultiChannels::new()),
+            MultiChannels::new().validate_definition("empty", &[]),
             Err(MultiChannelError::Empty("empty".to_string()))
         );
     }

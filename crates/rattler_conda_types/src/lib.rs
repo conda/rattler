@@ -43,7 +43,7 @@ pub use build_spec::{BuildNumber, BuildNumberSpec, OrdOperator, ParseBuildNumber
 pub use channel::{
     Channel, ChannelConfig, ChannelOrMultiChannel, ChannelSpecifier, ChannelUrl, MultiChannel,
     MultiChannelError, MultiChannels, NamedChannelOrUrl, ParseChannelError,
-    ParseChannelSpecifierError, is_valid_multi_channel_name, validate_multi_channel,
+    ParseChannelSpecifierError,
 };
 pub use channel_data::{ChannelData, ChannelDataPackage};
 pub use channel_notice::{ChannelNotice, ChannelNoticeLevel, ChannelNotices};

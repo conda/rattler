@@ -32,7 +32,7 @@ pub fn resolve_cli_channel(
 ) -> miette::Result<ChannelOrMultiChannel> {
     match ChannelSpecifier::from_str(channel).into_diagnostic()? {
         ChannelSpecifier::Channel(NamedChannelOrUrl::Name(name))
-            if !config.multichannels.contains_key(&name) =>
+            if !config.multichannels.contains(&name) =>
         {
             Channel::from_str(channel, channel_config)
                 .map(ChannelOrMultiChannel::Channel)

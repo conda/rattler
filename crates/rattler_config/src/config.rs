@@ -17,7 +17,7 @@ use std::{
 use indexmap::IndexMap;
 use rattler_conda_types::{
     ChannelConfig, ChannelOrMultiChannel, ChannelSpecifier, MultiChannelError, MultiChannels,
-    NamedChannelOrUrl, validate_multi_channel,
+    NamedChannelOrUrl,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
@@ -196,7 +196,7 @@ pub struct CommonConfig {
     /// When several configuration files define a multichannel with the same
     /// name, the definition of the later file replaces the earlier one.
     #[serde(default)]
-    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    #[serde(skip_serializing_if = "MultiChannels::is_empty")]
     pub multichannels: MultiChannels,
 
     #[serde(default, skip_serializing_if = "BuildConfig::is_default")]
@@ -384,9 +384,9 @@ impl Config for CommonConfig {
                 .collect(),
             multichannels: self
                 .multichannels
-                .iter()
-                .chain(other.multichannels.iter())
-                .map(|(k, v)| (k.clone(), v.clone()))
+                .clone()
+                .into_iter()
+                .chain(other.multichannels.clone())
                 .collect(),
             build: self.build.merge_config(&other.build)?,
             // Currently this is always the default so it doesn't matter which one we take.
@@ -415,10 +415,12 @@ impl Config for CommonConfig {
                 ValidationError::InvalidValue("exclude-newer".to_string(), err.to_string())
             })?;
         }
-        for (name, channels) in &self.multichannels {
-            validate_multi_channel(name, channels, &self.multichannels).map_err(|err| {
-                ValidationError::InvalidValue(format!("multichannels.{name}"), err.to_string())
-            })?;
+        for (name, channels) in self.multichannels.iter() {
+            self.multichannels
+                .validate_definition(name, channels)
+                .map_err(|err| {
+                    ValidationError::InvalidValue(format!("multichannels.{name}"), err.to_string())
+                })?;
         }
         self.build.validate()?;
         self.repodata_config.validate()?;
