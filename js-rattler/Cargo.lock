@@ -2538,9 +2538,9 @@ dependencies = [
 
 [[package]]
 name = "resolvo"
-version = "0.12.2"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b43898f8e970835b603bda424b27fb3b673fe5efb196b7c1bb094c06f061cfa4"
+checksum = "5d05cf316d004daae585fa1a6beec592be6feee79885e9c1a440adce642f3c2d"
 dependencies = [
  "ahash",
  "elsa",

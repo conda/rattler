@@ -1075,18 +1075,25 @@ mod resolvo {
         );
     }
 
-    /// When a single node in the conflict merges many versions, the version list
-    /// is abbreviated with an ellipsis instead of printing every version.
+    /// When a node in the conflict merges many versions, consecutive versions
+    /// are shown as a range and a list with gaps is abbreviated with an
+    /// ellipsis instead of printing every version.
     #[test]
     fn test_unsat_merged_versions_are_abbreviated() {
-        // Eight versions of `foo`, all depending on a `bar` that does not exist.
-        // They merge into a single node in the conflict graph.
-        let repo_data: Vec<RepoDataRecord> = (1..=8)
+        // Twelve versions of `foo`: the odd ones depend on a `bar` that does not
+        // exist and the even ones on a `baz` that does not exist. Each group
+        // merges into one node, and each group has gaps where the other one is.
+        let repo_data: Vec<RepoDataRecord> = (1..=12)
             .map(|major| {
                 let version = format!("{major}.0");
+                let dependency = if major % 2 == 1 {
+                    "bar ==1.0"
+                } else {
+                    "baz ==1.0"
+                };
                 let mut record = PackageBuilder::new("foo")
                     .version(&version)
-                    .depends(["bar ==1.0"])
+                    .depends([dependency])
                     .build();
                 // Give each build a unique identifier so they are not deduplicated.
                 record.identifier.identifier.version = version;
@@ -1103,9 +1110,80 @@ mod resolvo {
         let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
         insta::assert_snapshot!(err, @r###"
         Cannot solve the request because of: foo * cannot be installed because there are no viable options:
-        └─ foo 1.0 | 2.0 | ... | 8.0 would require
+        ├─ foo 2.0 | 4.0 | ... | 12.0 would require
+        │  └─ baz ==1.0, for which no candidates were found.
+        └─ foo 1.0 | 3.0 | ... | 11.0 would require
            └─ bar ==1.0, for which no candidates were found.
         "###);
+
+        // Consecutive versions collapse into a range.
+        let repo_data: Vec<RepoDataRecord> = (1..=8)
+            .map(|major| {
+                let version = format!("{major}.0");
+                let mut record = PackageBuilder::new("foo")
+                    .version(&version)
+                    .depends(["bar ==1.0"])
+                    .build();
+                record.identifier.identifier.version = version;
+                record.identifier.identifier.build_string = format!("h{major}_0");
+                record
+            })
+            .collect();
+        let task = SolverTask {
+            specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+            ..SolverTask::from_iter([&repo_data])
+        };
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @r###"
+        Cannot solve the request because of: foo * cannot be installed because there are no viable options:
+        └─ foo >=1.0,<=8.0 would require
+           └─ bar ==1.0, for which no candidates were found.
+        "###);
+    }
+
+    /// Two builds of the same version that clash would print identically, so
+    /// their build strings are shown; lines that don't collide stay short.
+    #[test]
+    fn test_unsat_identical_versions_show_build_strings() {
+        let record = |name: &str, version: &str, build: &str, depends: &[&str]| {
+            let mut record = PackageBuilder::new(name)
+                .version(version)
+                .build_string(build)
+                .depends(depends.iter().copied())
+                .build();
+            record.identifier.identifier.version = version.to_string();
+            record.identifier.identifier.build_string = build.to_string();
+            record
+        };
+        let repo_data = vec![
+            record("mpi", "1.0", "mpich", &[]),
+            record("mpi", "1.0", "openmpi", &[]),
+            record("mpich", "4.3.0", "h1_0", &["mpi 1.0 mpich"]),
+            record("openmpi", "5.0.8", "h2_0", &["mpi 1.0 openmpi"]),
+        ];
+
+        let task = SolverTask {
+            specs: ["mpich", "openmpi"]
+                .iter()
+                .map(|s| MatchSpec::from_str(s, ParseStrictness::Lenient).unwrap())
+                .collect(),
+            ..SolverTask::from_iter([&repo_data])
+        };
+
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of mpi
+        ├─ mpich * can be installed with any of the following options:
+        │  └─ mpich 4.3.0 would require
+        │     └─ (A) mpi ==1.0 mpich, which can be installed with any of the following options:
+        │        └─ mpi 1.0 mpich
+        └─ openmpi * cannot be installed because there are no viable options:
+           └─ openmpi 5.0.8 would require
+              └─ mpi ==1.0 openmpi, which cannot be installed because there are no viable options:
+                 └─ mpi 1.0 openmpi, which conflicts with mpi ==1.0 mpich (A)
+        The conflict comes from these requested packages:
+        └─ openmpi * conflicts with mpich *
+        ");
     }
 
     #[test]
@@ -1543,19 +1621,21 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        insta::assert_snapshot!(result.unwrap_err(), @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
         ├─ conflicting-extras[extra2] can be installed with any of the following options:
         │  └─ conflicting-extras[extra2]
         └─ conflicting-extras [extras=[extra1, extra2]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              ├─ bar >=2, which can be installed with any of the following options:
+              ├─ (A) bar >=2; if conflicting-extras[extra2], which can be installed with any of the following options:
               │  └─ bar 2
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
-        "###);
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1, extra2]] conflicts with conflicting-extras[extra1] and conflicting-extras[extra2]
+        ");
     }
 
     /// A test that checks that extras can cause conflicts with other package
@@ -1570,17 +1650,19 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        insta::assert_snapshot!(result.unwrap_err(), @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
-        ├─ bar >=2 can be installed with any of the following options:
+        ├─ (A) bar >=2 can be installed with any of the following options:
         │  └─ bar 2
         └─ conflicting-extras [extras=[extra1]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
-        "###);
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1]] conflicts with conflicting-extras[extra1] and bar >=2
+        ");
     }
 
     #[test]
