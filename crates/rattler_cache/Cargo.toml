@@ -1,9 +1,8 @@
 [package]
 name = "rattler_cache"
-version = "0.12.4"
+version = "0.12.6"
 description = "A crate to manage the caching of data in rattler"
 categories = { workspace = true }
-homepage = { workspace = true }
 repository = { workspace = true }
 license = { workspace = true }
 edition = { workspace = true }

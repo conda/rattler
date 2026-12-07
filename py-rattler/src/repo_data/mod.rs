@@ -89,8 +89,7 @@ impl PyRepoData {
         self.inner
             .info
             .as_ref()
-            .map(|info| repodata_revisions_to_python(&info.repodata_revisions))
-            .unwrap_or_default()
+            .map_or_default(|info| repodata_revisions_to_python(&info.repodata_revisions))
     }
 }
 

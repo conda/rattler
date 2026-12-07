@@ -484,8 +484,7 @@ async fn collect_info_entries(
             ArchiveEntryKind::Symlink | ArchiveEntryKind::Hardlink => {
                 let target = entry
                     .link_target()?
-                    .map(|target| target.display().to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|target| target.display().to_string());
                 entries.insert(
                     path,
                     InfoEntry {

@@ -1,9 +1,8 @@
 [package]
 exclude = ["benches/**"]
 name = "path_resolver"
-version = "0.2.15"
+version = "0.2.16"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true

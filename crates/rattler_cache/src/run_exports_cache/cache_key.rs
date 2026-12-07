@@ -40,7 +40,7 @@ impl CacheKey {
 
     /// Return the sha256 hash string of the package if it is known.
     pub fn sha256_str(&self) -> String {
-        self.sha256().map(hex::encode).unwrap_or_default()
+        self.sha256().map_or_default(hex::encode)
     }
 
     /// Renders the cache key as a file name, rejecting metadata-derived

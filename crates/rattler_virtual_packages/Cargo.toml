@@ -1,11 +1,10 @@
 [package]
 name = "rattler_virtual_packages"
-version = "8.1.8"
+version = "8.1.10"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Library to work with and detect Conda virtual packages"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -19,7 +18,6 @@ rattler_conda_types = { workspace = true, default-features = false }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 archspec = { workspace = true }
@@ -35,3 +33,4 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 temp-env = { workspace = true }
+tempfile = { workspace = true }

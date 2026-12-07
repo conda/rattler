@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.17](https://github.com/conda/rattler/compare/rattler_lock-v0.34.16...rattler_lock-v0.34.17) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.16](https://github.com/conda/rattler/compare/rattler_lock-v0.34.15...rattler_lock-v0.34.16) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
 ## [0.34.15](https://github.com/conda/rattler/compare/rattler_lock-v0.34.14...rattler_lock-v0.34.15) - 2026-11-12
 
 ### Other

@@ -221,8 +221,7 @@ async fn main() -> anyhow::Result<()> {
 fn resolve_index_channel_config(config: &Option<Config>, target: &str) -> IndexChannelConfig {
     config
         .as_ref()
-        .map(|c| c.index_config.resolve(target))
-        .unwrap_or_default()
+        .map_or_default(|c| c.index_config.resolve(target))
 }
 
 fn effective_index_options(

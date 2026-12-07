@@ -27,7 +27,7 @@ use std::{
     str::FromStr,
 };
 
-const CACHE_FILE_NAME: &str = "cuda-info-v1.json";
+pub(super) const CACHE_FILE_NAME: &str = "cuda-info-v1.json";
 
 /// Full detections (with compute capability) are trusted for a day; the fingerprints catch most
 /// changes sooner, so this is only a staleness backstop.
@@ -218,26 +218,22 @@ fn device_fingerprint() -> Option<DeviceFingerprint> {
         // PCI bus ids of the GPUs the driver exposes to us.
         let gpus_dir = std::fs::read_dir("/proc/driver/nvidia/gpus").ok();
         let has_gpus_dir = gpus_dir.is_some();
-        let mut gpus: Vec<String> = gpus_dir
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut gpus: Vec<String> = gpus_dir.map_or_default(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        });
         gpus.sort();
 
         // The `/dev/nvidiaN` device nodes that are actually present.
-        let mut devices: Vec<String> = std::fs::read_dir("/dev")
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| is_nvidia_device_node(name))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut devices: Vec<String> = std::fs::read_dir("/dev").map_or_default(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| is_nvidia_device_node(name))
+                .collect()
+        });
         devices.sort();
 
         if !has_gpus_dir && devices.is_empty() {
@@ -450,7 +446,7 @@ pub(super) fn write_with_env(
     // Write to a temporary file in the cache directory and persist it into place so concurrent
     // readers never see a partial cache file.
     let path = cache_dir.join(CACHE_FILE_NAME);
-    let mut tmp = match tempfile::NamedTempFile::new_in(cache_dir) {
+    let mut tmp = match rattler_conda_types::utils::shared_tempfile_in(cache_dir) {
         Ok(tmp) => tmp,
         Err(err) => {
             tracing::debug!(

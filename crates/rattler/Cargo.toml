@@ -1,12 +1,11 @@
 [package]
 exclude = ["**/snapshots/**"]
 name = "rattler"
-version = "0.55.9"
+version = "0.55.11"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Rust library to install conda environments"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -47,6 +46,7 @@ once_cell = { workspace = true }
 parking_lot = { workspace = true }
 rattler_cache = { workspace = true }
 rattler_conda_types = { workspace = true }
+rattler_redaction = { workspace = true }
 rattler_config = { workspace = true, optional = true, default-features = false }
 rattler_digest = { workspace = true }
 rattler_networking = { workspace = true }

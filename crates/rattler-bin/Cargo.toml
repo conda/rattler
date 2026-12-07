@@ -1,11 +1,10 @@
 [package]
 name = "rattler-bin"
-version = "0.5.18"
+version = "0.6.1"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Rust binary for common Conda operations"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -112,4 +111,4 @@ regex = { workspace = true }
 insta = { workspace = true }
 shlex = { workspace = true }
 rattler_digest = { workspace = true }
-rattler_index = { workspace = true, default-features = false }
+rattler_index = { path = "../rattler_index", default-features = false }

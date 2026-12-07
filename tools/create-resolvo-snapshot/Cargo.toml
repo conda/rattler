@@ -2,7 +2,6 @@
 name = "create-resolvo-snapshot"
 version = "0.1.0"
 description = "Create a resolvo snapshot of a conda channel"
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true

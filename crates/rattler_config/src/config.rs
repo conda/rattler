@@ -27,7 +27,7 @@ use crate::config::{
     run_post_link_scripts::RunPostLinkScripts,
     virtual_package_detectors::VirtualPackageDetectorsConfig,
 };
-use crate::locations::{ConfigLayer, ConfigLocation};
+use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError};
 
 pub mod build;
 pub mod channel_config;
@@ -583,11 +583,15 @@ where
 
     /// Parse the file at `path` according to its `layer` and merge it into
     /// `self`, warning about ignored keys.
-    fn merge_from_path(self, path: &Path, layer: ConfigLayer) -> Result<Self, LoadError> {
-        let content = fs_err::read_to_string(path)?;
+    fn merge_from_str(
+        self,
+        content: &str,
+        path: &Path,
+        layer: ConfigLayer,
+    ) -> Result<Self, LoadError> {
         let (mut other, unused) = match layer {
-            ConfigLayer::Shared => Self::from_toml_str_shared(&content)?,
-            ConfigLayer::Tool => Self::from_toml_str(&content)?,
+            ConfigLayer::Shared => Self::from_toml_str_shared(content)?,
+            ConfigLayer::Tool => Self::from_toml_str(content)?,
         };
         for key in &unused {
             match layer {
@@ -621,7 +625,7 @@ where
         P: AsRef<Path>,
     {
         Self::load_from_locations(paths.into_iter().map(|path| ConfigLocation {
-            path: path.as_ref().to_path_buf(),
+            path: ConfigPath::User(path.as_ref().to_path_buf()),
             layer: ConfigLayer::Tool,
         }))
     }
@@ -633,6 +637,11 @@ where
     /// accept the extension keys. Unrecognized keys are reported as
     /// `tracing` warnings; the merged configuration is validated before it
     /// is returned.
+    ///
+    /// A [`ConfigPath::System`] file whose owner or permissions are not
+    /// trusted (see
+    /// [`crate::locations::SystemConfigPath::read_trusted`]) is skipped with
+    /// a `tracing` warning.
     pub fn load_from_locations<I>(locations: I) -> Result<Self, LoadError>
     where
         I: IntoIterator<Item = ConfigLocation>,
@@ -640,7 +649,18 @@ where
         let mut config = Self::default();
 
         for location in locations {
-            config = config.merge_from_path(&location.path, location.layer)?;
+            let content = match &location.path {
+                ConfigPath::User(path) => fs_err::read_to_string(path)?,
+                ConfigPath::System(path) => match path.read_trusted() {
+                    Ok(content) => content,
+                    Err(SystemConfigError::Io(error)) => return Err(error.into()),
+                    Err(error @ SystemConfigError::Untrusted { .. }) => {
+                        tracing::warn!("Ignoring system-wide configuration file: {error}");
+                        continue;
+                    }
+                },
+            };
+            config = config.merge_from_str(&content, location.path.as_path(), location.layer)?;
         }
 
         config.validate()?;
@@ -656,7 +676,7 @@ where
         Self::load_from_locations(
             crate::locations::config_search_paths(tool)
                 .into_iter()
-                .filter(|location| location.path.is_file()),
+                .filter(|location| location.path.as_path().is_file()),
         )
     }
 }
