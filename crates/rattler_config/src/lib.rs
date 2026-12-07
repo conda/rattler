@@ -696,6 +696,9 @@ mod tests {
             "[multichannels]\ndefaults = [\"conda-forge\", \"conda-forge\"]",
             "[multichannels]\ncorp = [\"defaults\"]\ndefaults = [\"conda-forge\"]",
             "[multichannels]\n\"a/b\" = [\"conda-forge\"]",
+            "[multichannels]\ndefaults = [\"conda-forge\", \"\"]",
+            // The same channel written differently.
+            "[multichannels]\ndefaults = [\"conda-forge\", \"https://conda.anaconda.org/conda-forge\"]",
         ] {
             let (config, _) = TestConfig::from_toml_str(toml).unwrap();
             assert!(
@@ -724,6 +727,23 @@ mod tests {
 
         config.set("multichannels.defaults", None).unwrap();
         assert!(config.multichannels.is_empty());
+
+        // Invalid definitions are refused and leave the configuration as is.
+        for (key, value) in [
+            ("multichannels.empty", "[]"),
+            ("multichannels.self", r#"["self"]"#),
+            ("multichannels.dup", r#"["conda-forge", "conda-forge"]"#),
+            ("multichannels.\"a/b\"", r#"["conda-forge"]"#),
+        ] {
+            assert!(
+                matches!(
+                    config.set(key, Some(value.to_string())),
+                    Err(crate::edit::ConfigEditError::InvalidValue { .. })
+                ),
+                "{key} = {value}"
+            );
+            assert!(config.multichannels.is_empty(), "{key} = {value}");
+        }
     }
 
     #[test]

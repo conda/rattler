@@ -15,7 +15,7 @@ use rattler_solve::{
 };
 use rattler_virtual_packages::{VirtualPackageOverrides, VirtualPackages};
 
-use crate::commands::gateway::resolve_channels_or_multi_channels;
+use crate::commands::gateway::{resolve_channels_or_multi_channels, resolve_cli_channel};
 use crate::exclude_newer::{ExcludeNewer, NamedCutoff};
 
 /// Options that configure how an environment is solved.
@@ -87,7 +87,8 @@ pub struct SolverArgs {
 
     /// Override the cutoff for a channel, as `CHANNEL=CUTOFF`.
     /// The cutoff accepts the same timestamp, date, and duration formats as
-    /// `--exclude-newer`.
+    /// `--exclude-newer`. If CHANNEL is the name of a multichannel, the
+    /// cutoff applies to each of its channels.
     /// May be specified multiple times.
     #[clap(
         long = "channel-cutoff",
@@ -308,27 +309,48 @@ impl SolverArgs {
 
     pub fn exclude_newer(
         &self,
+        config: &ConfigBase<NoExtension>,
         channel_config: &ChannelConfig,
     ) -> miette::Result<Option<rattler_solve::ExcludeNewer>> {
         let Some(cutoff) = self.exclude_newer else {
             return Ok(None);
         };
 
+        // The multichannels that are solved from, so that a cutoff for the
+        // name of an inline multichannel (`-c NAME=...`) applies to it.
+        let inline_multi_channels = if self.channel_cutoffs.is_empty() {
+            Vec::new()
+        } else {
+            let cli_channels = (!self.channels.is_empty()).then_some(self.channels.as_slice());
+            resolve_channels_or_multi_channels(cli_channels, config, channel_config)?
+        };
+
         let now = jiff::Timestamp::now();
         let mut exclude_newer = cutoff.into_solver(now);
         let mut channels = HashSet::new();
         for override_ in &self.channel_cutoffs {
-            let channel = Channel::from_str(&override_.name, channel_config).into_diagnostic()?;
-            let channel = channel.canonical_name();
-            if !channels.insert(channel.clone()) {
-                return Err(miette::miette!(
-                    "duplicate cutoff for channel '{}'",
-                    override_.name
-                ));
+            // A multichannel name applies the cutoff to each of its channels.
+            let targets: Vec<Channel> = match inline_multi_channels
+                .iter()
+                .find(|channel| channel.multi_channel_name() == Some(override_.name.as_str()))
+            {
+                Some(multi_channel) => multi_channel.channels().to_vec(),
+                None => resolve_cli_channel(&override_.name, config)?
+                    .channels()
+                    .to_vec(),
+            };
+            for channel in targets {
+                let channel = channel.canonical_name();
+                if !channels.insert(channel.clone()) {
+                    return Err(miette::miette!(
+                        "duplicate cutoff for channel '{channel}' (from '{}')",
+                        override_.name
+                    ));
+                }
+                exclude_newer = override_
+                    .cutoff
+                    .apply_to_channel(exclude_newer, channel, now);
             }
-            exclude_newer = override_
-                .cutoff
-                .apply_to_channel(exclude_newer, channel, now);
         }
 
         for spec in &self.exclude_newer_exemptions {

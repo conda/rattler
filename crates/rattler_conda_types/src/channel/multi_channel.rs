@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::{Channel, ChannelConfig, NamedChannelOrUrl, ParseChannelError};
+use super::{Channel, ChannelConfig, NamedChannelOrUrl, ParseChannelError, parse_platforms};
 
 /// The definitions of multichannels, by name. Each entry lists the channels
 /// of the multichannel in order of preference.
@@ -94,7 +94,7 @@ pub enum MultiChannelError {
     /// The name is not a valid multichannel name, see
     /// [`MultiChannel::is_valid_name`].
     #[error(
-        "'{0}' is not a valid multichannel name: it must be non-empty and must not contain '/', '\\', ':', ',', '=' or whitespace"
+        "'{0}' is not a valid multichannel name: it must be non-empty and must not contain '/', '\\', ':', ',', '=', '[', ']' or whitespace"
     )]
     InvalidName(String),
 
@@ -120,6 +120,21 @@ pub enum MultiChannelError {
         channel: String,
     },
 
+    /// The multichannel contains an empty channel.
+    #[error("multichannel '{0}' contains an empty channel")]
+    EmptyChannel(String),
+
+    /// A platform selector was applied to a multichannel, e.g.
+    /// `defaults[linux-64]`. Platform selectors can only be applied to the
+    /// channels of a multichannel.
+    #[error(
+        "'{name}' is a multichannel, a platform selector cannot be applied to it; apply it to its channels instead"
+    )]
+    PlatformSelectorOnMultiChannel {
+        /// The name of the multichannel.
+        name: String,
+    },
+
     /// A channel could not be parsed.
     #[error(transparent)]
     InvalidChannel(#[from] ParseChannelError),
@@ -129,13 +144,13 @@ impl MultiChannel {
     /// Returns true if `name` can be used as the name of a multichannel.
     ///
     /// A name must be non-empty and must not contain a path separator, a `:`
-    /// (which every URL and Windows path contains), a `,`, a `=` or
-    /// whitespace. This keeps a multichannel name distinguishable from a
+    /// (which every URL and Windows path contains), a `,`, a `=`, a
+    /// platform selector bracket (`[`, `]`) or whitespace. This keeps a multichannel name distinguishable from a
     /// channel URL or path and makes it usable in the
     /// `NAME=CHANNEL,CHANNEL,...` syntax of [`ChannelSpecifier`].
     pub fn is_valid_name(name: &str) -> bool {
         !name.is_empty()
-            && !name.contains(['/', '\\', ':', ',', '='])
+            && !name.contains(['/', '\\', ':', ',', '=', '[', ']'])
             && !name.chars().any(char::is_whitespace)
     }
 }
@@ -197,11 +212,13 @@ impl MultiChannels {
 
     /// Checks that `name` and `channels` form a valid multichannel
     /// definition given these definitions: the name is valid, there is at
-    /// least one channel, no channel is named after a multichannel, and no
-    /// channel occurs more than once.
+    /// least one channel, no channel is empty or has an invalid platform
+    /// selector, no channel is named after a multichannel, and no channel
+    /// occurs more than once.
     ///
-    /// Duplicates are detected by how the channels are written, the URLs
-    /// they resolve to are compared when the multichannel is resolved.
+    /// Duplicates are detected by how the channels are written. Use
+    /// [`MultiChannels::resolve`] to also detect channels that are written
+    /// differently but resolve to the same URL.
     pub fn validate_definition(
         &self,
         name: &str,
@@ -215,12 +232,17 @@ impl MultiChannels {
         }
         let mut seen = std::collections::HashSet::new();
         for channel in channels {
-            if let NamedChannelOrUrl::Name(member) = channel
+            let (_, base) = parse_platforms(channel.as_str()).map_err(ParseChannelError::from)?;
+            if base.is_empty() {
+                return Err(MultiChannelError::EmptyChannel(name.to_string()));
+            }
+            if let NamedChannelOrUrl::Name(_) = channel
+                && let member = base.trim_end_matches('/')
                 && (member == name || self.contains(member))
             {
                 return Err(MultiChannelError::Nested {
                     name: name.to_string(),
-                    nested: member.clone(),
+                    nested: member.to_string(),
                 });
             }
             if !seen.insert(channel.as_str()) {
@@ -254,8 +276,8 @@ impl MultiChannels {
     ) -> Result<MultiChannel, MultiChannelError> {
         self.validate_definition(name, &channels)?;
         let channels = channels
-            .into_iter()
-            .map(|channel| channel.into_channel(config))
+            .iter()
+            .map(|channel| Channel::from_str(channel.as_str(), config))
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut seen = std::collections::HashSet::new();
@@ -313,19 +335,34 @@ impl IntoIterator for MultiChannels {
 impl NamedChannelOrUrl {
     /// Resolves this channel against the given multichannel definitions: a
     /// name that refers to one of `multi_channels` resolves to that
-    /// multichannel, anything else to a single channel (see
-    /// [`NamedChannelOrUrl::into_channel`]).
+    /// multichannel, anything else to a single channel, parsed like
+    /// [`Channel::from_str`] so that a platform selector such as
+    /// `conda-forge[linux-64]` is kept.
+    ///
+    /// A trailing `/` is ignored when looking up a name (`defaults/` refers
+    /// to `defaults`), and a platform selector on a multichannel is an
+    /// error.
     pub fn into_channel_or_multi_channel(
         self,
         multi_channels: &MultiChannels,
         config: &ChannelConfig,
     ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
-        if let NamedChannelOrUrl::Name(name) = &self
-            && let Some(multi_channel) = multi_channels.resolve(name, config)
-        {
-            return multi_channel.map(ChannelOrMultiChannel::MultiChannel);
+        if let NamedChannelOrUrl::Name(name) = &self {
+            let (platforms, base) = parse_platforms(name).map_err(ParseChannelError::from)?;
+            let base = base.trim_end_matches('/');
+            if let Some(multi_channel) = multi_channels.resolve(base, config) {
+                if platforms.is_some() {
+                    return Err(MultiChannelError::PlatformSelectorOnMultiChannel {
+                        name: base.to_string(),
+                    });
+                }
+                return multi_channel.map(ChannelOrMultiChannel::MultiChannel);
+            }
         }
-        Ok(ChannelOrMultiChannel::Channel(self.into_channel(config)?))
+        Ok(ChannelOrMultiChannel::Channel(Channel::from_str(
+            self.as_str(),
+            config,
+        )?))
     }
 }
 
@@ -425,8 +462,7 @@ impl FromStr for ChannelSpecifier {
         else {
             return parse(s).map(ChannelSpecifier::Channel);
         };
-        let channels = channels
-            .split(',')
+        let channels = split_channels(channels)
             .map(|channel| {
                 if channel.is_empty() {
                     Err(ParseChannelSpecifierError::EmptyChannel(s.to_string()))
@@ -440,6 +476,33 @@ impl FromStr for ChannelSpecifier {
             channels,
         })
     }
+}
+
+/// Splits a comma-separated list of channels, except at commas inside a
+/// platform selector (`conda-forge[linux-64,osx-64]`).
+fn split_channels(s: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut end = false;
+    std::iter::from_fn(move || {
+        if end {
+            return None;
+        }
+        for (index, char) in s[start..].char_indices() {
+            match char {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    let item = &s[start..start + index];
+                    start += index + 1;
+                    return Some(item);
+                }
+                _ => {}
+            }
+        }
+        end = true;
+        Some(&s[start..])
+    })
 }
 
 impl Display for ChannelSpecifier {
@@ -620,5 +683,88 @@ mod tests {
             MultiChannels::new().validate_definition("empty", &[]),
             Err(MultiChannelError::Empty("empty".to_string()))
         );
+    }
+
+    #[test]
+    fn platform_selectors() {
+        let multi_channels = defaults();
+
+        // Selectors on the channels of an inline multichannel are kept, also
+        // with several platforms.
+        let resolved = "grp=conda-forge[linux-64,osx-64],bioconda[noarch]"
+            .parse::<ChannelSpecifier>()
+            .unwrap()
+            .resolve(&multi_channels, &config())
+            .unwrap();
+        let channels = resolved.channels();
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].name(), "conda-forge");
+        assert_eq!(channels[0].platforms.as_ref().unwrap().len(), 2);
+        assert_eq!(
+            channels[1].base_url.as_str(),
+            "https://conda.anaconda.org/bioconda/"
+        );
+        assert_eq!(channels[1].platforms.as_ref().unwrap().len(), 1);
+
+        // And on channels of a definition.
+        let mut with_selector = MultiChannels::new();
+        with_selector.insert("grp", vec!["conda-forge[linux-64]".parse().unwrap()]);
+        let resolved = with_selector.resolve("grp", &config()).unwrap().unwrap();
+        assert_eq!(resolved.channels[0].name(), "conda-forge");
+        assert!(resolved.channels[0].platforms.is_some());
+
+        // A single channel keeps its selector too.
+        let resolved = NamedChannelOrUrl::Name("conda-forge[linux-64]".to_string())
+            .into_channel_or_multi_channel(&multi_channels, &config())
+            .unwrap();
+        assert_eq!(resolved.multi_channel_name(), None);
+        assert_eq!(resolved.channels()[0].name(), "conda-forge");
+
+        // A selector cannot be applied to a multichannel.
+        assert_eq!(
+            NamedChannelOrUrl::Name("defaults[linux-64]".to_string())
+                .into_channel_or_multi_channel(&multi_channels, &config()),
+            Err(MultiChannelError::PlatformSelectorOnMultiChannel {
+                name: "defaults".to_string()
+            })
+        );
+        assert!(!MultiChannel::is_valid_name("grp[linux-64]"));
+    }
+
+    #[test]
+    fn trailing_slash_refers_to_multi_channel() {
+        let resolved = NamedChannelOrUrl::Name("defaults/".to_string())
+            .into_channel_or_multi_channel(&defaults(), &config())
+            .unwrap();
+        assert_eq!(resolved.multi_channel_name(), Some("defaults"));
+    }
+
+    #[test]
+    fn invalid_channels_of_definition() {
+        let multi_channels = defaults();
+        let check = |channels: &[&str]| {
+            let channels: Vec<NamedChannelOrUrl> =
+                channels.iter().map(|c| c.parse().unwrap()).collect();
+            multi_channels.validate_definition("grp", &channels)
+        };
+        assert_eq!(
+            check(&["conda-forge", ""]),
+            Err(MultiChannelError::EmptyChannel("grp".to_string()))
+        );
+        assert!(matches!(
+            check(&["conda-forge[not-a-platform]"]),
+            Err(MultiChannelError::InvalidChannel(_))
+        ));
+        // Nesting is detected through a selector or a trailing slash too.
+        for nested in ["defaults[linux-64]", "defaults/"] {
+            assert_eq!(
+                check(&[nested]),
+                Err(MultiChannelError::Nested {
+                    name: "grp".to_string(),
+                    nested: "defaults".to_string()
+                }),
+                "{nested}"
+            );
+        }
     }
 }

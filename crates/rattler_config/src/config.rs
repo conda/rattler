@@ -415,12 +415,15 @@ impl Config for CommonConfig {
                 ValidationError::InvalidValue("exclude-newer".to_string(), err.to_string())
             })?;
         }
-        for (name, channels) in self.multichannels.iter() {
-            self.multichannels
-                .validate_definition(name, channels)
-                .map_err(|err| {
-                    ValidationError::InvalidValue(format!("multichannels.{name}"), err.to_string())
-                })?;
+        // Resolving also catches channels that are written differently but
+        // refer to the same URL.
+        for (name, _) in self.multichannels.iter() {
+            if let Some(Err(err)) = self.multichannels.resolve(name, &self.channel_config) {
+                return Err(ValidationError::InvalidValue(
+                    format!("multichannels.{name}"),
+                    err.to_string(),
+                ));
+            }
         }
         self.build.validate()?;
         self.repodata_config.validate()?;

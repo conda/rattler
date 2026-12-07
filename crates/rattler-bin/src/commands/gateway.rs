@@ -21,33 +21,14 @@ pub fn load_config() -> miette::Result<ConfigBase<NoExtension>> {
 
 /// Resolves a channel given on the command line: a name of one of the
 /// `multichannels` of the configuration or an inline `NAME=CHANNEL,...`
-/// resolves to a multichannel, anything else to a single channel.
-///
-/// A single channel is parsed with [`Channel::from_str`] so that platform
-/// selectors such as `conda-forge[linux-64]` keep working.
+/// resolves to a multichannel, anything else to a single channel (platform
+/// selectors such as `conda-forge[linux-64]` are kept).
 pub fn resolve_cli_channel(
     channel: &str,
     config: &ConfigBase<NoExtension>,
-    channel_config: &rattler_conda_types::ChannelConfig,
 ) -> miette::Result<ChannelOrMultiChannel> {
-    match ChannelSpecifier::from_str(channel).into_diagnostic()? {
-        ChannelSpecifier::Channel(NamedChannelOrUrl::Name(name))
-            if !config.multichannels.contains(&name) =>
-        {
-            Channel::from_str(channel, channel_config)
-                .map(ChannelOrMultiChannel::Channel)
-                .into_diagnostic()
-        }
-        ChannelSpecifier::Channel(NamedChannelOrUrl::Name(name)) => NamedChannelOrUrl::Name(name)
-            .into_channel_or_multi_channel(&config.multichannels, channel_config)
-            .into_diagnostic(),
-        ChannelSpecifier::Channel(_) => Channel::from_str(channel, channel_config)
-            .map(ChannelOrMultiChannel::Channel)
-            .into_diagnostic(),
-        spec @ ChannelSpecifier::MultiChannel { .. } => spec
-            .resolve(&config.multichannels, channel_config)
-            .into_diagnostic(),
-    }
+    let spec = ChannelSpecifier::from_str(channel).into_diagnostic()?;
+    config.resolve_channel(spec).into_diagnostic()
 }
 
 /// Resolves the channels given on the command line, otherwise the
@@ -62,7 +43,7 @@ pub fn resolve_channels_or_multi_channels(
     match cli_channels {
         Some(channels) => channels
             .iter()
-            .map(|channel| resolve_cli_channel(channel, config, channel_config))
+            .map(|channel| resolve_cli_channel(channel, config))
             .collect(),
         None => config
             .default_channels
