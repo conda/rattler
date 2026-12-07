@@ -796,7 +796,8 @@ impl<'a> CondaDependencyProvider<'a> {
 /// Returns true if `record`, which was requested through `multi_channel`,
 /// comes from the channel that a match spec asked for. A channel named after
 /// one of the multichannels of the solve refers to every channel of that
-/// multichannel.
+/// multichannel. Only top-level specs use this; dependencies use
+/// [`dependency_channel_matches`].
 fn is_in_requested_channel(
     spec_channel: &Channel,
     record: &RepoDataRecord,
@@ -811,6 +812,31 @@ fn is_in_requested_channel(
         Some(requested) => multi_channel == Some(requested),
         None => record.channel.as_ref() == Some(&spec_channel.canonical_name()),
     }
+}
+
+/// Dependency specs use the default channel alias, so the record channel is
+/// also matched by name. A record without a channel matches, since its origin
+/// cannot be verified.
+fn dependency_channel_matches(spec_channel: &Channel, record: &RepoDataRecord) -> bool {
+    record.channel.as_deref().is_none_or(|record_channel| {
+        record_channel == spec_channel.canonical_name().as_str()
+            || spec_channel
+                .name
+                .as_deref()
+                .is_some_and(|name| channel_url_ends_with_name(record_channel, name))
+    })
+}
+
+/// True when the URL path ends with `name` on a segment boundary, so
+/// `chan-low` matches `.../chan-low/` but not `.../other-chan-low/`.
+fn channel_url_ends_with_name(url: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('/');
+    let url = url.trim_end_matches('/');
+    !name.is_empty()
+        && (url == name
+            || url
+                .strip_suffix(name)
+                .is_some_and(|rest| rest.ends_with('/')))
 }
 
 /// Splits the sorted `versions` into runs that are consecutive in the sorted
@@ -1535,6 +1561,7 @@ mod tests {
 
     use rattler_conda_types::Version;
 
+    use super::channel_url_ends_with_name;
     use super::version_runs;
 
     fn versions(versions: &[&str]) -> Vec<Version> {
@@ -1542,6 +1569,36 @@ mod tests {
             .iter()
             .map(|v| Version::from_str(v).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn channel_url_ends_with_name_matches_on_segment_boundary() {
+        let matches = [
+            ("https://mirror.example.com/chan-low/", "chan-low"),
+            ("https://prefix.dev/t/<token>/chan-low", "chan-low"),
+            ("https://conda.anaconda.org/myorg/mychannel", "mychannel"),
+            ("file:///opt/channels/chan-low", "chan-low"),
+            ("chan-low", "chan-low"),
+            ("chan-low/", "chan-low"),
+        ];
+        for (url, name) in matches {
+            assert!(
+                channel_url_ends_with_name(url, name),
+                "{url} should match {name}"
+            );
+        }
+
+        let rejects = [
+            ("https://conda.anaconda.org/other-chan-low/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low2/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low/", ""),
+        ];
+        for (url, name) in rejects {
+            assert!(
+                !channel_url_ends_with_name(url, name),
+                "{url} should not match {name:?}"
+            );
+        }
     }
 
     #[test]
