@@ -808,9 +808,10 @@ impl<'a, T: IntoIterator<Item = &'a RepoDataRecord>, S: SolverRepoData<'a>> Into
 /// the members share a rank, while a tie with a channel outside the
 /// multichannel goes to the earlier tier.
 ///
-/// For backends that support channel-specific match specs, a spec whose
-/// channel name equals the name of the multichannel (e.g. `defaults::python`)
-/// accepts records from every member.
+/// For backends that support channel-specific match specs, a top-level spec
+/// whose channel name equals the multichannel name (e.g. `defaults::python`)
+/// accepts records from every member. Dependency specs are matched by the
+/// record's channel name and do not expand a multichannel.
 pub struct ChannelRepoData<'a, T> {
     /// The records of the channel subdirectory.
     pub records: T,
