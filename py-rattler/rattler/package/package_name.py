@@ -34,7 +34,8 @@ class PackageName:
         Parses the package name part from a matchspec string without parsing the entire matchspec.
 
         This extracts the package name by splitting on whitespace or version constraint characters
-        (`>`, `<`, `=`, `!`, `~`, `;`).
+        (`>`, `<`, `=`, `!`, `~`, `;`). A leading `channel::` or `channel/subdir::` qualifier is
+        skipped.
 
         Examples
         --------
@@ -45,6 +46,9 @@ class PackageName:
         >>> p = PackageName.from_matchspec_str("pillow >=10")
         >>> p.source
         'pillow'
+        >>> p = PackageName.from_matchspec_str("conda-forge::numpy >=1.0")
+        >>> p.source
+        'numpy'
         >>>
         ```
         """
@@ -57,8 +61,9 @@ class PackageName:
         This function assumes the matchspec string is a valid matchspec.
 
         This extracts the package name by splitting on whitespace or version constraint characters
-        (`>`, `<`, `=`, `!`, `~`, `;`). The original capitalization is preserved in the source,
-        while the normalized version is lowercase.
+        (`>`, `<`, `=`, `!`, `~`, `;`). A leading `channel::` or `channel/subdir::` qualifier is
+        skipped. The original capitalization is preserved in the source, while the normalized
+        version is lowercase.
 
         Examples
         --------
@@ -68,6 +73,9 @@ class PackageName:
         'Pillow'
         >>> p.normalized
         'pillow'
+        >>> p = PackageName.from_matchspec_str_unchecked("conda-forge::Pillow >=10")
+        >>> p.source
+        'Pillow'
         >>>
         ```
         """

@@ -796,7 +796,8 @@ impl<'a> CondaDependencyProvider<'a> {
 /// Returns true if `record`, which was requested through `multi_channel`,
 /// comes from the channel that a match spec asked for. A channel named after
 /// one of the multichannels of the solve refers to every channel of that
-/// multichannel.
+/// multichannel. Only top-level specs use this; dependencies use
+/// [`dependency_channel_matches`].
 fn is_in_requested_channel(
     spec_channel: &Channel,
     record: &RepoDataRecord,
@@ -811,6 +812,39 @@ fn is_in_requested_channel(
         Some(requested) => multi_channel == Some(requested),
         None => record.channel.as_ref() == Some(&spec_channel.canonical_name()),
     }
+}
+
+/// Returns true if `record` satisfies the channel of a dependency spec.
+///
+/// The spec channel is resolved with the default channel alias, while records
+/// carry the channel they were fetched from. Match the record's canonical
+/// channel URL or the channel name at the end of that URL, which covers
+/// mirrors.
+///
+/// A record without a channel matches any channel. Caller-supplied records such
+/// as `additional_packages` may not carry their origin, and refusing them would
+/// force a reinstall; this is intentionally looser than
+/// [`is_in_requested_channel`].
+fn dependency_channel_matches(spec_channel: &Channel, record: &RepoDataRecord) -> bool {
+    record.channel.as_deref().is_none_or(|record_channel| {
+        record_channel == spec_channel.canonical_name().as_str()
+            || spec_channel
+                .name
+                .as_deref()
+                .is_some_and(|name| channel_url_ends_with_name(record_channel, name))
+    })
+}
+
+/// True when the URL path ends with `name` on a segment boundary, so
+/// `chan-low` matches `.../chan-low/` but not `.../other-chan-low/`.
+fn channel_url_ends_with_name(url: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('/');
+    let url = url.trim_end_matches('/');
+    !name.is_empty()
+        && (url == name
+            || url
+                .strip_suffix(name)
+                .is_some_and(|rest| rest.ends_with('/')))
 }
 
 /// Splits the sorted `versions` into runs that are consecutive in the sorted
@@ -1300,7 +1334,7 @@ impl super::SolverImpl for Solver {
                 None
             };
 
-            version_sets_for_match_spec(&provider.pool, spec)
+            version_sets_for_match_spec(&provider.pool, spec, false)
                 .into_iter()
                 .map(move |version_set_id| ConditionalRequirement {
                     requirement: version_set_id.into(),
@@ -1317,9 +1351,11 @@ impl super::SolverImpl for Solver {
             .constraints
             .iter()
             .map(|spec| {
-                let (PackageNameMatcher::Exact(name), spec) = spec.clone().into_nameless() else {
+                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
+                else {
                     unimplemented!("only exact package names are supported");
                 };
+                spec.channel = None;
                 let name_id = provider.pool.intern_package_name(NameType::from(&name));
                 provider.pool.intern_version_set(name_id, spec.into())
             })
@@ -1388,7 +1424,7 @@ fn parse_match_spec(
     };
 
     // Get the version sets for the match spec.
-    let version_set_ids = version_sets_for_match_spec(pool, match_spec);
+    let version_set_ids = version_sets_for_match_spec(pool, match_spec, true);
 
     // Store in the match spec cache
     parse_match_spec_cache.insert(
@@ -1402,10 +1438,15 @@ fn parse_match_spec(
 fn version_sets_for_match_spec(
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
     spec: MatchSpec,
+    filter_by_channel: bool,
 ) -> Vec<VersionSetId> {
-    let (PackageNameMatcher::Exact(name), spec) = spec.into_nameless() else {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.into_nameless() else {
         unimplemented!("only exact package names are supported");
     };
+
+    if !filter_by_channel {
+        spec.channel = None;
+    }
 
     // Add a dependency on each extra.
     let mut version_set_ids = vec![];
@@ -1471,7 +1512,7 @@ fn parse_condition(
                 match_spec.condition.is_none(),
                 "conditions cannot be nested"
             );
-            let spec = version_sets_for_match_spec(pool, (**match_spec).clone());
+            let spec = version_sets_for_match_spec(pool, (**match_spec).clone(), true);
             let conditions = spec.into_iter().map(resolvo::Condition::Requirement);
             // Intern the conditions
             let condition_ids = conditions
@@ -1528,6 +1569,7 @@ mod tests {
 
     use rattler_conda_types::Version;
 
+    use super::channel_url_ends_with_name;
     use super::version_runs;
 
     fn versions(versions: &[&str]) -> Vec<Version> {
@@ -1535,6 +1577,36 @@ mod tests {
             .iter()
             .map(|v| Version::from_str(v).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn channel_url_ends_with_name_matches_on_segment_boundary() {
+        let matches = [
+            ("https://mirror.example.com/chan-low/", "chan-low"),
+            ("https://prefix.dev/t/<token>/chan-low", "chan-low"),
+            ("https://conda.anaconda.org/myorg/mychannel", "mychannel"),
+            ("file:///opt/channels/chan-low", "chan-low"),
+            ("chan-low", "chan-low"),
+            ("chan-low/", "chan-low"),
+        ];
+        for (url, name) in matches {
+            assert!(
+                channel_url_ends_with_name(url, name),
+                "{url} should match {name}"
+            );
+        }
+
+        let rejects = [
+            ("https://conda.anaconda.org/other-chan-low/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low2/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low/", ""),
+        ];
+        for (url, name) in rejects {
+            assert!(
+                !channel_url_ends_with_name(url, name),
+                "{url} should not match {name:?}"
+            );
+        }
     }
 
     #[test]

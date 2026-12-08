@@ -99,7 +99,14 @@ fn matches_one_by_one(
     spec: &NamelessMatchSpec,
 ) -> bool {
     match &pool.resolve_solvable(candidate).record {
-        SolverPackageRecord::Record(record) => spec.matches(*record),
+        SolverPackageRecord::Record(record) => {
+            if let Some(channel) = spec.channel.as_deref()
+                && !super::dependency_channel_matches(channel, record)
+            {
+                return false;
+            }
+            spec.matches(*record)
+        }
         SolverPackageRecord::VirtualPackage(GenericVirtualPackage {
             version,
             build_string,
