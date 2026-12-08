@@ -1426,7 +1426,7 @@ mod test {
 
         // Top-level packages list must contain all six (two source + four
         // binary), each appearing exactly once as a `packages` entry.
-        let parsed: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        let parsed: yaml_serde::Value = yaml_serde::from_str(&yaml).unwrap();
         let top_level = parsed["packages"].as_sequence().unwrap();
         assert_eq!(
             top_level.len(),

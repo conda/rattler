@@ -278,11 +278,11 @@ mod tests {
             if let Some(build) = build {
                 input.push_str(&format!("build: {build:?}\n"));
             }
-            let model: SourcePackageDataModel<'_> = serde_yaml::from_str(&input).unwrap();
+            let model: SourcePackageDataModel<'_> = yaml_serde::from_str(&input).unwrap();
             let (_, source) = model.into_parts().unwrap();
             assert_eq!(source.record().unwrap().build, build.unwrap_or(""));
-            let yaml = serde_yaml::to_string(&SourcePackageDataModel::from(&source)).unwrap();
-            let model: SourcePackageDataModel<'_> = serde_yaml::from_str(&yaml).unwrap();
+            let yaml = yaml_serde::to_string(&SourcePackageDataModel::from(&source)).unwrap();
+            let model: SourcePackageDataModel<'_> = yaml_serde::from_str(&yaml).unwrap();
             let (_, decoded) = model.into_parts().unwrap();
             assert_eq!(
                 decoded.record().unwrap().build,
