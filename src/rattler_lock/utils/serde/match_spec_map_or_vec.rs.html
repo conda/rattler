@@ -54,8 +54,8 @@
 <a href=#52 id=52 data-nosnippet>52</a>            </span>dependencies: Vec&lt;String&gt;,
 <a href=#53 id=53 data-nosnippet>53</a>        }
 <a href=#54 id=54 data-nosnippet>54</a>
-<a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>data_with_map: Data = serde_yaml::from_str(<span class="string">"dependencies:\n  foo: \"&gt;3.12\""</span>).unwrap();
-<a href=#56 id=56 data-nosnippet>56</a>        <span class="kw">let </span>data_with_vec: Data = serde_yaml::from_str(<span class="string">"dependencies:\n- \"foo &gt;3.12\""</span>).unwrap();
+<a href=#55 id=55 data-nosnippet>55</a>        <span class="kw">let </span>data_with_map: Data = yaml_serde::from_str(<span class="string">"dependencies:\n  foo: \"&gt;3.12\""</span>).unwrap();
+<a href=#56 id=56 data-nosnippet>56</a>        <span class="kw">let </span>data_with_vec: Data = yaml_serde::from_str(<span class="string">"dependencies:\n- \"foo &gt;3.12\""</span>).unwrap();
 <a href=#57 id=57 data-nosnippet>57</a>        <span class="macro">assert_eq!</span>(data_with_map, data_with_vec);
 <a href=#58 id=58 data-nosnippet>58</a>    }
 <a href=#59 id=59 data-nosnippet>59</a>}

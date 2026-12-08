@@ -8,8 +8,8 @@
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>std::path::Path;
 <a href=#7 id=7 data-nosnippet>7</a>
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>serde::de::Error;
-<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>serde_yaml::Value;
-<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>v3::parse_v3_or_lower;
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>v3::parse_v3_or_lower;
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>yaml_serde::Value;
 <a href=#11 id=11 data-nosnippet>11</a>
 <a href=#12 id=12 data-nosnippet>12</a><span class="kw">use super</span>::{LockFile, UrlOrPath};
 <a href=#13 id=13 data-nosnippet>13</a><span class="kw">use crate</span>::{file_format_version::FileFormatVersion, parse::deserialize::parse_from_document_v5};
@@ -21,7 +21,7 @@
 <a href=#19 id=19 data-nosnippet>19</a>    </span>IoError(<span class="attr">#[from] </span>std::io::Error),
 <a href=#20 id=20 data-nosnippet>20</a>
 <a href=#21 id=21 data-nosnippet>21</a>    <span class="attr">#[error(transparent)]
-<a href=#22 id=22 data-nosnippet>22</a>    </span>ParseError(<span class="attr">#[from] </span>serde_yaml::Error),
+<a href=#22 id=22 data-nosnippet>22</a>    </span>ParseError(<span class="attr">#[from] </span>yaml_serde::Error),
 <a href=#23 id=23 data-nosnippet>23</a>
 <a href=#24 id=24 data-nosnippet>24</a>    <span class="attr">#[error(
 <a href=#25 id=25 data-nosnippet>25</a>        <span class="string">"found newer lockfile format version {lock_file_version}, but only up to including version {max_supported_version} is supported"
@@ -87,20 +87,20 @@
 <a href=#85 id=85 data-nosnippet>85</a>    s: <span class="kw-2">&amp;</span>str,
 <a href=#86 id=86 data-nosnippet>86</a>    base_dir: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>Path&gt;,
 <a href=#87 id=87 data-nosnippet>87</a>) -&gt; <span class="prelude-ty">Result</span>&lt;LockFile, ParseCondaLockError&gt; {
-<a href=#88 id=88 data-nosnippet>88</a>    <span class="comment">// First parse the document to a `serde_yaml::Value`.
-<a href=#89 id=89 data-nosnippet>89</a>    </span><span class="kw">let </span>document: Value = serde_yaml::from_str(s).map_err(ParseCondaLockError::ParseError)<span class="question-mark">?</span>;
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="comment">// First parse the document to a `yaml_serde::Value`.
+<a href=#89 id=89 data-nosnippet>89</a>    </span><span class="kw">let </span>document: Value = yaml_serde::from_str(s).map_err(ParseCondaLockError::ParseError)<span class="question-mark">?</span>;
 <a href=#90 id=90 data-nosnippet>90</a>
 <a href=#91 id=91 data-nosnippet>91</a>    <span class="comment">// Read the version number from the document
 <a href=#92 id=92 data-nosnippet>92</a>    </span><span class="kw">let </span>version: FileFormatVersion = document
 <a href=#93 id=93 data-nosnippet>93</a>        .get(<span class="string">"version"</span>)
 <a href=#94 id=94 data-nosnippet>94</a>        .ok_or_else(|| {
-<a href=#95 id=95 data-nosnippet>95</a>            ParseCondaLockError::ParseError(serde_yaml::Error::custom(
+<a href=#95 id=95 data-nosnippet>95</a>            ParseCondaLockError::ParseError(yaml_serde::Error::custom(
 <a href=#96 id=96 data-nosnippet>96</a>                <span class="string">"missing `version` field in lock file"</span>,
 <a href=#97 id=97 data-nosnippet>97</a>            ))
 <a href=#98 id=98 data-nosnippet>98</a>        })
 <a href=#99 id=99 data-nosnippet>99</a>        .and_then(|v| {
 <a href=#100 id=100 data-nosnippet>100</a>            <span class="kw">let </span>v = v.as_u64().ok_or_else(|| {
-<a href=#101 id=101 data-nosnippet>101</a>                ParseCondaLockError::ParseError(serde_yaml::Error::custom(
+<a href=#101 id=101 data-nosnippet>101</a>                ParseCondaLockError::ParseError(yaml_serde::Error::custom(
 <a href=#102 id=102 data-nosnippet>102</a>                    <span class="string">"`version` field in lock file is not an integer"</span>,
 <a href=#103 id=103 data-nosnippet>103</a>                ))
 <a href=#104 id=104 data-nosnippet>104</a>            })<span class="question-mark">?</span>;
@@ -161,9 +161,9 @@
 <a href=#159 id=159 data-nosnippet>159</a>        .unwrap();
 <a href=#160 id=160 data-nosnippet>160</a>
 <a href=#161 id=161 data-nosnippet>161</a>        <span class="kw">let </span>output_original =
-<a href=#162 id=162 data-nosnippet>162</a>            serde_yaml::to_string(<span class="kw-2">&amp;</span>lock_file_original).expect(<span class="string">"could not deserialize"</span>);
+<a href=#162 id=162 data-nosnippet>162</a>            yaml_serde::to_string(<span class="kw-2">&amp;</span>lock_file_original).expect(<span class="string">"could not deserialize"</span>);
 <a href=#163 id=163 data-nosnippet>163</a>        <span class="kw">let </span>output_shuffled =
-<a href=#164 id=164 data-nosnippet>164</a>            serde_yaml::to_string(<span class="kw-2">&amp;</span>lock_file_shuffled).expect(<span class="string">"could not deserialize"</span>);
+<a href=#164 id=164 data-nosnippet>164</a>            yaml_serde::to_string(<span class="kw-2">&amp;</span>lock_file_shuffled).expect(<span class="string">"could not deserialize"</span>);
 <a href=#165 id=165 data-nosnippet>165</a>
 <a href=#166 id=166 data-nosnippet>166</a>        <span class="macro">assert_eq!</span>(output_original, output_shuffled);
 <a href=#167 id=167 data-nosnippet>167</a>    }

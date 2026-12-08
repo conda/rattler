@@ -337,11 +337,11 @@
 <a href=#335 id=335 data-nosnippet>335</a>            <span class="kw">let </span>input = <span class="macro">format!</span>(
 <a href=#336 id=336 data-nosnippet>336</a>                <span class="string">"conda: https://example.com/noarch/demo-1.0-py_0.conda\nbuild: {build:?}\n"
 <a href=#337 id=337 data-nosnippet>337</a>            </span>);
-<a href=#338 id=338 data-nosnippet>338</a>            <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = serde_yaml::from_str(<span class="kw-2">&amp;</span>input).unwrap();
+<a href=#338 id=338 data-nosnippet>338</a>            <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = yaml_serde::from_str(<span class="kw-2">&amp;</span>input).unwrap();
 <a href=#339 id=339 data-nosnippet>339</a>            <span class="kw">let </span>binary = CondaBinaryData::try_from(model).unwrap();
 <a href=#340 id=340 data-nosnippet>340</a>            <span class="macro">assert_eq!</span>(binary.package_record.build, build);
-<a href=#341 id=341 data-nosnippet>341</a>            <span class="kw">let </span>yaml = serde_yaml::to_string(<span class="kw-2">&amp;</span>CondaPackageDataModel::from(<span class="kw-2">&amp;</span>binary)).unwrap();
-<a href=#342 id=342 data-nosnippet>342</a>            <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = serde_yaml::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
+<a href=#341 id=341 data-nosnippet>341</a>            <span class="kw">let </span>yaml = yaml_serde::to_string(<span class="kw-2">&amp;</span>CondaPackageDataModel::from(<span class="kw-2">&amp;</span>binary)).unwrap();
+<a href=#342 id=342 data-nosnippet>342</a>            <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = yaml_serde::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
 <a href=#343 id=343 data-nosnippet>343</a>            <span class="macro">assert_eq!</span>(
 <a href=#344 id=344 data-nosnippet>344</a>                CondaBinaryData::try_from(model)
 <a href=#345 id=345 data-nosnippet>345</a>                    .unwrap()
@@ -361,13 +361,13 @@
 <a href=#359 id=359 data-nosnippet>359</a>        <span class="kw">let </span>input = <span class="macro">format!</span>(
 <a href=#360 id=360 data-nosnippet>360</a>            <span class="string">"conda: https://example.com/linux-64/demo-1.0-0.conda\nindexed_timestamp: {millis}\n"
 <a href=#361 id=361 data-nosnippet>361</a>        </span>);
-<a href=#362 id=362 data-nosnippet>362</a>        <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = serde_yaml::from_str(<span class="kw-2">&amp;</span>input).unwrap();
+<a href=#362 id=362 data-nosnippet>362</a>        <span class="kw">let </span>model: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = yaml_serde::from_str(<span class="kw-2">&amp;</span>input).unwrap();
 <a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">let </span>binary = CondaBinaryData::try_from(model).unwrap();
 <a href=#364 id=364 data-nosnippet>364</a>        <span class="kw">let </span>indexed = binary.package_record.indexed_timestamp.unwrap();
 <a href=#365 id=365 data-nosnippet>365</a>        <span class="macro">assert_eq!</span>(indexed.timestamp_millis(), millis);
 <a href=#366 id=366 data-nosnippet>366</a>        <span class="kw">let </span>model = CondaPackageDataModel::from(<span class="kw-2">&amp;</span>binary);
-<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>yaml = serde_yaml::to_string(<span class="kw-2">&amp;</span>model).unwrap();
-<a href=#368 id=368 data-nosnippet>368</a>        <span class="kw">let </span>decoded: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = serde_yaml::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="kw">let </span>yaml = yaml_serde::to_string(<span class="kw-2">&amp;</span>model).unwrap();
+<a href=#368 id=368 data-nosnippet>368</a>        <span class="kw">let </span>decoded: CondaPackageDataModel&lt;<span class="lifetime">'_</span>&gt; = yaml_serde::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
 <a href=#369 id=369 data-nosnippet>369</a>        <span class="macro">assert_eq!</span>(
 <a href=#370 id=370 data-nosnippet>370</a>            CondaBinaryData::try_from(decoded)
 <a href=#371 id=371 data-nosnippet>371</a>                .unwrap()

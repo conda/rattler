@@ -1428,7 +1428,7 @@
 <a href=#1426 id=1426 data-nosnippet>1426</a>
 <a href=#1427 id=1427 data-nosnippet>1427</a>        <span class="comment">// Top-level packages list must contain all six (two source + four
 <a href=#1428 id=1428 data-nosnippet>1428</a>        // binary), each appearing exactly once as a `packages` entry.
-<a href=#1429 id=1429 data-nosnippet>1429</a>        </span><span class="kw">let </span>parsed: serde_yaml::Value = serde_yaml::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
+<a href=#1429 id=1429 data-nosnippet>1429</a>        </span><span class="kw">let </span>parsed: yaml_serde::Value = yaml_serde::from_str(<span class="kw-2">&amp;</span>yaml).unwrap();
 <a href=#1430 id=1430 data-nosnippet>1430</a>        <span class="kw">let </span>top_level = parsed[<span class="string">"packages"</span>].as_sequence().unwrap();
 <a href=#1431 id=1431 data-nosnippet>1431</a>        <span class="macro">assert_eq!</span>(
 <a href=#1432 id=1432 data-nosnippet>1432</a>            top_level.len(),

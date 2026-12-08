@@ -613,12 +613,12 @@
 <a href=#611 id=611 data-nosnippet>611</a>    <span class="doccomment">/// Writes the conda lock to a file
 <a href=#612 id=612 data-nosnippet>612</a>    </span><span class="kw">pub fn </span>to_path(<span class="kw-2">&amp;</span><span class="self">self</span>, path: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), std::io::Error&gt; {
 <a href=#613 id=613 data-nosnippet>613</a>        <span class="kw">let </span>file = std::fs::File::create(path)<span class="question-mark">?</span>;
-<a href=#614 id=614 data-nosnippet>614</a>        serde_yaml::to_writer(file, <span class="self">self</span>).map_err(std::io::Error::other)
+<a href=#614 id=614 data-nosnippet>614</a>        yaml_serde::to_writer(file, <span class="self">self</span>).map_err(std::io::Error::other)
 <a href=#615 id=615 data-nosnippet>615</a>    }
 <a href=#616 id=616 data-nosnippet>616</a>
 <a href=#617 id=617 data-nosnippet>617</a>    <span class="doccomment">/// Writes the conda lock to a string
 <a href=#618 id=618 data-nosnippet>618</a>    </span><span class="kw">pub fn </span>render_to_string(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Result</span>&lt;String, std::io::Error&gt; {
-<a href=#619 id=619 data-nosnippet>619</a>        serde_yaml::to_string(<span class="self">self</span>).map_err(std::io::Error::other)
+<a href=#619 id=619 data-nosnippet>619</a>        yaml_serde::to_string(<span class="self">self</span>).map_err(std::io::Error::other)
 <a href=#620 id=620 data-nosnippet>620</a>    }
 <a href=#621 id=621 data-nosnippet>621</a>
 <a href=#622 id=622 data-nosnippet>622</a>    <span class="doccomment">/// Returns the platform with the given name.
@@ -1701,7 +1701,7 @@
 <a href=#1699 id=1699 data-nosnippet>1699</a>        // This catches mismatches between PackageSelector (which serializes
 <a href=#1700 id=1700 data-nosnippet>1700</a>        // the inner UrlOrPath via Display) and the package data (which
 <a href=#1701 id=1701 data-nosnippet>1701</a>        // serializes via Verbatim, preferring the `given` string).
-<a href=#1702 id=1702 data-nosnippet>1702</a>        </span><span class="kw">let </span>yaml: serde_yaml::Value = serde_yaml::from_str(<span class="kw-2">&amp;</span>rendered).unwrap();
+<a href=#1702 id=1702 data-nosnippet>1702</a>        </span><span class="kw">let </span>yaml: yaml_serde::Value = yaml_serde::from_str(<span class="kw-2">&amp;</span>rendered).unwrap();
 <a href=#1703 id=1703 data-nosnippet>1703</a>
 <a href=#1704 id=1704 data-nosnippet>1704</a>        <span class="kw">let </span>package_pypi_keys: std::collections::HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = yaml[<span class="string">"packages"</span>]
 <a href=#1705 id=1705 data-nosnippet>1705</a>            .as_sequence()
@@ -1775,7 +1775,7 @@
 <a href=#1773 id=1773 data-nosnippet>1773</a>        // the package path. This fails because the selector serializes the
 <a href=#1774 id=1774 data-nosnippet>1774</a>        // inner UrlOrPath (producing "/tmp/project/my_pkg") while the package
 <a href=#1775 id=1775 data-nosnippet>1775</a>        // serializes via Verbatim (producing "file:///tmp/project/my_pkg").
-<a href=#1776 id=1776 data-nosnippet>1776</a>        </span><span class="kw">let </span>yaml: serde_yaml::Value = serde_yaml::from_str(<span class="kw-2">&amp;</span>rendered).unwrap();
+<a href=#1776 id=1776 data-nosnippet>1776</a>        </span><span class="kw">let </span>yaml: yaml_serde::Value = yaml_serde::from_str(<span class="kw-2">&amp;</span>rendered).unwrap();
 <a href=#1777 id=1777 data-nosnippet>1777</a>
 <a href=#1778 id=1778 data-nosnippet>1778</a>        <span class="kw">let </span>package_pypi_keys: std::collections::HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = yaml[<span class="string">"packages"</span>]
 <a href=#1779 id=1779 data-nosnippet>1779</a>            .as_sequence()
