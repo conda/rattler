@@ -255,10 +255,10 @@ async fn create_exec_prefix(
     let channel_urls: Vec<String> = channels
         .iter()
         .flat_map(|channel| {
-            let prefix = channel
-                .multi_channel_name()
-                .map(|name| format!("{name}="))
-                .unwrap_or_default();
+            let prefix = match channel.multi_channel_name() {
+                Some(name) => format!("{name}="),
+                None => String::new(),
+            };
             channel
                 .channels()
                 .iter()

@@ -220,7 +220,7 @@ impl SolverArgs {
     }
 
     /// The channels to solve from, in the order they were given, or the
-    /// configured channels if none were given, see [`resolve_channels`].
+    /// configured channels if none were given, see [`resolve_channels_or_multi_channels`].
     pub fn channels(
         &self,
         config: &ConfigBase<NoExtension>,
