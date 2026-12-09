@@ -351,6 +351,12 @@ pub fn link_file(
             }
         }
 
+        // Binary placeholders are replaced at the same length, so even after re-signing the file
+        // differs from the cached one in only a few blocks. Share the rest with the cache.
+        if *file_mode == FileMode::Binary && allow_ref_links {
+            share_unchanged_blocks(&source_path, &destination_path);
+        }
+
         // Copy file permissions and timestamps
         fs::set_permissions(&destination_path, metadata.permissions())
             .map_err(LinkFileError::FailedToUpdateDestinationFilePermissions)?;
@@ -502,6 +508,90 @@ fn map_or_read_source_file(source_path: &Path) -> Result<MmapOrBytes, LinkFileEr
 
 /// Reflink (Copy-On-Write) the specified file from the source (or cached) directory. If the file
 /// already exists it is removed and the operation is retried.
+/// Replace `destination`, a patched copy of `source`, with a clone of `source` that has the
+/// differing blocks written into it: same content, but unchanged blocks share storage with
+/// `source`. Best effort: without clone support or on any error, `destination` stays as it is.
+fn share_unchanged_blocks(source: &Path, destination: &Path) {
+    let (Some(dir), Some(file_name)) = (destination.parent(), destination.file_name()) else {
+        return;
+    };
+    let mut prefix = std::ffi::OsString::from(".");
+    prefix.push(file_name);
+    prefix.push(".");
+    // A sibling with a unique name: on the same filesystem, so the rename is atomic, and no
+    // existing file is touched. It is removed again unless it replaces `destination`.
+    let Ok(staged) = tempfile::Builder::new()
+        .prefix(&prefix)
+        .suffix(".rattler-clone")
+        .make_in(dir, |path| reflink(source, path))
+    else {
+        return;
+    };
+    let result = write_differing_blocks(destination, staged.path())
+        .and_then(|()| staged.persist(destination).map_err(|err| err.error));
+    if let Err(err) = result {
+        tracing::debug!(
+            "could not share the unchanged blocks of {} with the package cache: {err}",
+            destination.display()
+        );
+    }
+}
+
+/// Make `clone` byte-identical to `content` by writing only the 4 KiB blocks that differ.
+fn write_differing_blocks(content: &Path, clone: &Path) -> std::io::Result<()> {
+    use std::io::{SeekFrom, Write};
+    const BLOCK: usize = 4096;
+    const CHUNK: usize = 64 * BLOCK;
+
+    // The clone has the source's permissions, which may be read-only.
+    let mut permissions = std::fs::metadata(clone)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o600);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(clone, permissions)?;
+
+    let mut wanted = std::fs::File::open(content)?;
+    let mut existing = std::fs::File::open(clone)?;
+    let mut writer = std::fs::OpenOptions::new().write(true).open(clone)?;
+    let (mut wanted_buf, mut existing_buf) = (vec![0; CHUNK], vec![0; CHUNK]);
+    let mut offset = 0;
+    loop {
+        let len = read_up_to(&mut wanted, &mut wanted_buf)?;
+        if len == 0 {
+            break;
+        }
+        // Read at `offset` explicitly: writes past the clone's end move its end.
+        existing.seek(SeekFrom::Start(offset))?;
+        let existing_len = read_up_to(&mut existing, &mut existing_buf[..len])?;
+        for start in (0..len).step_by(BLOCK) {
+            let end = (start + BLOCK).min(len);
+            if end > existing_len || wanted_buf[start..end] != existing_buf[start..end] {
+                writer.seek(SeekFrom::Start(offset + start as u64))?;
+                writer.write_all(&wanted_buf[start..end])?;
+            }
+        }
+        offset += len as u64;
+    }
+    writer.set_len(offset)
+}
+
+/// Read until `buf` is full or the file ends; returns the number of bytes read.
+fn read_up_to(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..])? {
+            0 => break,
+            read => filled += read,
+        }
+    }
+    Ok(filled)
+}
+
 fn reflink_to_destination(
     source_path: &Path,
     destination_path: &Path,
@@ -780,6 +870,9 @@ mod test {
     use super::ExternalSymlinkPolicy;
     use fs_err as fs;
     use rattler_conda_types::Subdir;
+    use rattler_conda_types::package::{FileMode, PathType, PathsEntry, PrefixPlaceholder};
+    use rattler_conda_types::prefix::Prefix;
+    use std::path::{Path, PathBuf};
 
     /// Patched files must receive `modification_time` rather than preserving
     /// the source file's mtime. Without this, Python reuses stale .pyc files
@@ -857,6 +950,287 @@ mod test {
             dest_mtime, modification_time,
             "patched file should have modification_time ({modification_time}), not source mtime ({source_time})",
         );
+    }
+
+    /// A package directory with a 1 MiB binary that has the placeholder written in twice
+    /// (NUL-terminated, as in real binaries), and its `paths.json` entry.
+    fn binary_with_placeholder(dir: &Path) -> (PathBuf, PathsEntry) {
+        let package_dir = dir.join("package");
+        fs::create_dir_all(package_dir.join("lib")).unwrap();
+        // Real placeholders are long (conda uses 255 characters), longer than any target prefix.
+        let placeholder = format!("/opt/{}", "placeholder_".repeat(20));
+        let mut content: Vec<u8> = (0..1_048_576_u32).map(|i| (i % 251) as u8).collect();
+        for offset in [100_000, 700_000] {
+            content[offset..offset + placeholder.len()].copy_from_slice(placeholder.as_bytes());
+            content[offset + placeholder.len()] = 0;
+        }
+        fs::write(package_dir.join("lib/libtest.so"), &content).unwrap();
+        let entry = PathsEntry {
+            relative_path: PathBuf::from("lib/libtest.so"),
+            no_link: false,
+            path_type: PathType::HardLink,
+            prefix_placeholder: Some(PrefixPlaceholder {
+                file_mode: FileMode::Binary,
+                placeholder,
+                experimental_offsets: None,
+            }),
+            sha256: None,
+            size_in_bytes: None,
+        };
+        (package_dir, entry)
+    }
+
+    fn link_binary(
+        entry: &PathsEntry,
+        package_dir: &Path,
+        target_dir: &Prefix,
+        allow_ref_links: bool,
+    ) -> super::LinkedFile {
+        super::link_file(
+            entry,
+            entry.relative_path.clone(),
+            package_dir,
+            target_dir,
+            target_dir.path().to_str().unwrap(),
+            false,
+            false,
+            allow_ref_links,
+            Subdir::Linux64,
+            super::AppleCodeSignBehavior::DoNothing,
+            filetime::FileTime::from_unix_time(2_000_000, 0),
+            ExternalSymlinkPolicy::Deny,
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    /// Sharing blocks with the source leaves the patched bytes, hash and size unchanged.
+    #[test]
+    fn test_patched_binary_with_shared_blocks_matches_a_fresh_copy() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (package_dir, entry) = binary_with_placeholder(temp_dir.path());
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        // The installer creates directories before linking files into them.
+        fs::create_dir_all(target_dir.path().join("lib")).unwrap();
+        let destination = target_dir.path().join("lib/libtest.so");
+
+        let fresh = link_binary(&entry, &package_dir, &target_dir, false);
+        let fresh_bytes = fs::read(&destination).unwrap();
+        let cloned = link_binary(&entry, &package_dir, &target_dir, true);
+        let cloned_bytes = fs::read(&destination).unwrap();
+
+        assert_eq!(fresh.method, super::LinkMethod::Patched(FileMode::Binary));
+        assert_eq!(cloned.method, super::LinkMethod::Patched(FileMode::Binary));
+        assert!(cloned_bytes == fresh_bytes, "patched contents differ");
+        assert_eq!(cloned.sha256, fresh.sha256);
+        assert_eq!(cloned.file_size, fresh.file_size);
+        let target = target_dir.path().to_str().unwrap().as_bytes();
+        assert!(
+            cloned_bytes
+                .windows(target.len())
+                .filter(|window| *window == target)
+                .count()
+                == 2
+        );
+    }
+
+    /// On APFS the patched binary shares every block it does not change with the package cache.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_patched_binary_shares_unchanged_blocks() {
+        use std::os::fd::AsRawFd;
+
+        /// Bytes at the same offsets stored in the same physical blocks.
+        fn shared_bytes(a: &std::fs::File, b: &std::fs::File, len: u64) -> u64 {
+            let extent = |file: &std::fs::File, offset: u64| {
+                let mut request = libc::log2phys {
+                    l2p_flags: 0,
+                    l2p_contigbytes: i64::try_from(len - offset).unwrap(),
+                    l2p_devoffset: i64::try_from(offset).unwrap(),
+                };
+                // SAFETY: F_LOG2PHYS_EXT reads and writes exactly one `log2phys`.
+                let result =
+                    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_LOG2PHYS_EXT, &mut request) };
+                (result != -1).then_some((request.l2p_devoffset, request.l2p_contigbytes))
+            };
+            let (mut offset, mut shared) = (0, 0);
+            while offset < len {
+                let (Some((pa, ca)), Some((pb, cb))) = (extent(a, offset), extent(b, offset))
+                else {
+                    break;
+                };
+                let step = u64::try_from(ca.min(cb)).unwrap();
+                if step == 0 {
+                    break;
+                }
+                if pa == pb {
+                    shared += step;
+                }
+                offset += step;
+            }
+            shared
+        }
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (package_dir, entry) = binary_with_placeholder(temp_dir.path());
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        fs::create_dir_all(target_dir.path().join("lib")).unwrap();
+        link_binary(&entry, &package_dir, &target_dir, true);
+
+        let source = std::fs::File::open(package_dir.join("lib/libtest.so")).unwrap();
+        let patched = std::fs::File::open(target_dir.path().join("lib/libtest.so")).unwrap();
+        source.sync_all().unwrap();
+        patched.sync_all().unwrap();
+        let len = patched.metadata().unwrap().len();
+
+        // An unmodified clone in the same place shows whether clones and the extent query work
+        // here (the temp dir may not be on APFS).
+        let control_path = target_dir.path().join("lib/control.so");
+        if reflink_copy::reflink(package_dir.join("lib/libtest.so"), &control_path).is_err() {
+            return;
+        }
+        let control = std::fs::File::open(&control_path).unwrap();
+        control.sync_all().unwrap();
+        if shared_bytes(&source, &control, len) != len {
+            return;
+        }
+
+        let shared = shared_bytes(&source, &patched, len);
+        // Each of the two placeholders changes one block; the kernel writes back whole memory
+        // pages (16 KiB on Apple Silicon), so allow two pages per change.
+        assert!(
+            shared >= len - 2 * 2 * 16384,
+            "only {shared} of {len} bytes shared"
+        );
+    }
+
+    /// The clone ends up byte-identical to the content, whether that is longer or shorter.
+    #[test]
+    fn test_write_differing_blocks_handles_length_changes() {
+        let pattern = |len: usize| -> Vec<u8> { (0..len).map(|i| (i % 251) as u8).collect() };
+        let cases = [
+            // Grows past a chunk boundary with blocks equal to the ones before it.
+            (vec![b'A'; 258_048], vec![b'A'; 266_240]),
+            (pattern(10_000), pattern(600_000)),
+            (pattern(600_000), pattern(10_000)),
+            (pattern(300_000), {
+                let mut content = pattern(300_000);
+                content[150_000] ^= 0xff;
+                content
+            }),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (existing, content) in cases {
+            let (clone, wanted) = (dir.path().join("clone"), dir.path().join("content"));
+            fs::write(&clone, &existing).unwrap();
+            fs::write(&wanted, &content).unwrap();
+            super::write_differing_blocks(&wanted, &clone).unwrap();
+            assert!(fs::read(&clone).unwrap() == content);
+        }
+    }
+
+    /// Sharing blocks leaves other files next to the destination alone and nothing behind.
+    #[test]
+    fn test_sharing_blocks_leaves_siblings_alone() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let (package_dir, entry) = binary_with_placeholder(temp_dir.path());
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        let lib = target_dir.path().join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join(".libtest.so.rattler-clone"), "unrelated").unwrap();
+
+        link_binary(&entry, &package_dir, &target_dir, true);
+
+        let mut names: Vec<_> = fs::read_dir(&lib)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".libtest.so.rattler-clone", "libtest.so"]);
+        assert_eq!(
+            fs::read_to_string(lib.join(".libtest.so.rattler-clone")).unwrap(),
+            "unrelated"
+        );
+    }
+
+    /// A patched, re-signed executable that shares blocks with the cache still verifies and runs.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_resigned_executable_with_shared_blocks_runs() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let package_dir = temp_dir.path().join("package");
+        fs::create_dir_all(package_dir.join("bin")).unwrap();
+        let placeholder = format!("/opt/{}", "placeholder_".repeat(20));
+        let source = temp_dir.path().join("main.c");
+        fs::write(
+            &source,
+            format!(
+                "int main(void) {{ const char *p = \"{placeholder}\"; return p[0] != '/'; }}\n"
+            ),
+        )
+        .unwrap();
+        let compiled = std::process::Command::new("cc")
+            .arg("-o")
+            .arg(package_dir.join("bin/main"))
+            .arg(&source)
+            .status()
+            .is_ok_and(|status| status.success());
+        if !compiled {
+            // No C compiler: nothing to test.
+            return;
+        }
+        let entry = PathsEntry {
+            relative_path: PathBuf::from("bin/main"),
+            no_link: false,
+            path_type: PathType::HardLink,
+            prefix_placeholder: Some(PrefixPlaceholder {
+                file_mode: FileMode::Binary,
+                placeholder,
+                experimental_offsets: None,
+            }),
+            sha256: Some(
+                rattler_digest::compute_file_digest::<rattler_digest::Sha256>(
+                    package_dir.join("bin/main"),
+                )
+                .unwrap(),
+            ),
+            size_in_bytes: None,
+        };
+        let target_dir = Prefix::create(temp_dir.path().join("target")).unwrap();
+        fs::create_dir_all(target_dir.path().join("bin")).unwrap();
+        let linked = super::link_file(
+            &entry,
+            entry.relative_path.clone(),
+            &package_dir,
+            &target_dir,
+            target_dir.path().to_str().unwrap(),
+            false,
+            false,
+            true,
+            Subdir::OsxArm64,
+            super::AppleCodeSignBehavior::Fail,
+            filetime::FileTime::from_unix_time(2_000_000, 0),
+            ExternalSymlinkPolicy::Deny,
+        )
+        .unwrap()
+        .unwrap();
+
+        let destination = target_dir.path().join("bin/main");
+        assert_eq!(
+            Some(linked.sha256),
+            Some(
+                rattler_digest::compute_file_digest::<rattler_digest::Sha256>(&destination)
+                    .unwrap()
+            )
+        );
+        let verified = std::process::Command::new("/usr/bin/codesign")
+            .arg("--verify")
+            .arg(&destination)
+            .status()
+            .unwrap();
+        assert!(verified.success());
+        let status = std::process::Command::new(&destination).status().unwrap();
+        assert!(status.success(), "the patched executable failed: {status}");
     }
 
     /// Files without `prefix_placeholder` are reflinked/hardlinked/copied and

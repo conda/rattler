@@ -90,3 +90,7 @@ walkdir.workspace = true
 mockito = "=1.7.2"
 tempfile = { workspace = true }
 temp-env = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Inspect which physical blocks cloned files share (F_LOG2PHYS_EXT) in tests.
+libc = { workspace = true }
