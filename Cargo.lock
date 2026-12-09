@@ -5361,6 +5361,7 @@ dependencies = [
  "serde_json",
  "simple_spawn_blocking",
  "tar",
+ "temp-env",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
