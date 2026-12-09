@@ -13,23 +13,41 @@
 <a href=#11 id=11 data-nosnippet>11</a>    </span><span class="attr">#[serde(default, skip_serializing_if = <span class="string">"Vec::is_empty"</span>)]
 <a href=#12 id=12 data-nosnippet>12</a>    #[serde_as(<span class="kw">as </span>= <span class="string">"crate::utils::serde::Ordered&lt;_&gt;"</span>)]
 <a href=#13 id=13 data-nosnippet>13</a>    </span><span class="kw">pub </span>used_env_vars: Vec&lt;String&gt;,
-<a href=#14 id=14 data-nosnippet>14</a>}
-<a href=#15 id=15 data-nosnippet>15</a>
-<a href=#16 id=16 data-nosnippet>16</a><span class="kw">impl </span>From&lt;String&gt; <span class="kw">for </span>Channel {
-<a href=#17 id=17 data-nosnippet>17</a>    <span class="kw">fn </span>from(url: String) -&gt; <span class="self">Self </span>{
-<a href=#18 id=18 data-nosnippet>18</a>        <span class="self">Self </span>{
-<a href=#19 id=19 data-nosnippet>19</a>            url,
-<a href=#20 id=20 data-nosnippet>20</a>            used_env_vars: Vec::default(),
-<a href=#21 id=21 data-nosnippet>21</a>        }
-<a href=#22 id=22 data-nosnippet>22</a>    }
-<a href=#23 id=23 data-nosnippet>23</a>}
-<a href=#24 id=24 data-nosnippet>24</a>
-<a href=#25 id=25 data-nosnippet>25</a><span class="kw">impl </span>From&lt;<span class="kw-2">&amp;</span>str&gt; <span class="kw">for </span>Channel {
-<a href=#26 id=26 data-nosnippet>26</a>    <span class="kw">fn </span>from(url: <span class="kw-2">&amp;</span>str) -&gt; <span class="self">Self </span>{
-<a href=#27 id=27 data-nosnippet>27</a>        <span class="self">Self </span>{
-<a href=#28 id=28 data-nosnippet>28</a>            url: url.to_string(),
-<a href=#29 id=29 data-nosnippet>29</a>            used_env_vars: Vec::default(),
-<a href=#30 id=30 data-nosnippet>30</a>        }
-<a href=#31 id=31 data-nosnippet>31</a>    }
-<a href=#32 id=32 data-nosnippet>32</a>}
+<a href=#14 id=14 data-nosnippet>14</a>    <span class="doccomment">/// The name of the multichannel the channel was requested through, or
+<a href=#15 id=15 data-nosnippet>15</a>    /// `None` if it was requested on its own.
+<a href=#16 id=16 data-nosnippet>16</a>    ///
+<a href=#17 id=17 data-nosnippet>17</a>    /// The channels of a multichannel are listed next to each other, in
+<a href=#18 id=18 data-nosnippet>18</a>    /// order of preference, and share a single channel priority tier when
+<a href=#19 id=19 data-nosnippet>19</a>    /// solving.
+<a href=#20 id=20 data-nosnippet>20</a>    </span><span class="attr">#[serde(default, skip_serializing_if = <span class="string">"Option::is_none"</span>)]
+<a href=#21 id=21 data-nosnippet>21</a>    </span><span class="kw">pub </span>multichannel: <span class="prelude-ty">Option</span>&lt;String&gt;,
+<a href=#22 id=22 data-nosnippet>22</a>}
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a><span class="kw">impl </span>Channel {
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="doccomment">/// Marks this channel as a member of the multichannel called `name`.
+<a href=#26 id=26 data-nosnippet>26</a>    </span><span class="kw">pub fn </span>with_multichannel(<span class="kw-2">mut </span><span class="self">self</span>, name: <span class="kw">impl </span>Into&lt;String&gt;) -&gt; <span class="self">Self </span>{
+<a href=#27 id=27 data-nosnippet>27</a>        <span class="self">self</span>.multichannel = <span class="prelude-val">Some</span>(name.into());
+<a href=#28 id=28 data-nosnippet>28</a>        <span class="self">self
+<a href=#29 id=29 data-nosnippet>29</a>    </span>}
+<a href=#30 id=30 data-nosnippet>30</a>}
+<a href=#31 id=31 data-nosnippet>31</a>
+<a href=#32 id=32 data-nosnippet>32</a><span class="kw">impl </span>From&lt;String&gt; <span class="kw">for </span>Channel {
+<a href=#33 id=33 data-nosnippet>33</a>    <span class="kw">fn </span>from(url: String) -&gt; <span class="self">Self </span>{
+<a href=#34 id=34 data-nosnippet>34</a>        <span class="self">Self </span>{
+<a href=#35 id=35 data-nosnippet>35</a>            url,
+<a href=#36 id=36 data-nosnippet>36</a>            used_env_vars: Vec::default(),
+<a href=#37 id=37 data-nosnippet>37</a>            multichannel: <span class="prelude-val">None</span>,
+<a href=#38 id=38 data-nosnippet>38</a>        }
+<a href=#39 id=39 data-nosnippet>39</a>    }
+<a href=#40 id=40 data-nosnippet>40</a>}
+<a href=#41 id=41 data-nosnippet>41</a>
+<a href=#42 id=42 data-nosnippet>42</a><span class="kw">impl </span>From&lt;<span class="kw-2">&amp;</span>str&gt; <span class="kw">for </span>Channel {
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="kw">fn </span>from(url: <span class="kw-2">&amp;</span>str) -&gt; <span class="self">Self </span>{
+<a href=#44 id=44 data-nosnippet>44</a>        <span class="self">Self </span>{
+<a href=#45 id=45 data-nosnippet>45</a>            url: url.to_string(),
+<a href=#46 id=46 data-nosnippet>46</a>            used_env_vars: Vec::default(),
+<a href=#47 id=47 data-nosnippet>47</a>            multichannel: <span class="prelude-val">None</span>,
+<a href=#48 id=48 data-nosnippet>48</a>        }
+<a href=#49 id=49 data-nosnippet>49</a>    }
+<a href=#50 id=50 data-nosnippet>50</a>}
 </code></pre></div></section></main></body></html>
