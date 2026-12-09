@@ -4,7 +4,8 @@
 //! [`crate::challenge_middleware`] and [`check_trusted_publishing`] for
 //! uploads. The token exchange itself lives in [`crate::oidc_exchange`].
 
-use std::sync::{Arc, LazyLock};
+use crate::LazyClient;
+use std::sync::Arc;
 
 use reqwest_middleware::ClientWithMiddleware;
 use url::Url;
@@ -72,11 +73,8 @@ pub async fn check_trusted_publishing(
 #[derive(Debug, Clone)]
 pub struct TrustedPublishingFlow {
     options: OidcExchangeOptions,
-    client: Arc<LazyLock<ClientResult, ClientFactory>>,
+    client: LazyClient<AuthFlowError>,
 }
-
-type ClientResult = Result<ClientWithMiddleware, Arc<AuthFlowError>>;
-type ClientFactory = Box<dyn FnOnce() -> ClientResult + Send + Sync>;
 
 impl TrustedPublishingFlow {
     /// Create a flow with custom [`OidcExchangeOptions`]. A missing
@@ -89,29 +87,24 @@ impl TrustedPublishingFlow {
         }
         Self {
             options,
-            client: Arc::new(LazyLock::new(Box::new(move || Ok(client)))),
+            client: client.into(),
         }
     }
 
     /// Create a flow preconfigured for prefix.dev: audience `prefix.dev`,
     /// mint path `/api/oidc/mint_token`.
     pub fn for_prefix_dev(client: ClientWithMiddleware) -> Self {
-        Self::with_prefix_client_factory(move || Ok(client))
+        Self::with_prefix_client(client.into())
     }
 
-    fn with_prefix_client_factory(
-        factory: impl FnOnce() -> Result<ClientWithMiddleware, AuthFlowError> + Send + Sync + 'static,
-    ) -> Self {
+    fn with_prefix_client(client: LazyClient<AuthFlowError>) -> Self {
         let options = OidcExchangeOptions {
             audience: "prefix.dev".to_string(),
             exchange: ExchangeProtocol::PrefixMint {
                 path: DEFAULT_MINT_PATH.to_string(),
             },
         };
-        Self {
-            options,
-            client: Arc::new(LazyLock::new(Box::new(move || factory().map_err(Arc::new)))),
-        }
+        Self { options, client }
     }
 }
 
@@ -129,11 +122,7 @@ impl AuthFlow for TrustedPublishingFlow {
         {
             return Ok(None);
         }
-        let client = self
-            .client
-            .as_ref()
-            .as_ref()
-            .map_err(|err| AuthFlowError::new(err.clone()))?;
+        let client = self.client.try_client().map_err(AuthFlowError::new)?;
         get_token(client, url, &self.options)
             .await
             .map_err(AuthFlowError::new)
@@ -157,12 +146,8 @@ pub struct PrefixAuthAmbientFlow {
 impl PrefixAuthAmbientFlow {
     /// Create the middleware-free exchange transport on the first eligible
     /// challenge. Clones share the initialization result, including errors.
-    pub fn with_client_factory(
-        factory: impl FnOnce() -> Result<ClientWithMiddleware, AuthFlowError> + Send + Sync + 'static,
-    ) -> Self {
-        Self::wrapping(Arc::new(TrustedPublishingFlow::with_prefix_client_factory(
-            factory,
-        )))
+    pub fn with_lazy_client(client: LazyClient<AuthFlowError>) -> Self {
+        Self::wrapping(Arc::new(TrustedPublishingFlow::with_prefix_client(client)))
     }
 
     /// Create the flow with `client` used for the mint exchange. The client
@@ -183,12 +168,12 @@ impl Default for PrefixAuthAmbientFlow {
     /// The flow with a plain (middleware-free) HTTP client for the mint
     /// exchange.
     fn default() -> Self {
-        Self::with_client_factory(|| {
+        Self::with_lazy_client(LazyClient::new_fallible(|| {
             reqwest::Client::builder()
                 .build()
                 .map(ClientWithMiddleware::from)
                 .map_err(AuthFlowError::new)
-        })
+        }))
     }
 }
 
@@ -275,15 +260,17 @@ mod tests {
                 ("CIRCLECI", None),
             ],
             async {
-                let flow = TrustedPublishingFlow::with_prefix_client_factory(|| {
-                    let mut headers = reqwest::header::HeaderMap::new();
-                    headers.insert("x-test-transport", "injected".parse().unwrap());
-                    reqwest::Client::builder()
-                        .default_headers(headers)
-                        .build()
-                        .map(ClientWithMiddleware::from)
-                        .map_err(AuthFlowError::new)
-                });
+                let flow = TrustedPublishingFlow::with_prefix_client(
+                    crate::LazyClient::new_fallible(|| {
+                        let mut headers = reqwest::header::HeaderMap::new();
+                        headers.insert("x-test-transport", "injected".parse().unwrap());
+                        reqwest::Client::builder()
+                            .default_headers(headers)
+                            .build()
+                            .map(ClientWithMiddleware::from)
+                            .map_err(AuthFlowError::new)
+                    }),
+                );
                 let url = server_url.join("/channel/repodata.json").unwrap();
                 for flow in [flow.clone(), flow] {
                     let token = flow.acquire_token(&url, &bearer_challenge()).await.unwrap();
@@ -452,10 +439,11 @@ mod tests {
     async fn ambient_transport_is_only_initialized_for_an_eligible_challenge() {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
-        let flow = PrefixAuthAmbientFlow::with_client_factory(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-            Err(AuthFlowError::new("could not initialize transport"))
-        });
+        let flow =
+            PrefixAuthAmbientFlow::with_lazy_client(crate::LazyClient::new_fallible(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(AuthFlowError::new("could not initialize transport"))
+            }));
         let prefix = Url::parse("https://prefix.dev").unwrap();
         let other = Url::parse("https://example.org").unwrap();
         assert!(
