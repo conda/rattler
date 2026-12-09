@@ -1,6 +1,6 @@
 //! Command line options shared by every command that resolves an environment.
 
-use std::{collections::HashSet, fmt, str::FromStr, time::Duration};
+use std::{collections::HashSet, str::FromStr, time::Duration};
 
 use clap::ValueEnum;
 use miette::IntoDiagnostic;
@@ -9,13 +9,13 @@ use rattler_conda_types::{
     RepoDataRecord, SolverResult, Subdir, Version, package::BuildString,
 };
 use rattler_config::{ConfigBase, NoExtension};
-use rattler_repodata_gateway::{MultiSource, RepoData, Source};
+use rattler_repodata_gateway::{RepoData, Source};
 use rattler_solve::{
     ChannelRepoData, IntoRepoData, SolveError, SolverImpl, SolverTask, libsolv_c, resolvo,
 };
 use rattler_virtual_packages::{VirtualPackageOverrides, VirtualPackages};
 
-use crate::commands::gateway::resolve_channels;
+use crate::commands::gateway::{resolve_channels_or_multi_channels, resolve_cli_channel};
 use crate::exclude_newer::{ExcludeNewer, NamedCutoff};
 
 /// Options that configure how an environment is solved.
@@ -28,11 +28,12 @@ pub struct SolverArgs {
     ///
     /// A value of the form `NAME=CHANNEL,CHANNEL,...` searches the
     /// multichannel NAME instead, whose channels share a single channel
-    /// priority tier.
+    /// priority tier. The name of a multichannel from the `multichannels`
+    /// table of the configuration, e.g. `defaults`, does the same.
     ///
     /// Example: `-c conda-forge -c defaults=https://repo.anaconda.com/pkgs/main,https://repo.anaconda.com/pkgs/r`
     #[clap(short, long = "channel")]
-    channels: Vec<ChannelArg>,
+    channels: Vec<String>,
 
     /// Additional constraint that the solution must satisfy.
     ///
@@ -86,7 +87,8 @@ pub struct SolverArgs {
 
     /// Override the cutoff for a channel, as `CHANNEL=CUTOFF`.
     /// The cutoff accepts the same timestamp, date, and duration formats as
-    /// `--exclude-newer`.
+    /// `--exclude-newer`. If CHANNEL is the name of a multichannel, the
+    /// cutoff applies to each of its channels.
     /// May be specified multiple times.
     #[clap(
         long = "channel-cutoff",
@@ -110,54 +112,6 @@ pub struct SolverArgs {
     /// Policy for selecting package timestamps when using `--exclude-newer`.
     #[clap(long, default_value = "require-timestamp")]
     timestamp_policy: TimestampPolicy,
-}
-
-/// A `--channel` value: a single channel, or a multichannel given as
-/// `NAME=CHANNEL,CHANNEL,...`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ChannelArg {
-    /// A channel name, URL or path.
-    Channel(String),
-    /// A multichannel called `name` that consists of `channels`.
-    MultiChannel { name: String, channels: Vec<String> },
-}
-
-#[derive(Debug)]
-pub struct ParseMultiChannelArgError;
-
-impl fmt::Display for ParseMultiChannelArgError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "expected NAME=CHANNEL,CHANNEL,... (for example, defaults=pkgs/main,pkgs/r)"
-        )
-    }
-}
-
-impl std::error::Error for ParseMultiChannelArgError {}
-
-impl FromStr for ChannelArg {
-    type Err = ParseMultiChannelArgError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Only a plain name before the `=` makes a multichannel: URLs and
-        // Windows paths contain a `:` and other paths a separator, so a
-        // channel that happens to contain a `=` stays a channel.
-        let Some((name, channels)) = s
-            .split_once('=')
-            .filter(|(name, _)| !name.is_empty() && !name.contains(['/', '\\', ':']))
-        else {
-            return Ok(Self::Channel(s.to_string()));
-        };
-        let channels: Vec<String> = channels.split(',').map(str::to_string).collect();
-        if channels.iter().any(String::is_empty) {
-            return Err(ParseMultiChannelArgError);
-        }
-        Ok(Self::MultiChannel {
-            name: name.to_string(),
-            channels,
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -266,41 +220,27 @@ impl SolverArgs {
     }
 
     /// The channels to solve from, in the order they were given, or the
-    /// configured channels if none were given, see [`resolve_channels`].
+    /// configured channels if none were given, see [`resolve_channels_or_multi_channels`].
     pub fn channels(
         &self,
         config: &ConfigBase<NoExtension>,
         channel_config: &ChannelConfig,
     ) -> miette::Result<Vec<Source>> {
-        if self.channels.is_empty() {
-            return Ok(resolve_channels(None, config, channel_config)?
-                .into_iter()
-                .map(Source::from)
-                .collect());
-        }
+        let cli_channels = (!self.channels.is_empty()).then_some(self.channels.as_slice());
+        let channels = resolve_channels_or_multi_channels(cli_channels, config, channel_config)?;
 
         let mut names = HashSet::new();
-        self.channels
-            .iter()
-            .map(|channel| match channel {
-                ChannelArg::Channel(channel) => Channel::from_str(channel, channel_config)
-                    .map(Source::from)
-                    .into_diagnostic(),
-                ChannelArg::MultiChannel { name, channels } => {
-                    if !names.insert(name.as_str()) {
-                        return Err(miette::miette!(
-                            "multichannel '{name}' is given more than once"
-                        ));
-                    }
-                    let channels = channels
-                        .iter()
-                        .map(|channel| Channel::from_str(channel, channel_config).map(Source::from))
-                        .collect::<Result<_, _>>()
-                        .into_diagnostic()?;
-                    MultiSource::new(name.as_str(), channels)
-                        .map(Source::from)
-                        .into_diagnostic()
+        channels
+            .into_iter()
+            .map(|channel| {
+                if let Some(name) = channel.multi_channel_name()
+                    && !names.insert(name.to_string())
+                {
+                    return Err(miette::miette!(
+                        "multichannel '{name}' is given more than once"
+                    ));
                 }
+                Source::try_from(channel).into_diagnostic()
             })
             .collect()
     }
@@ -369,27 +309,48 @@ impl SolverArgs {
 
     pub fn exclude_newer(
         &self,
+        config: &ConfigBase<NoExtension>,
         channel_config: &ChannelConfig,
     ) -> miette::Result<Option<rattler_solve::ExcludeNewer>> {
         let Some(cutoff) = self.exclude_newer else {
             return Ok(None);
         };
 
+        // The multichannels that are solved from, so that a cutoff for the
+        // name of an inline multichannel (`-c NAME=...`) applies to it.
+        let inline_multi_channels = if self.channel_cutoffs.is_empty() {
+            Vec::new()
+        } else {
+            let cli_channels = (!self.channels.is_empty()).then_some(self.channels.as_slice());
+            resolve_channels_or_multi_channels(cli_channels, config, channel_config)?
+        };
+
         let now = jiff::Timestamp::now();
         let mut exclude_newer = cutoff.into_solver(now);
         let mut channels = HashSet::new();
         for override_ in &self.channel_cutoffs {
-            let channel = Channel::from_str(&override_.name, channel_config).into_diagnostic()?;
-            let channel = channel.canonical_name();
-            if !channels.insert(channel.clone()) {
-                return Err(miette::miette!(
-                    "duplicate cutoff for channel '{}'",
-                    override_.name
-                ));
+            // A multichannel name applies the cutoff to each of its channels.
+            let targets: Vec<Channel> = match inline_multi_channels
+                .iter()
+                .find(|channel| channel.multi_channel_name() == Some(override_.name.as_str()))
+            {
+                Some(multi_channel) => multi_channel.channels().to_vec(),
+                None => resolve_cli_channel(&override_.name, config)?
+                    .channels()
+                    .to_vec(),
+            };
+            for channel in targets {
+                let channel = channel.canonical_name();
+                if !channels.insert(channel.clone()) {
+                    return Err(miette::miette!(
+                        "duplicate cutoff for channel '{channel}' (from '{}')",
+                        override_.name
+                    ));
+                }
+                exclude_newer = override_
+                    .cutoff
+                    .apply_to_channel(exclude_newer, channel, now);
             }
-            exclude_newer = override_
-                .cutoff
-                .apply_to_channel(exclude_newer, channel, now);
         }
 
         for spec in &self.exclude_newer_exemptions {
