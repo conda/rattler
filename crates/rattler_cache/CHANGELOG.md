@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.8](https://github.com/conda/rattler/compare/rattler_cache-v0.12.7...rattler_cache-v0.12.8) - 2026-12-10
+
+### Added
+
+- *(config)* configure package cache layers ([#3219](https://github.com/conda/rattler/pull/3219))
+
 ## [0.12.7](https://github.com/conda/rattler/compare/rattler_cache-v0.12.6...rattler_cache-v0.12.7) - 2026-12-10
 
 ### Fixed
