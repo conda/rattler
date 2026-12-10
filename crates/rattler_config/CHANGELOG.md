@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0](https://github.com/conda/rattler/compare/rattler_config-v0.14.0...rattler_config-v0.15.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
 ## [0.14.0](https://github.com/conda/rattler/compare/rattler_config-v0.13.0...rattler_config-v0.14.0) - 2026-12-03
 
 ### Other

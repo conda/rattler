@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0](https://github.com/conda/rattler/compare/rattler_lock-v0.34.17...rattler_lock-v0.35.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+### Other
+
+- replace serde_yaml with yaml-serde ([#3147](https://github.com/conda/rattler/pull/3147))
+
 ## [0.34.17](https://github.com/conda/rattler/compare/rattler_lock-v0.34.16...rattler_lock-v0.34.17) - 2026-12-03
 
 ### Other

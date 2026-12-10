@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2](https://github.com/conda/rattler/compare/rattler_upload-v0.17.1...rattler_upload-v0.17.2) - 2026-12-10
+
+### Other
+
+- replace serde_yaml with yaml-serde ([#3147](https://github.com/conda/rattler/pull/3147))
+
 ## [0.17.1](https://github.com/conda/rattler/compare/rattler_upload-v0.17.0...rattler_upload-v0.17.1) - 2026-12-03
 
 ### Other
