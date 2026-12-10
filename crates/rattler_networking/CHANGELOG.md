@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.13](https://github.com/conda/rattler/compare/rattler_networking-v0.34.12...rattler_networking-v0.34.13) - 2026-12-10
+
+### Fixed
+
+- Defer trusted publishing client creation ([#3322](https://github.com/conda/rattler/pull/3322))
+
 ## [0.34.12](https://github.com/conda/rattler/compare/rattler_networking-v0.34.11...rattler_networking-v0.34.12) - 2026-12-10
 
 ### Fixed

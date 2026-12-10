@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_cache"
-version = "0.12.7"
+version = "0.12.8"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -2201,7 +2201,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_config"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "dirs",
  "fs-err",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_networking"
-version = "0.34.12"
+version = "0.34.13"
 dependencies = [
  "ambient-id",
  "astral-reqwest-middleware",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_package_streaming"
-version = "0.29.1"
+version = "0.29.2"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-tokio-tar",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_repodata_gateway"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "ahash",
  "anyhow",
