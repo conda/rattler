@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [15.0.0](https://github.com/conda/rattler/compare/rattler_solve-v14.0.0...rattler_solve-v15.0.0) - 2026-12-10
+
+### Added
+
+- *(solve)* clearer conflict reports with build strings and version ranges ([#3265](https://github.com/conda/rattler/pull/3265))
+
+### Fixed
+
+- *(rattler_solve)* bind channel-qualified depends to their channel ([#3324](https://github.com/conda/rattler/pull/3324))
+- *(conda_version)* [**breaking**] disallow `-` in versions ([#3261](https://github.com/conda/rattler/pull/3261))
+
 ## [14.0.0](https://github.com/conda/rattler/compare/rattler_solve-v13.0.2...rattler_solve-v14.0.0) - 2026-12-03
 
 ### Other

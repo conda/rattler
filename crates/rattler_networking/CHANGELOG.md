@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.12](https://github.com/conda/rattler/compare/rattler_networking-v0.34.11...rattler_networking-v0.34.12) - 2026-12-10
+
+### Fixed
+
+- *(networking)* preserve explicit ports in OCI registry URLs ([#3337](https://github.com/conda/rattler/pull/3337))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
 ## [0.34.11](https://github.com/conda/rattler/compare/rattler_networking-v0.34.10...rattler_networking-v0.34.11) - 2026-12-03
 
 ### Other

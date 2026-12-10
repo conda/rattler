@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.7...rattler_repodata_gateway-v0.39.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+### Fixed
+
+- *(rattler_solve)* bind channel-qualified depends to their channel ([#3324](https://github.com/conda/rattler/pull/3324))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
 ## [0.38.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.6...rattler_repodata_gateway-v0.38.7) - 2026-12-03
 
 ### Other

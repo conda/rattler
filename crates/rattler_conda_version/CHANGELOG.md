@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/conda/rattler/compare/rattler_conda_version-v0.2.2...rattler_conda_version-v0.3.0) - 2026-12-10
+
+### Fixed
+
+- *(conda_version)* [**breaking**] disallow `-` in versions ([#3261](https://github.com/conda/rattler/pull/3261))
+
 ## [0.2.2](https://github.com/conda/rattler/compare/rattler_conda_version-v0.2.1...rattler_conda_version-v0.2.2) - 2026-12-02
 
 ### Other
