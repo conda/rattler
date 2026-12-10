@@ -4050,7 +4050,7 @@ dependencies = [
 
 [[package]]
 name = "rattler"
-version = "0.55.11"
+version = "0.55.12"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -4108,7 +4108,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_cache"
-version = "0.12.6"
+version = "0.12.7"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -4139,7 +4139,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_types"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "ahash",
  "core-foundation",
@@ -4179,7 +4179,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_version"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "itertools 0.15.0",
  "nom",
@@ -4190,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_config"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "dirs",
  "fs-err",
@@ -4232,7 +4232,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_environment_digest"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "hex",
  "rattler_conda_types",
@@ -4241,7 +4241,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.12"
+version = "0.34.13"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4279,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_lock"
-version = "0.34.17"
+version = "0.35.0"
 dependencies = [
  "ahash",
  "file_url",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_menuinst"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "configparser",
  "dirs",
@@ -4343,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_networking"
-version = "0.34.11"
+version = "0.34.12"
 dependencies = [
  "ambient-id",
  "apple-native-keyring-store",
@@ -4382,7 +4382,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_package_streaming"
-version = "0.29.0"
+version = "0.29.1"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-tokio-tar",
@@ -4453,7 +4453,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_repodata_gateway"
-version = "0.38.7"
+version = "0.39.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4519,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_s3"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -4538,7 +4538,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_shell"
-version = "0.29.13"
+version = "0.29.14"
 dependencies = [
  "anyhow",
  "enum_dispatch",
@@ -4559,7 +4559,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_sigstore"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "astral-reqwest-middleware",
  "futures",
@@ -4581,7 +4581,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_solve"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "futures",
  "hex",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_package_detectors"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_packages"
-version = "8.1.10"
+version = "8.1.11"
 dependencies = [
  "archspec",
  "libloading",
