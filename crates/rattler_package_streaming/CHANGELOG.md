@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.0...rattler_package_streaming-v0.29.1) - 2026-12-10
+
+### Fixed
+
+- only retry transient I/O errors in should_retry() ([#2317](https://github.com/conda/rattler/pull/2317))
+
 ## [0.29.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.7...rattler_package_streaming-v0.29.0) - 2026-12-03
 
 ### Other

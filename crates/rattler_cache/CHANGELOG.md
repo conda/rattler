@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.7](https://github.com/conda/rattler/compare/rattler_cache-v0.12.6...rattler_cache-v0.12.7) - 2026-12-10
+
+### Fixed
+
+- Ignore an empty RATTLER_CACHE_DIR ([#3326](https://github.com/conda/rattler/pull/3326))
+- only retry transient I/O errors in should_retry() ([#2317](https://github.com/conda/rattler/pull/2317))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
 ## [0.12.6](https://github.com/conda/rattler/compare/rattler_cache-v0.12.5...rattler_cache-v0.12.6) - 2026-12-03
 
 ### Other

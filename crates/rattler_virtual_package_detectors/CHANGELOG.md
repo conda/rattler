@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.12](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.3.11...rattler_virtual_package_detectors-v0.3.12) - 2026-12-10
+
+### Fixed
+
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
 ## [0.3.11](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.3.10...rattler_virtual_package_detectors-v0.3.11) - 2026-12-03
 
 ### Other

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.59.1...rattler_conda_types-v0.60.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+### Fixed
+
+- remove patched-out packages from repodata package maps ([#3327](https://github.com/conda/rattler/pull/3327))
+- *(rattler_solve)* bind channel-qualified depends to their channel ([#3324](https://github.com/conda/rattler/pull/3324))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
+### Other
+
+- replace serde_yaml with yaml-serde ([#3147](https://github.com/conda/rattler/pull/3147))
+
 ## [0.59.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.59.0...rattler_conda_types-v0.59.1) - 2026-12-03
 
 ### Other
