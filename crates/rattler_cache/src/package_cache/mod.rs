@@ -40,6 +40,8 @@ use crate::validation::{ValidationMode, validate_package_directory_lazily};
 
 mod cache_key;
 mod cache_lock;
+#[cfg(feature = "rattler_config")]
+mod config;
 mod reporter;
 
 #[derive(Clone)]
@@ -77,6 +79,7 @@ pub struct PackageCacheLayer {
     packages: Arc<DashMap<BucketKey, Arc<tokio::sync::Mutex<Entry>>>>,
     validation_mode: ValidationMode,
     filter: PackageCacheLayerFilter,
+    writable: Option<bool>,
 }
 
 /// Controls which packages may be read from or written to a package-cache layer.
@@ -280,6 +283,14 @@ pub enum PackageCacheError {
     #[error("no eligible writable layers to cache package to")]
     NoWritableLayers,
 
+    /// Every attempted destination refused writes, in configuration order.
+    #[error("no cache layer accepted the write:\n  {}", .0.iter().format("\n  "))]
+    WritesDenied(Vec<LayerWriteError>),
+
+    /// A selected layer failed without permitting fallback.
+    #[error(transparent)]
+    WriteFailed(#[from] LayerWriteError),
+
     /// Wheel conversion requires a package record to generate conda metadata.
     #[error("a package record is required to cache the wheel at {0}")]
     WheelRequiresRecord(PathBuf),
@@ -305,6 +316,10 @@ pub enum PackageCacheLayerError {
     #[error("{0}")]
     LockError(String, #[source] std::io::Error),
 
+    /// A filesystem operation that writes to the destination layer failed.
+    #[error("{0}: {1}")]
+    DestinationWrite(String, #[source] std::io::Error),
+
     /// The operation was cancelled
     #[error("the operation was cancelled")]
     Cancelled,
@@ -319,6 +334,51 @@ pub enum PackageCacheLayerError {
     /// The cache key contains metadata that could lead to path traversal.
     #[error(transparent)]
     UnsafeCacheKey(#[from] rattler_conda_types::utils::InvalidPathComponentError),
+}
+
+/// The cache layer and the operation that failed there.
+#[derive(Debug, thiserror::Error)]
+#[error("{}: {source}", path.display())]
+pub struct LayerWriteError {
+    path: PathBuf,
+    source: PackageCacheLayerError,
+}
+
+#[derive(Default)]
+struct WriteAttempts(Vec<LayerWriteError>);
+
+impl WriteAttempts {
+    fn failed(
+        &mut self,
+        layer: &PackageCacheLayer,
+        error: PackageCacheLayerError,
+    ) -> Result<(), PackageCacheError> {
+        let denied = matches!(&error, PackageCacheLayerError::DestinationWrite(_, e)
+            if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem));
+        if layer.writable.is_none()
+            && !matches!(error, PackageCacheLayerError::DestinationWrite(..))
+        {
+            return Err(error.into());
+        }
+        let failure = LayerWriteError {
+            path: layer.path.clone(),
+            source: error,
+        };
+        if layer.writable.is_none() && denied {
+            self.0.push(failure);
+            Ok(())
+        } else {
+            Err(failure.into())
+        }
+    }
+
+    fn exhausted(self) -> PackageCacheError {
+        if self.0.is_empty() {
+            PackageCacheError::NoWritableLayers
+        } else {
+            PackageCacheError::WritesDenied(self.0)
+        }
+    }
 }
 
 impl From<Cancelled> for PackageCacheError {
@@ -364,7 +424,14 @@ impl PackageCacheLayer {
             packages: Arc::new(DashMap::default()),
             validation_mode: ValidationMode::default(),
             filter: PackageCacheLayerFilter::default(),
+            writable: None,
         }
+    }
+
+    /// Sets the write policy: detect (`None`), required, or forbidden.
+    pub fn with_writable(mut self, writable: Option<bool>) -> Self {
+        self.writable = writable;
+        self
     }
 
     /// Sets the validation mode used by this layer.
@@ -410,29 +477,16 @@ impl PackageCacheLayer {
         self.filter.accepts(cache_key)
     }
 
-    /// Determine if the layer is read-only in the filesystem
+    /// Determine if the layer is read-only, either because it was marked
+    /// read-only with [`Self::with_writable`] or because the filesystem does
+    /// not permit writing to it.
     pub fn is_readonly(&self) -> bool {
-        self.path
-            .metadata()
-            .is_ok_and(|m| m.permissions().readonly())
+        self.writable == Some(false)
+            || self
+                .path
+                .metadata()
+                .is_ok_and(|m| m.permissions().readonly())
             || is_mounted_readonly(&self.path)
-    }
-
-    /// A writable layer may still contain a read-only wheel namespace.
-    fn is_readonly_for(&self, key: &CacheKey) -> bool {
-        if self.is_readonly() {
-            return true;
-        }
-        match key.namespace {
-            cache_key::CacheNamespace::Conda => false,
-            cache_key::CacheNamespace::Wheel(_) => {
-                let namespace = self.path.join(key.namespace.directory());
-                namespace
-                    .metadata()
-                    .is_ok_and(|m| m.permissions().readonly())
-                    || is_mounted_readonly(&namespace)
-            }
-        }
     }
 
     /// Validate the packages.
@@ -480,6 +534,10 @@ impl PackageCacheLayer {
     ///
     /// `fetch` returns the sha256 of the archive it extracted, which is
     /// recorded for the entry, or `None` if it does not know it.
+    ///
+    /// A layer explicitly marked read-only only validates existing entries;
+    /// missing or invalid entries return [`PackageCacheLayerError::InvalidPackage`]
+    /// without calling `fetch` or writing metadata.
     pub async fn validate_or_fetch<F, Fut, E>(
         &self,
         fetch: F,
@@ -487,7 +545,7 @@ impl PackageCacheLayer {
         reporter: Option<Arc<dyn CacheReporter>>,
     ) -> Result<CacheMetadata, PackageCacheLayerError>
     where
-        F: (Fn(PathBuf) -> Fut) + Send + 'static,
+        F: FnOnce(PathBuf) -> Fut + Send,
         Fut: Future<Output = Result<Option<Sha256Hash>, E>> + Send + 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
@@ -504,7 +562,7 @@ impl PackageCacheLayer {
             cache_path,
             cache_entry.last_revision,
             cache_key.sha256.as_ref(),
-            Some(fetch),
+            (self.writable != Some(false)).then_some(fetch),
             reporter,
             self.validation_mode,
         )
@@ -570,15 +628,13 @@ impl PackageCache {
     /// This is particularly useful when installing many packages at once,
     /// as it significantly reduces the number of file locking syscalls.
     pub async fn acquire_global_lock(&self) -> Result<CacheGlobalLock, PackageCacheError> {
-        // Use the first writable layer's path for the global cache lock
+        // All packages share one lock regardless of their destination layer.
         let (_, writable_layers) = self.split_layers();
         let cache_layer = writable_layers
             .first()
             .ok_or(PackageCacheError::NoWritableLayers)?;
 
         let lock_file_path = cache_layer.path.join(".cache.lock");
-
-        // Ensure the directory exists
         tokio_fs::create_dir_all(&cache_layer.path)
             .await
             .map_err(|e| {
@@ -750,7 +806,7 @@ impl PackageCache {
     pub async fn get_or_fetch<F, Fut, E>(
         &self,
         pkg: impl Into<CacheKey>,
-        fetch: F,
+        mut fetch: F,
         reporter: Option<Arc<dyn CacheReporter>>,
     ) -> Result<CacheMetadata, PackageCacheError>
     where
@@ -795,23 +851,24 @@ impl PackageCache {
             }
         }
 
-        // No matches in eligible layers: write to the first eligible,
-        // writable layer.
-        tracing::debug!("no matches in eligible layers; writing to first eligible writable layer");
-        if let Some(layer) = self
+        tracing::debug!("cache miss; trying eligible layers in order");
+        let mut attempts = WriteAttempts::default();
+        for layer in self
             .inner
             .layers
             .iter()
-            .filter(|layer| layer.accepts(&cache_key))
-            .find(|layer| !layer.is_readonly_for(&cache_key))
+            .filter(|layer| layer.accepts(&cache_key) && layer.writable != Some(false))
         {
-            return match layer.validate_or_fetch(fetch, &cache_key, reporter).await {
-                Ok(cache_metadata) => Ok(cache_metadata),
-                Err(e) => Err(e.into()),
-            };
+            match layer
+                .validate_or_fetch(&mut fetch, &cache_key, reporter.clone())
+                .await
+            {
+                Ok(cache_metadata) => return Ok(cache_metadata),
+                Err(e) => attempts.failed(layer, e)?,
+            }
         }
 
-        Err(PackageCacheError::NoWritableLayers)
+        Err(attempts.exhausted())
     }
 
     /// Returns the directory that contains the specified package.
@@ -1246,7 +1303,7 @@ async fn validate_package_common<F, Fut, E>(
     validation_mode: ValidationMode,
 ) -> Result<CacheMetadata, PackageCacheLayerError>
 where
-    F: Fn(PathBuf) -> Fut + Send,
+    F: FnOnce(PathBuf) -> Fut + Send,
     Fut: Future<Output = Result<Option<Sha256Hash>, E>> + 'static,
     E: Error + Send + Sync + 'static,
 {
@@ -1257,7 +1314,7 @@ where
         if let Some(root_dir) = lock_file_path.parent() {
             tokio_fs::create_dir_all(root_dir)
                 .map_err(|e| {
-                    PackageCacheLayerError::LockError(
+                    PackageCacheLayerError::DestinationWrite(
                         format!("failed to create cache directory: '{}'", root_dir.display()),
                         e,
                     )
@@ -1346,7 +1403,7 @@ where
     // If the cache is stale, we need to fetch the package again.
     // Since we hold the global cache lock, we can safely update the metadata
     // and fetch the package without worrying about concurrent modifications.
-    if let Some(ref fetch_fn) = fetch {
+    if let Some(fetch_fn) = fetch {
         // Bump the revision and forget the old hash until the new package is
         // in place, so an interrupted fetch never leaves a hash behind that
         // vouches for content it did not produce.
@@ -1372,45 +1429,45 @@ where
             .prefix(&format!(".{prefix}"))
             .tempdir_in(parent_dir)
             .map_err(|e| {
-                PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(format!(
-                    "failed to create temp directory in '{}': {}",
-                    parent_dir.display(),
-                    e
-                ))))
+                PackageCacheLayerError::DestinationWrite(
+                    format!(
+                        "failed to create temp directory in '{}'",
+                        parent_dir.display()
+                    ),
+                    e,
+                )
             })?;
 
-        // Fetch/extract the package to the temporary directory.
-        let fetch_result = fetch_fn(temp_dir.path().to_path_buf()).await;
-
-        // Handle fetch result
-        match fetch_result {
+        match fetch_fn(temp_dir.path().to_path_buf()).await {
             Ok(fetched_sha) => {
-                // Take ownership of the temp directory path so it won't be auto-deleted
-                let temp_path = temp_dir.keep();
-
                 // Remove any existing (potentially corrupted) directory at the final path
                 if path.is_dir() {
                     tokio_fs::remove_dir_all(&path).await.map_err(|e| {
-                        PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(
+                        PackageCacheLayerError::DestinationWrite(
                             format!(
-                                "failed to remove existing cache directory '{}': {}",
-                                path.display(),
-                                e
+                                "failed to remove existing cache directory '{}'",
+                                path.display()
                             ),
-                        )))
+                            e,
+                        )
                     })?;
                 }
 
                 // Atomically rename the temp directory into the cache;
                 // see `rename_with_retry` for the Windows retry rationale.
-                rename_with_retry(&temp_path, &path).await.map_err(|e| {
-                    PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(format!(
-                        "failed to rename temp directory '{}' to '{}': {}",
-                        temp_path.display(),
-                        path.display(),
-                        e
-                    ))))
-                })?;
+                rename_with_retry(temp_dir.path(), &path)
+                    .await
+                    .map_err(|e| {
+                        PackageCacheLayerError::DestinationWrite(
+                            format!(
+                                "failed to rename temp directory '{}' to '{}'",
+                                temp_dir.path().display(),
+                                path.display()
+                            ),
+                            e,
+                        )
+                    })?;
+                let _ = temp_dir.keep();
 
                 // Record the hash of what was actually fetched, not the one
                 // that was asked for. Bump the revision again: anyone who
@@ -2313,6 +2370,204 @@ mod test {
             .await
             .unwrap();
         assert!(metadata.path().starts_with(first.path()));
+    }
+
+    #[tokio::test]
+    async fn test_layer_marked_read_only_is_read_but_never_written() {
+        let shared = tempdir().unwrap();
+        let local = tempdir().unwrap();
+        let cached = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let missing = get_test_data_dir().join("clobber/clobber-pypy-0.1.0-h4616a5c_0.conda");
+        PackageCache::new(shared.path())
+            .get_or_fetch_from_path(&cached, None, None)
+            .await
+            .unwrap();
+
+        // `shared` is writable on disk; only the flag keeps writes out of it.
+        let cache = PackageCache::from_layers(
+            [
+                PackageCacheLayer::new(shared.path()).with_writable(Some(false)),
+                PackageCacheLayer::new(local.path()),
+            ],
+            false,
+        );
+
+        let hit = cache
+            .get_or_fetch_from_path(&cached, None, None)
+            .await
+            .unwrap();
+        assert!(hit.path().starts_with(shared.path()));
+
+        let miss = cache
+            .get_or_fetch_from_path(&missing, None, None)
+            .await
+            .unwrap();
+        assert!(miss.path().starts_with(local.path()));
+        assert!(
+            !shared
+                .path()
+                .join(miss.path().file_name().unwrap())
+                .exists()
+        );
+        let _lock = cache.acquire_global_lock().await.unwrap();
+        assert!(local.path().join(".cache.lock").exists());
+        assert!(!shared.path().join(".cache.lock").exists());
+    }
+
+    #[tokio::test]
+    async fn test_read_only_layer_direct_validation_never_writes() {
+        let shared = tempdir().unwrap();
+        let source = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let key: CacheKey = CondaArchiveIdentifier::try_from_path(&source)
+            .unwrap()
+            .into();
+        let populated = PackageCache::new(shared.path())
+            .get_or_fetch_from_path(&source, None, None)
+            .await
+            .unwrap();
+        let metadata = cache_lock::metadata_path(populated.path());
+        std::fs::remove_file(&metadata).unwrap();
+        let layer = PackageCacheLayer::new(shared.path()).with_writable(Some(false));
+        let fetch = |_| async {
+            Err::<Option<rattler_digest::Sha256Hash>, _>(std::io::Error::other(
+                "read-only fetch must not run",
+            ))
+        };
+
+        let hit = layer.validate_or_fetch(fetch, &key, None).await.unwrap();
+        assert_eq!(hit.path(), populated.path());
+        assert!(!metadata.exists());
+
+        let index = populated.path().join("info/index.json");
+        std::fs::write(&index, b"invalid").unwrap();
+        assert_matches!(
+            layer.validate_or_fetch(fetch, &key, None).await,
+            Err(PackageCacheLayerError::InvalidPackage)
+        );
+        assert_eq!(std::fs::read(&index).unwrap(), b"invalid");
+        assert!(!metadata.exists());
+
+        let absent = shared.path().join("absent");
+        let layer = PackageCacheLayer::new(&absent).with_writable(Some(false));
+        assert_matches!(
+            layer.validate_or_fetch(fetch, &key, None).await,
+            Err(PackageCacheLayerError::InvalidPackage)
+        );
+        assert!(!absent.exists());
+    }
+
+    #[tokio::test]
+    async fn required_layer_is_only_touched_on_a_miss() {
+        let root = tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let package = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        PackageCache::new(&second)
+            .get_or_fetch_from_path(&package, None, None)
+            .await
+            .unwrap();
+        let cache = PackageCache::from_layers(
+            [
+                PackageCacheLayer::new(&first).with_writable(Some(true)),
+                PackageCacheLayer::new(&second),
+            ],
+            false,
+        );
+        assert!(
+            cache
+                .get_or_fetch_from_path(&package, None, None)
+                .await
+                .unwrap()
+                .path()
+                .starts_with(second)
+        );
+        assert!(!first.exists());
+        let missing = get_test_data_dir().join("clobber/clobber-pypy-0.1.0-h4616a5c_0.conda");
+        assert!(
+            cache
+                .get_or_fetch_from_path(&missing, None, None)
+                .await
+                .unwrap()
+                .path()
+                .starts_with(first)
+        );
+    }
+
+    #[test]
+    fn only_detect_retries_destination_write_denials() {
+        use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem, StorageFull};
+        let detect = PackageCacheLayer::new("one");
+        let required = detect.clone().with_writable(Some(true));
+        let destination = |kind: std::io::ErrorKind| {
+            PackageCacheLayerError::DestinationWrite("creating metadata".to_owned(), kind.into())
+        };
+        let mut attempts = super::WriteAttempts::default();
+        for (path, kind) in [("one", PermissionDenied), ("two", ReadOnlyFilesystem)] {
+            attempts
+                .failed(&PackageCacheLayer::new(path), destination(kind))
+                .unwrap();
+            let err = attempts.failed(&required, destination(kind)).unwrap_err();
+            assert_matches!(err, PackageCacheError::WriteFailed(_));
+            assert!(err.to_string().contains("one: creating metadata"));
+        }
+        let message = attempts.exhausted().to_string();
+        let mut lines = message.lines().skip(1);
+        for (path, kind) in [("one", PermissionDenied), ("two", ReadOnlyFilesystem)] {
+            let line = lines.next().unwrap();
+            assert!(line.contains(path) && line.contains(&std::io::Error::from(kind).to_string()));
+        }
+        let mut attempts = super::WriteAttempts::default();
+        assert!(attempts.failed(&detect, destination(StorageFull)).is_err());
+        let fetch_error =
+            PackageCacheLayerError::FetchError(Arc::new(std::io::Error::from(PermissionDenied)));
+        assert_matches!(
+            attempts.failed(&detect, fetch_error),
+            Err(PackageCacheError::LayerError(_))
+        );
+    }
+
+    #[tokio::test]
+    async fn denied_wheel_metadata_respects_layer_policy() {
+        let root = tempdir().unwrap();
+        let team = root.path().join("team");
+        let local = root.path().join("local");
+        let archive = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let key = CacheKey::from(CondaArchiveIdentifier::try_from_path(&archive).unwrap())
+            .with_wheel_namespace();
+        let metadata = cache_lock::metadata_path(&team.join(key.relative_path().unwrap()));
+        std::fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&metadata).unwrap();
+        let original = file.metadata().unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        file.set_permissions(readonly).unwrap();
+        // A privileged account can write even after setting the read-only bit.
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&metadata)
+            .is_err()
+        {
+            let cache = |writable| {
+                PackageCache::from_layers(
+                    [
+                        PackageCacheLayer::new(&team).with_writable(writable),
+                        PackageCacheLayer::new(&local),
+                    ],
+                    false,
+                )
+            };
+            let fetch = |_| async { Ok::<_, std::io::Error>(None) };
+            let err = cache(Some(true))
+                .get_or_fetch(key.clone(), fetch, None)
+                .await
+                .unwrap_err();
+            assert_matches!(err, PackageCacheError::WriteFailed(_));
+            assert!(err.to_string().contains(&team.display().to_string()));
+            assert!(!local.exists());
+            let hit = cache(None).get_or_fetch(key, fetch, None).await.unwrap();
+            assert!(hit.path().starts_with(local));
+        }
+        file.set_permissions(original).unwrap();
     }
 
     #[tokio::test]
