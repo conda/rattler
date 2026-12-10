@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-10
+
+### Highlights
+
+**Breaking: versions can no longer contain `-`.** Package file names use `-` to separate the name, version and build string, so conda never allowed it inside a version, but `Version()` accepted it. It now raises `InvalidVersionError`. Write `_` instead. Version specs are still lenient by default: `VersionSpec` and `MatchSpec` read a `-` as `_`, so existing dependency strings keep parsing but print differently. With `strict=True` they raise. A `PackageRecord` or repodata entry whose own version contains `-` no longer loads.
+
+```python
+Version("1.0_rc1")             # Version("1.0-rc1") raises InvalidVersionError
+str(VersionSpec(">=1.2-10"))   # ">=1.2_10", was ">=1.2-10"
+```
+
+**Dependencies on `channel::name` resolve.** A record that depends on `conda-forge::zlib` used to make `solve()` fail with `zlib [channel="conda-forge"], for which no candidates were found`, because the gateway looked up a package literally named `conda-forge::zlib`. It now fetches `zlib` and only accepts builds from the named channel (or a mirror whose URL ends in that name). Under the default `ChannelPriority.Strict` this can turn a solve that silently used a higher-priority channel's build into a `SolverError`, which is what the dependency asked for.
+
+**Clearer conflict reports.** When a solve fails, `SolverError` now names the package the requirements disagree on, labels the conflicting requirements, collapses runs of versions into ranges, shows build strings where versions are equal, and ends with the requested specs that caused the conflict:
+
+```text
+The following packages are incompatible because they require conflicting versions of bors
+├─ (A) bors >=2 can be installed with any of the following options:
+│  └─ bors 2.0 | 2.1
+...
+         └─ bors >=1.0,<=1.2.1, which conflicts with bors >=2 (A)
+The conflict comes from these requested packages:
+└─ foobar >=2 conflicts with bors >=2
+```
+
+**Several security fixes for installs.** `install()` no longer writes channel tokens or passwords into `conda-meta`, rejects a `python_site_packages_path` that points outside the prefix, and `verify_attestation()` checks that an attestation belongs to the package the repodata describes. Upgrade if you install from token-protected channels or channels you don't fully control.
+
+### Changed
+
+- **BREAKING:** `Version()` and `VersionWithSource()` raise `InvalidVersionError` for a version containing `-`, where `Version("1.0-rc1")` used to parse. Lenient `VersionSpec` and `MatchSpec` read `-` as `_`, so `str(VersionSpec(">=1.2-10"))` is now `">=1.2_10"`, and `strict=True` raises, in [#3261](https://github.com/conda/rattler/pull/3261)
+- `SolverError` from `solve()` and `solve_with_sparse_repodata()` names the conflicting package, labels conflicting requirements `(A)`, `(B)`, shows version ranges and build strings, and lists the requested specs that conflict, in [#3265](https://github.com/conda/rattler/pull/3265)
+
+### Fixed
+
+- `solve()`, `solve_with_sparse_repodata()`, `Gateway.query(recursive=True)` and `SparseRepoData.load_records_recursive()` fetch dependencies written as `channel::name` and only accept them from that channel, and `PackageName.from_matchspec_str("conda-forge::numpy >=1.0")` returns `numpy` instead of raising, in [#3324](https://github.com/conda/rattler/pull/3324)
+- `solve()` and `solve_with_sparse_repodata()` no longer return invalid solutions, or keep packages nobody asked for, when records have conditional dependencies (`; if`, `[when=...]` or extras), by updating resolvo to 0.13.0 in [#3265](https://github.com/conda/rattler/pull/3265)
+- `Channel(name, ChannelConfig(alias))` appends the name to the whole alias path when the alias has no trailing slash, so `https://example.jfrog.io/artifactory/api/conda` gives `.../api/conda/conda-forge/` instead of `.../api/conda-forge/`, in [#3284](https://github.com/conda/rattler/pull/3284)
+- `RepoData.apply_patches()`, and `index_fs()` and `index_s3()` with `repodata_patch`, delete removed packages from `packages`, `packages.conda` and the `v3` buckets again instead of only listing them under `removed`, which conda and mamba ignore. Channels patched with py-rattler 0.23.2 to 0.29.0 should be re-indexed, in [#3327](https://github.com/conda/rattler/pull/3327)
+- `MatchSpec('foo[extras="a,b"]')` and `flags="a,b"` raise `InvalidMatchSpecError` instead of splitting the string; write `extras=[a, b]`, in [#3224](https://github.com/conda/rattler/pull/3224)
+- `PackageName("")`, and `PackageName.from_matchspec_str()` on a spec without a name, raise `InvalidPackageNameError` instead of returning an empty name, in [#3285](https://github.com/conda/rattler/pull/3285)
+- `CondaArchiveIdentifier.try_from_url()` and direct-URL match specs percent-decode the file name, so `w3m-0.5.3%2Bgit20220429-hfd8a14c_1.conda` has version `0.5.3+git20220429`, in [#3282](https://github.com/conda/rattler/pull/3282)
+- `Gateway(per_channel_config=...)` no longer applies a channel's config to channels whose URL only starts with the same text, such as `conda-forge-nightly` for a `conda-forge` key, in [#3237](https://github.com/conda/rattler/pull/3237)
+- `OciMiddleware` and `Client.from_config()` keep an explicit port in `oci://` channel URLs, in [#3337](https://github.com/conda/rattler/pull/3337)
+- Exceptions in `rattler.exceptions` report `__module__ == "rattler.exceptions"`, so they can be pickled, for example across `multiprocessing`, in [#3308](https://github.com/conda/rattler/pull/3308)
+- `install()` respects the umask on Unix for `conda-meta` records and the repodata and virtual package caches, so they are `0644` instead of `0600` under umask `022`, in [#3205](https://github.com/conda/rattler/pull/3205)
+- `install()` ignores an empty `RATTLER_CACHE_DIR` instead of caching packages in `pkgs/` under the current directory, in [#3326](https://github.com/conda/rattler/pull/3326)
+- `install()` starts every download retry from an empty directory, so files from a failed attempt don't end up in the cached package, in [#3232](https://github.com/conda/rattler/pull/3232)
+- `install()` fails at once on permanent I/O errors such as permission denied instead of retrying them, in [#2317](https://github.com/conda/rattler/pull/2317)
+
+### Security
+
+- `str(MatchSpec(...))` and the `conda-meta` records written by `install()` no longer contain URL credentials (user info, `/t/<token>/` segments, query strings): `https://user:secret@prefix.dev/t/tk/conda-forge` is written as `https://prefix.dev/conda-forge/`, in [#3239](https://github.com/conda/rattler/pull/3239)
+- `install()` rejects a `python_site_packages_path` that is empty, absolute or contains `..`, which let a channel link noarch Python files outside the prefix, in [#3231](https://github.com/conda/rattler/pull/3231)
+- `verify_attestation()` and `install(attestation_policy=...)` reject an attestation when the record's name, version or build differ from its file name, so repodata can't pass one package off as another, in [#3233](https://github.com/conda/rattler/pull/3233)
+- `Config.load_from_default_locations()` on Windows skips system-wide config files that are not owned by an administrator, SYSTEM or the current user, or that other users can write, and logs a warning, in [#3283](https://github.com/conda/rattler/pull/3283)
+- Error messages mask the signatures and session tokens of S3, CloudFront and GCS presigned URLs (`X-Amz-Signature`, `X-Amz-Security-Token`, `Signature`, `X-Goog-Signature`), in [#3255](https://github.com/conda/rattler/pull/3255)
+- Update the bundled `url` crate to 2.5.9 for [GHSA-hrj5-67jp-wqp9](https://github.com/servo/rust-url/security/advisories/GHSA-hrj5-67jp-wqp9). py-rattler does not call the affected `Url::origin()` path, but scanners flag 2.5.8, in [#3234](https://github.com/conda/rattler/pull/3234)
+
 ## [0.29.0] - 2026-11-20
 
 ### Highlights
