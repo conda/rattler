@@ -103,21 +103,21 @@ impl OciMiddleware {
         }
     }
 
-    /// How `host` wants to be authenticated, probing it at most once per
+    /// How `host_port` wants to be authenticated, probing it at most once per
     /// process instead of once per artifact.
-    async fn registry_auth(&self, host: &str) -> RegistryAuth {
+    async fn registry_auth(&self, host_port: &str) -> RegistryAuth {
         let cached = self
             .registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .get(host)
+            .get(host_port)
             .cloned();
         if let Some(cached) = cached {
             return cached;
         }
 
         // Don't cache a failed probe in case it's a temporary error.
-        let Some(auth) = self.probe_registry_auth(host).await else {
+        let Some(auth) = self.probe_registry_auth(host_port).await else {
             return RegistryAuth::Direct;
         };
 
@@ -127,7 +127,7 @@ impl OciMiddleware {
         self.registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .insert(host.to_string(), auth.clone());
+            .insert(host_port.to_string(), auth.clone());
 
         auth
     }
@@ -137,8 +137,8 @@ impl OciMiddleware {
     ///
     /// `None` when the registry did not answer, which is not the same as it
     /// answering that it wants no negotiation.
-    async fn probe_registry_auth(&self, host: &str) -> Option<RegistryAuth> {
-        let Ok(url) = format!("https://{host}/v2/").parse::<Url>() else {
+    async fn probe_registry_auth(&self, host_port: &str) -> Option<RegistryAuth> {
+        let Ok(url) = format!("https://{host_port}/v2/").parse::<Url>() else {
             return Some(RegistryAuth::Direct);
         };
 
@@ -183,7 +183,7 @@ impl OciMiddleware {
             return Ok(credentials_header(credentials.as_ref()));
         }
 
-        match self.registry_auth(&oci_url.host).await {
+        match self.registry_auth(&oci_url.host_port).await {
             RegistryAuth::TokenExchange { realm, service } => {
                 let token_url = token_url(&realm, service.as_deref(), &oci_url.path, action);
                 let token = get_token(&self.client, &token_url, credentials.as_ref()).await?;
@@ -207,7 +207,7 @@ impl OciMiddleware {
         self.registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .insert(oci_url.host.clone(), auth.clone());
+            .insert(oci_url.host_port.clone(), auth.clone());
 
         let credentials = self.stored_credentials(&oci_url.url).await;
         match auth {
@@ -435,7 +435,7 @@ async fn get_token(
 #[derive(Debug)]
 struct OCIUrl {
     url: Url,
-    host: String,
+    host_port: String,
     path: String,
     tag: String,
     media_type: String,
@@ -493,13 +493,17 @@ impl OCIUrl {
     pub fn manifest_url(&self) -> Result<Url, ParseError> {
         format!(
             "https://{}/v2/{}/manifests/{}",
-            self.host, self.path, self.tag
+            self.host_port, self.path, self.tag
         )
         .parse()
     }
 
     pub fn blob_url(&self, sha256: &str) -> Result<Url, ParseError> {
-        format!("https://{}/v2/{}/blobs/{}", self.host, self.path, sha256).parse()
+        format!(
+            "https://{}/v2/{}/blobs/{}",
+            self.host_port, self.path, sha256
+        )
+        .parse()
     }
 
     pub fn new(url: &Url) -> Result<Self, OciMiddlewareError> {
@@ -516,7 +520,10 @@ impl OCIUrl {
             url: url.clone(),
             tag: "latest".to_string(),
             media_type: "".to_string(),
-            host: url.host_str().unwrap_or("").to_string(),
+            host_port: match url.port() {
+                Some(port) => format!("{}:{port}", url.host_str().unwrap_or("")),
+                None => url.host_str().unwrap_or("").to_string(),
+            },
             path: url.path().trim_start_matches('/').to_string(),
             sha256: None,
         };
@@ -948,6 +955,28 @@ mod tests {
         assert_eq!(url.tag, hash);
         assert_eq!(url.media_type, REPODATA_SHARD_MEDIA_TYPE);
         assert_eq!(url.sha256.as_deref(), Some(hash));
+    }
+
+    /// A non-default port in the channel URL must survive into every request
+    /// the middleware builds instead of being dropped in favour of 443.
+    #[test]
+    fn explicit_port_is_kept_in_registry_urls() {
+        let url = OCIUrl::new(
+            &"oci://registry.example:5000/team/channel/noarch/repodata.json"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(url.host_port, "registry.example:5000");
+        assert_eq!(
+            url.manifest_url().unwrap().as_str(),
+            "https://registry.example:5000/v2/team/channel/noarch/repodata.json/manifests/latest"
+        );
+        assert_eq!(
+            url.blob_url("sha256:abc").unwrap().as_str(),
+            "https://registry.example:5000/v2/team/channel/noarch/repodata.json/blobs/sha256:abc"
+        );
     }
 
     #[test]
