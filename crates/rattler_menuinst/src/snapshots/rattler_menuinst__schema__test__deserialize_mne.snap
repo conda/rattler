@@ -171,6 +171,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
         MenuItem {
@@ -320,6 +321,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
         MenuItem {
@@ -502,6 +504,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
         MenuItem {
@@ -675,6 +678,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
         MenuItem {
@@ -848,6 +852,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
     ],
