@@ -2,16 +2,18 @@
 //! [`std::io::Read`] trait.
 
 use super::{ExtractError, ExtractResult};
-use std::io::{Seek, SeekFrom, copy};
+use crate::conda::{
+    CondaZipSection, CondaZipValidator, TarEntryKind, check_section_entry, open_conda_zip,
+};
+use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     io::Read,
     path::{Component, Path, PathBuf},
 };
 use tempfile::SpooledTempFile;
-use zip::read::{ZipArchive, ZipFile, read_zipfile_from_stream};
+use zip::read::{ZipFile, read_zipfile_from_stream};
 
 /// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
 /// that do not support timestamps before 1980.
@@ -48,7 +50,7 @@ pub(crate) fn extract_tar_bz2_without_hashing(
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
     let mut archive = stream_tar_bz2(&mut reader);
-    unpack_tar_archive_sync(&mut archive, destination)?;
+    unpack_tar_archive_sync(&mut archive, destination, None)?;
     drain_decoder(archive.into_inner())?;
     copy(&mut reader, &mut std::io::sink())?;
     Ok(())
@@ -78,9 +80,11 @@ pub(crate) fn extract_conda_via_streaming_without_hashing(
     destination: &Path,
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
+    let mut validator = CondaZipValidator::default();
     while let Some(file) = read_zipfile_from_stream(&mut reader)? {
-        extract_zipfile(file, destination)?;
+        extract_zipfile(file, destination, &mut validator)?;
     }
+    validator.finish()?;
     copy(&mut reader, &mut std::io::sink())?;
     Ok(())
 }
@@ -109,42 +113,54 @@ pub(crate) fn extract_conda_via_buffering_without_hashing(
     // Create a SpooledTempFile with a 5MB limit
     let mut temp_file = SpooledTempFile::new(5 * 1024 * 1024);
     copy(&mut reader, &mut temp_file)?;
-    temp_file.seek(SeekFrom::Start(0))?;
-    let mut archive = ZipArchive::new(temp_file)?;
+    let mut archive = open_conda_zip(temp_file)?;
 
+    let mut validator = CondaZipValidator::default();
+    let mut sections = Vec::with_capacity(2);
     for index in 0..archive.len() {
-        let file = archive.by_index(index)?;
-        extract_zipfile(file, destination)?;
+        if let Some(section) = validator.visit(archive.by_index_data(index)?.name()?.as_ref())? {
+            sections.push((index, section));
+        }
+    }
+    validator.finish()?;
+
+    for (index, section) in sections {
+        extract_section(archive.by_index(index)?, destination, section)?;
     }
     Ok(())
 }
 
+/// Unpacks the streamed ZIP member `zip_file` if it is the `info-` or `pkg-`
+/// member, and skips over it otherwise.
 fn extract_zipfile<R: std::io::Read>(
     zip_file: ZipFile<'_, R>,
     destination: &Path,
+    validator: &mut CondaZipValidator,
 ) -> Result<(), ExtractError> {
+    if let Some(section) = validator.visit(&zip_file.name()?)? {
+        return extract_section(zip_file, destination, section);
+    }
     // If an error occurs while we are reading the contents of the zip we don't want to
     // seek to the end of the file. Using [`ManuallyDrop`] we prevent `drop` to be called on
     // the `file` in case the stack unwinds.
     let mut file = ManuallyDrop::new(zip_file);
-
-    if file
-        .mangled_name()?
-        .file_name()
-        .map(OsStr::to_string_lossy)
-        .is_some_and(|file_name| file_name.ends_with(".tar.zst"))
-    {
-        let mut archive = stream_tar_zst(&mut *file)?;
-        unpack_tar_archive_sync(&mut archive, destination)?;
-        drain_decoder(archive.into_inner())?;
-    } else {
-        // Manually read to the end of the stream if that didn't happen.
-        std::io::copy(&mut *file, &mut std::io::sink())?;
-    }
-
-    // Take the file out of the [`ManuallyDrop`] to properly drop it.
+    std::io::copy(&mut *file, &mut std::io::sink())?;
     let _ = ManuallyDrop::into_inner(file);
+    Ok(())
+}
 
+/// Unpacks the `info-` or `pkg-` member `zip_file` into `destination`.
+fn extract_section<R: std::io::Read>(
+    zip_file: ZipFile<'_, R>,
+    destination: &Path,
+    section: CondaZipSection,
+) -> Result<(), ExtractError> {
+    // See `extract_zipfile` for why the file is not dropped on error.
+    let mut file = ManuallyDrop::new(zip_file);
+    let mut archive = stream_tar_zst(&mut *file)?;
+    unpack_tar_archive_sync(&mut archive, destination, Some(section))?;
+    drain_decoder(archive.into_inner())?;
+    let _ = ManuallyDrop::into_inner(file);
     Ok(())
 }
 
@@ -161,6 +177,7 @@ fn extract_zipfile<R: std::io::Read>(
 fn unpack_tar_archive_sync<R: Read>(
     archive: &mut tar::Archive<R>,
     destination: &Path,
+    section: Option<CondaZipSection>,
 ) -> Result<(), ExtractError> {
     archive.set_preserve_mtime(false);
 
@@ -176,14 +193,26 @@ fn unpack_tar_archive_sync<R: Read>(
         let mtime = entry.header().mtime().unwrap_or(0);
         let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
-        let is_regular_file = entry_type.is_file()
-            && !(entry.header().as_ustar().is_none() && entry.path_bytes().ends_with(b"/"));
+        let is_old_dir = entry_type.is_file()
+            && entry.header().as_ustar().is_none()
+            && entry.path_bytes().ends_with(b"/");
+        let is_regular_file = entry_type.is_file() && !is_old_dir;
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
         let Some(file_dst) = unpacked_destination_path(&destination, &entry_path) else {
             continue;
         };
+        if let Some(section) = section {
+            let kind = if entry_type.is_dir() || is_old_dir {
+                TarEntryKind::Directory
+            } else if is_regular_file {
+                TarEntryKind::File
+            } else {
+                TarEntryKind::Other
+            };
+            check_section_entry(section, &entry_path, kind)?;
+        }
         let Some(parent) = file_dst.parent() else {
             continue;
         };

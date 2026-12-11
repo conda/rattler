@@ -18,6 +18,7 @@ use tokio_util::io::StreamReader;
 use url::Url;
 
 use crate::ExtractError;
+use crate::conda::CondaZipValidator;
 use crate::tokio::async_read::get_file_from_tar_archive;
 
 /// Stream the full package response and extract a single file by path.
@@ -65,7 +66,9 @@ pub async fn fetch_file_from_remote_full_download(
             let mut zip_reader = ZipFileReader::new(&mut buf_reader);
 
             let mut found: Option<Vec<u8>> = None;
-            let prefix = crate::archive::Section::containing(target_path).zip_prefix();
+            let mut validator = CondaZipValidator::default();
+            let target_section =
+                crate::archive::Section::containing(target_path).conda_zip_section();
 
             while let Some(mut entry) = zip_reader
                 .next_with_entry()
@@ -75,8 +78,7 @@ pub async fn fetch_file_from_remote_full_download(
                 let filename = entry.reader().entry().filename().as_str().map_err(|e| {
                     ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                 })?;
-
-                if filename.starts_with(prefix) && filename.ends_with(".tar.zst") {
+                if validator.visit(filename)? == Some(target_section) {
                     // Bridge the entry reader back from futures → tokio
                     let compat_entry = entry.reader_mut().compat();
                     let buf_entry = tokio::io::BufReader::new(compat_entry);

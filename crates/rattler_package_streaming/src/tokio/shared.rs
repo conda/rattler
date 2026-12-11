@@ -6,6 +6,7 @@ use async_compression::tokio::bufread::ZstdDecoder;
 use futures_util::stream::StreamExt;
 
 use crate::ExtractError;
+use crate::conda::{CondaZipSection, TarEntryKind, check_section_entry};
 
 /// Buffer size for async I/O operations (128KB).
 pub(super) const DEFAULT_BUF_SIZE: usize = 128 * 1024;
@@ -24,6 +25,7 @@ const SAFE_MTIME_FLOOR: u64 = 315_532_800;
 pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
     mut archive: tokio_tar::Archive<R>,
     destination: &Path,
+    section: CondaZipSection,
 ) -> Result<(), ExtractError> {
     // Canonicalize the destination to ensure consistent path handling
     let destination = tokio::fs::canonicalize(destination)
@@ -38,13 +40,26 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
 
     while let Some(entry) = entries.next().await {
         let mut file = entry.map_err(ExtractError::IoError)?;
+        let entry_path = file.path().map_err(ExtractError::IoError)?.into_owned();
+        let entry_type = file.header().entry_type();
+        let is_old_dir = entry_type.is_file()
+            && file.header().as_ustar().is_none()
+            && file
+                .path_bytes()
+                .map_err(ExtractError::IoError)?
+                .ends_with(b"/");
+        let kind = if entry_type.is_dir() || is_old_dir {
+            TarEntryKind::Directory
+        } else if entry_type.is_file() {
+            TarEntryKind::File
+        } else {
+            TarEntryKind::Other
+        };
+        check_section_entry(section, &entry_path, kind)?;
 
         // On Windows, skip symlink entries as they require special privileges
-        if cfg!(windows) && file.header().entry_type().is_symlink() {
-            tracing::warn!(
-                "Skipping symlink in tar archive: {}",
-                file.path().map_err(ExtractError::IoError)?.display()
-            );
+        if cfg!(windows) && entry_type.is_symlink() {
+            tracing::warn!("Skipping symlink in tar archive: {}", entry_path.display());
             continue;
         }
 
@@ -137,6 +152,7 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
 pub(super) async fn extract_tar_zst_entry<R: tokio::io::AsyncRead + Unpin>(
     mut reader: R,
     destination: &Path,
+    section: CondaZipSection,
 ) -> Result<(), ExtractError> {
     // Create a buffered reader for better performance
     let buf_reader = tokio::io::BufReader::with_capacity(DEFAULT_BUF_SIZE, &mut reader);
@@ -157,7 +173,7 @@ pub(super) async fn extract_tar_zst_entry<R: tokio::io::AsyncRead + Unpin>(
         .build();
 
     // Unpack the tar archive
-    unpack_tar_archive(archive, destination).await?;
+    unpack_tar_archive(archive, destination, section).await?;
 
     Ok(())
 }

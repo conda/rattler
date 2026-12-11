@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncSeek};
 use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 
 use crate::ExtractError;
+use crate::conda::CondaZipValidator;
 
 use super::shared::{DEFAULT_BUF_SIZE, extract_tar_zst_entry};
 
@@ -38,31 +39,36 @@ pub async fn extract_conda(
         .await
         .map_err(|e| ExtractError::IoError(std::io::Error::other(e)))?;
 
-    // Process each ZIP entry
-    let num_entries = zip_reader.file().entries().len();
-    for index in 0..num_entries {
-        let entry = zip_reader.file().entries().get(index).ok_or_else(|| {
-            ExtractError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "entry not found",
-            ))
-        })?;
-
+    // Validate every member in the Central Directory before unpacking anything.
+    let mut validator = CondaZipValidator::default();
+    let mut sections_to_extract = Vec::with_capacity(2);
+    let mut min_offset = u64::MAX;
+    for (index, entry) in zip_reader.file().entries().iter().enumerate() {
+        min_offset = min_offset.min(entry.header_offset());
         let filename = entry.filename().as_str().map_err(|e| {
             ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
         })?;
-
-        // Only extract .tar.zst files
-        if filename.ends_with(".tar.zst") {
-            let entry_reader = zip_reader
-                .reader_with_entry(index)
-                .await
-                .map_err(|e| ExtractError::IoError(std::io::Error::other(e)))?;
-
-            // Convert from futures traits to tokio traits
-            let mut compat_entry = entry_reader.compat();
-            extract_tar_zst_entry(&mut compat_entry, &destination).await?;
+        if let Some(section) = validator.visit(filename)? {
+            sections_to_extract.push((index, section));
         }
+    }
+    validator.finish()?;
+    if min_offset != 0 {
+        return Err(ExtractError::InvalidCondaArchive(
+            "unexpected leading bytes before first zip entry".to_owned(),
+        ));
+    }
+
+    // Extract validated inner tar.zst sections
+    for (index, section) in sections_to_extract {
+        let entry_reader = zip_reader
+            .reader_with_entry(index)
+            .await
+            .map_err(|e| ExtractError::IoError(std::io::Error::other(e)))?;
+
+        // Convert from futures traits to tokio traits
+        let mut compat_entry = entry_reader.compat();
+        extract_tar_zst_entry(&mut compat_entry, &destination, section).await?;
     }
 
     Ok(())
