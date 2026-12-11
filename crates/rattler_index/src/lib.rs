@@ -16,6 +16,7 @@ mod utils;
 use crate::error::RepodataError;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    fmt::Display,
     io::{BufRead, BufReader, Cursor, Read, Seek},
     path::{Path, PathBuf},
     str::FromStr,
@@ -31,17 +32,17 @@ use indexmap::IndexMap;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 #[cfg(feature = "s3")]
 use opendal::layers::RetryLayer;
-#[cfg(feature = "s3")]
-use opendal::services::S3Config;
 use opendal::{Configurator, Operator, services::FsConfig};
 use rattler_conda_types::{
-    ChannelInfo, ChannelNotice, ChannelNotices, ChannelRelations, MatchSpec, PackageRecord,
-    ParseMatchSpecOptions, PatchInstructions, Platform, RepoData, Shard, ShardedRepodata,
-    ShardedSubdirInfo, UrlOrPath, V3Extensions, V3Packages, WhlPackageRecord,
+    ChannelInfo, ChannelNotice, ChannelNotices, ChannelRelations,
+    MAX_REPODATA_REVISION_MESSAGE_BYTES, MatchSpec, PackageName, PackageRecord, PackageRecordPatch,
+    ParseMatchSpecOptions, PatchInstructions, RepoData, Shard, ShardedRepodata, ShardedSubdirInfo,
+    Subdir, UrlOrPath, V3Extensions, V3Packages, Version, WhlPackageRecord,
     package::{
-        CondaArchiveType, DistArchiveIdentifier, DistArchiveType, IndexJson, PackageFile,
-        RunExportsJson, ValidatedMatchSpecs, WheelArchiveType,
+        BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType, IndexJson,
+        PackageFile, RunExportsJson, ValidatedMatchSpecs, WheelArchiveType,
     },
+    virtual_package_detector::DetectorRegistrationMetadata,
 };
 pub use rattler_conda_types::{
     RepodataRevision, RepodataRevisionMetadata, RepodataRevisionSelection, RepodataRevisions,
@@ -55,7 +56,7 @@ use rattler_package_streaming::{
     seek::{self, stream_conda_content},
 };
 #[cfg(feature = "s3")]
-use rattler_s3::ResolvedS3Credentials;
+use rattler_s3::S3CredentialSource;
 use retry_policies::{Jitter, RetryDecision, RetryPolicy, policies::ExponentialBackoff};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -75,6 +76,8 @@ pub struct ChannelMetadata {
     pub base_url: Option<String>,
     /// The `info.channel_relations` value written to `repodata.json`.
     pub channel_relations: Option<ChannelRelations>,
+    /// The `info.virtual_package_detectors` value written to `repodata.json`.
+    pub virtual_package_detectors: Option<DetectorRegistrationMetadata>,
     /// CEP-6 notices to write to the channel root.
     ///
     /// `None` leaves an existing `notices.json` untouched, while `Some` writes
@@ -91,8 +94,19 @@ impl ChannelMetadata {
                 .channel_relations
                 .clone()
                 .filter(|relations| !relations.is_empty()),
+            virtual_package_detectors: config
+                .virtual_package_detectors
+                .as_ref()
+                .filter(|detectors| !detectors.is_empty())
+                .cloned(),
             notices: config.notices.clone(),
         }
+    }
+
+    /// The `repodata_version` to publish: CEP 15 requires `2` when
+    /// `info.base_url` is set, and CEP 48 requires `1` otherwise.
+    fn repodata_version(&self) -> u64 {
+        if self.base_url.is_some() { 2 } else { 1 }
     }
 }
 
@@ -145,7 +159,7 @@ pub struct SubdirIndexStats {
 #[derive(Debug, Clone, Default)]
 pub struct IndexStats {
     /// Statistics per subdir
-    pub subdirs: HashMap<Platform, SubdirIndexStats>,
+    pub subdirs: HashMap<Subdir, SubdirIndexStats>,
 }
 
 const REPODATA_FROM_PACKAGES: &str = "repodata_from_packages.json";
@@ -263,7 +277,7 @@ fn repodata_patch_from_conda_package_stream<'a>(
                     .as_os_str()
                     .to_str()
                     .context("Could not convert OsStr to str")?;
-                let _ = Platform::from_str(subdir_str)?;
+                let _ = Subdir::from_str(subdir_str)?;
                 subdir_str.to_string()
             } else {
                 return Err(anyhow::anyhow!(
@@ -290,8 +304,11 @@ pub fn package_record_from_tar_bz2(file: &Path) -> std::io::Result<PackageRecord
 /// Extract the package record from a `.tar.bz2` package file.
 /// This function will look for the `info/index.json` file in the conda package
 /// and extract the package record from it.
-pub fn package_record_from_tar_bz2_reader(reader: impl BufRead) -> std::io::Result<PackageRecord> {
-    let bytes = reader.bytes().collect::<Result<Vec<u8>, _>>()?;
+pub fn package_record_from_tar_bz2_reader(
+    mut reader: impl BufRead,
+) -> std::io::Result<PackageRecord> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
     let reader = Cursor::new(&bytes);
     let mut archive = read::stream_tar_bz2(reader);
     for entry in archive.entries()?.flatten() {
@@ -362,17 +379,21 @@ fn read_index_json_from_archive(
 /// Extract the package record from a `.conda` package file content.
 /// This function will look for the `info/index.json` file in the conda package
 /// and extract the package record from it.
-pub fn package_record_from_conda_reader(reader: impl BufRead) -> std::io::Result<PackageRecord> {
-    let bytes = reader.bytes().collect::<Result<Vec<u8>, _>>()?;
+pub fn package_record_from_conda_reader(
+    mut reader: impl BufRead,
+) -> std::io::Result<PackageRecord> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
     let reader = Cursor::new(&bytes);
     let mut archive = seek::stream_conda_info(reader).expect("Could not open conda file");
     read_index_json_from_archive(&bytes, &mut archive)
 }
 
 fn indexed_package_record_from_tar_bz2_reader(
-    reader: impl BufRead,
+    mut reader: impl BufRead,
 ) -> std::io::Result<IndexedPackageRecord> {
-    let bytes = reader.bytes().collect::<Result<Vec<u8>, _>>()?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
     let reader = Cursor::new(&bytes);
     let mut archive = read::stream_tar_bz2(reader);
     for entry in archive.entries()?.flatten() {
@@ -386,9 +407,10 @@ fn indexed_package_record_from_tar_bz2_reader(
 }
 
 fn indexed_package_record_from_conda_reader(
-    reader: impl BufRead,
+    mut reader: impl BufRead,
 ) -> std::io::Result<IndexedPackageRecord> {
-    let bytes = reader.bytes().collect::<Result<Vec<u8>, _>>()?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
     let reader = Cursor::new(&bytes);
     let mut archive = seek::stream_conda_info(reader).expect("Could not open conda file");
     read_indexed_json_from_archive(&bytes, &mut archive)
@@ -444,7 +466,7 @@ fn parse_package_buffer(
 async fn read_and_parse_package(
     op: &Operator,
     cache: &cache::PackageRecordCache,
-    subdir: Platform,
+    subdir: Subdir,
     filename: &str,
 ) -> std::io::Result<IndexedPackageRecord> {
     let file_path = format!("{subdir}/{filename}");
@@ -569,7 +591,7 @@ impl RepodataMetadataCollection {
     /// Collect metadata for all critical repodata files in a subdir.
     pub async fn new(
         op: &Operator,
-        subdir: Platform,
+        subdir: Subdir,
         has_patch: bool,
         write_zst: bool,
         write_shards: bool,
@@ -631,7 +653,7 @@ impl RepodataMetadataCollection {
 
 #[allow(clippy::too_many_arguments)]
 async fn index_subdir(
-    subdir: Platform,
+    subdir: Subdir,
     op: Operator,
     force: bool,
     write_zst: bool,
@@ -729,7 +751,7 @@ async fn index_subdir(
 
 #[allow(clippy::too_many_arguments)]
 async fn index_subdir_inner(
-    subdir: Platform,
+    subdir: Subdir,
     op: Operator,
     force: bool,
     write_zst: bool,
@@ -1000,6 +1022,7 @@ async fn index_subdir_inner(
     }
 
     // TODO: don't serialize run_exports and purls but in their own files
+    let repodata_version = channel_metadata.repodata_version();
     let repodata_before_patches = RepoData {
         info: Some(ChannelInfo {
             subdir: Some(subdir.to_string()),
@@ -1010,12 +1033,13 @@ async fn index_subdir_inner(
                 &v3,
             ),
             channel_relations: channel_metadata.channel_relations,
+            virtual_package_detectors: channel_metadata.virtual_package_detectors,
         }),
         packages,
         conda_packages,
         v3,
         removed: HashSet::default(),
-        version: Some(2),
+        version: Some(repodata_version),
     };
 
     write_repodata(
@@ -1041,13 +1065,14 @@ pub const ATTESTATION_SIDECAR_SUFFIX: &str = ".sigs";
 /// Reads the attestation sidecar (`<package>.sigs`) for every registered
 /// package that has one, records its SHA256 in the package record and verifies
 /// that the identical content-addressed sidecar (`<package>.sigs.<sha256>`)
-/// has already been published.
+/// has already been published: both URLs must serve the same bytes per
+/// [CEP 50](https://conda.org/learn/ceps/cep-0050).
 ///
 /// Packages without a sidecar have `attestations_sha256` cleared so that a
 /// removed sidecar is no longer advertised.
 async fn apply_attestation_sidecars(
     op: &Operator,
-    subdir: Platform,
+    subdir: Subdir,
     sidecars: &HashSet<DistArchiveIdentifier>,
     registered_packages: &mut ahash::HashMap<DistArchiveIdentifier, IndexedPackageRecord>,
 ) -> Result<(), RepodataError> {
@@ -1115,6 +1140,15 @@ fn validate_configured_repodata_revisions(
             return Err(RepodataError::Other(anyhow::anyhow!(
                 "repodata revision {} cannot be configured; only v3 is selectable and the legacy layout is implicit",
                 revision.revision
+            )));
+        }
+        if revision
+            .message
+            .as_ref()
+            .is_some_and(|message| message.len() > MAX_REPODATA_REVISION_MESSAGE_BYTES)
+        {
+            return Err(RepodataError::Other(anyhow::anyhow!(
+                "repodata revision messages may not exceed {MAX_REPODATA_REVISION_MESSAGE_BYTES} bytes"
             )));
         }
     }
@@ -1200,8 +1234,7 @@ fn package_records_from_repodata(repodata: RepoData) -> ExistingRepodata {
     let repodata_revisions = repodata
         .info
         .as_ref()
-        .map(|info| info.repodata_revisions.clone())
-        .unwrap_or_default();
+        .map_or_default(|info| info.repodata_revisions.clone());
     let mut packages = ahash::HashMap::default();
 
     packages.extend(
@@ -1253,10 +1286,8 @@ fn render_record_matchspecs_for_revision(
     matchspecs: Option<ValidatedMatchSpecs>,
     revision: RepodataRevision,
 ) -> Result<(), RepodataError> {
-    if revision.uses_legacy_package_layout() && !record.flags.is_empty() {
-        return Err(RepodataError::Other(anyhow::anyhow!(
-            "legacy repodata cannot represent package flags"
-        )));
+    for flag in &record.flags {
+        flag.validate().map_err(anyhow::Error::from)?;
     }
 
     let rendered: anyhow::Result<rattler_conda_types::package::RenderedMatchSpecs> =
@@ -1343,6 +1374,47 @@ fn validate_repodata_matchspecs(repodata: &mut RepoData) -> Result<(), RepodataE
             None,
             RepodataRevision::V3,
         )?;
+    }
+    Ok(())
+}
+
+/// Rejects patch instructions that [`validate_repodata_matchspecs`] would
+/// reject after patching.
+///
+/// Each package patch is applied to a placeholder record and validated for the
+/// layout it targets, so an invalid patch package fails before any subdir is
+/// written instead of when the indexer reaches the affected subdir.
+fn validate_patch_instructions(instructions: &PatchInstructions) -> Result<(), RepodataError> {
+    fn validate(
+        identifier: &dyn Display,
+        patch: &PackageRecordPatch,
+        revision: RepodataRevision,
+    ) -> Result<(), RepodataError> {
+        let mut record = PackageRecord::new(
+            PackageName::new_unchecked("patch"),
+            Version::major(0),
+            BuildString::new_unchecked("0"),
+        );
+        record.apply_patch(patch);
+        render_record_matchspecs_for_revision(&mut record, None, revision)
+            .map_err(|error| RepodataError::Patch(format!("{identifier}: {error}")))
+    }
+
+    for (identifier, patch) in instructions
+        .packages
+        .iter()
+        .chain(&instructions.conda_packages)
+    {
+        validate(identifier, patch, RepodataRevision::Legacy)?;
+    }
+    for (identifier, patch) in instructions
+        .v3
+        .tar_bz2
+        .iter()
+        .chain(&instructions.v3.conda)
+        .chain(&instructions.v3.whl)
+    {
+        validate(identifier, patch, RepodataRevision::V3)?;
     }
     Ok(())
 }
@@ -1434,7 +1506,7 @@ struct RevisionStats {
 impl RevisionStats {
     fn add(&mut self, record: &PackageRecord) {
         self.n_packages += 1;
-        if let Some(timestamp) = record.timestamp {
+        if let Some(timestamp) = record.indexed_timestamp {
             self.oldest = Some(
                 self.oldest
                     .map_or(timestamp, |oldest| oldest.min(timestamp)),
@@ -1504,20 +1576,53 @@ fn repodata_revisions_for_packages(
     revisions.into_iter().collect()
 }
 
+/// Serialize repodata emitted by this indexer.
+///
+/// Producer output always advertises all supported package layouts, including
+/// an empty `v3` map. `RepoData` itself intentionally remains permissive when
+/// round-tripping older producer output that omitted this map.
+fn serialize_indexer_repodata(repodata: &RepoData) -> Result<Vec<u8>, RepodataError> {
+    if repodata.v3.is_empty() {
+        #[derive(Serialize)]
+        struct WithEmptyV3<'a> {
+            #[serde(flatten)]
+            repodata: &'a RepoData,
+            v3: &'a V3Packages,
+        }
+
+        Ok(serde_json::to_vec(&WithEmptyV3 {
+            repodata,
+            v3: &repodata.v3,
+        })?)
+    } else {
+        Ok(serde_json::to_vec(repodata)?)
+    }
+}
+
 /// Write a `repodata.json` for all packages in the given configurator's root.
 /// Uses conditional writes based on the provided metadata to prevent concurrent
 /// modification issues.
 pub async fn write_repodata(
-    repodata: RepoData,
+    mut repodata: RepoData,
     repodata_patch: Option<PatchInstructions>,
-    subdir: Platform,
+    subdir: Subdir,
     op: Operator,
     metadata: &RepodataMetadataCollection,
 ) -> Result<(), RepodataError> {
+    let mut patched_repodata = repodata_patch.map(|instructions| {
+        tracing::info!("Patching repodata");
+        let mut patched_repodata = repodata.clone();
+        patched_repodata.apply_patches(&instructions);
+        patched_repodata
+    });
+    // Validate before writing anything, so an invalid patch cannot leave
+    // `repodata_from_packages.json` updated while `repodata.json` is not.
+    validate_repodata_matchspecs(patched_repodata.as_mut().unwrap_or(&mut repodata))?;
+
     if let Some(repodata_from_packages_metadata) = &metadata.repodata_from_packages {
         let unpatched_repodata_path = format!("{subdir}/{REPODATA_FROM_PACKAGES}");
         tracing::info!("Writing unpatched repodata to {unpatched_repodata_path}");
-        let unpatched_repodata_bytes = serde_json::to_vec(&repodata)?;
+        let unpatched_repodata_bytes = serialize_indexer_repodata(&repodata)?;
         crate::utils::write_with_metadata_check(
             &op,
             &unpatched_repodata_path,
@@ -1528,17 +1633,8 @@ pub async fn write_repodata(
         .await?;
     }
 
-    let mut repodata = if let Some(instructions) = repodata_patch {
-        tracing::info!("Patching repodata");
-        let mut patched_repodata = repodata.clone();
-        patched_repodata.apply_patches(&instructions);
-        patched_repodata
-    } else {
-        repodata
-    };
-    validate_repodata_matchspecs(&mut repodata)?;
-
-    let repodata_bytes = serde_json::to_vec(&repodata)?;
+    let repodata = patched_repodata.unwrap_or(repodata);
+    let repodata_bytes = serialize_indexer_repodata(&repodata)?;
 
     // Write compressed version if requested
     if let Some(repodata_zst_metadata) = &metadata.repodata_zst {
@@ -1581,12 +1677,15 @@ pub async fn write_repodata(
         let sharded_repodata_revisions = repodata
             .info
             .as_ref()
-            .map(|info| info.repodata_revisions.clone())
-            .unwrap_or_default();
+            .map_or_default(|info| info.repodata_revisions.clone());
         let sharded_channel_relations = repodata
             .info
             .as_ref()
             .and_then(|info| info.channel_relations.clone());
+        let sharded_virtual_package_detectors = repodata
+            .info
+            .as_ref()
+            .and_then(|info| info.virtual_package_detectors.clone());
         for (k, package_record) in repodata.conda_packages {
             let package_name = package_record.name.as_normalized();
             let shard = shards_by_package_names
@@ -1649,6 +1748,7 @@ pub async fn write_repodata(
                 created_at: Some(jiff::Timestamp::now()),
                 repodata_revisions: sharded_repodata_revisions,
                 channel_relations: sharded_channel_relations,
+                virtual_package_detectors: sharded_virtual_package_detectors,
             },
             shards: shards
                 .iter()
@@ -1710,7 +1810,7 @@ pub struct IndexFsConfig {
     /// The channel to index.
     pub channel: PathBuf,
     /// The target platform to index.
-    pub target_platform: Option<Platform>,
+    pub target_platform: Option<Subdir>,
     /// The path to a repodata patch to apply to the index.
     pub repodata_patch: Option<String>,
     /// Whether to write the repodata as a zstd-compressed file.
@@ -1758,10 +1858,10 @@ pub async fn index_fs_with_channel_metadata(
     // Write through a temp dir on the same volume and rename over the target,
     // so a memory-mapped repodata.json isn't truncated in place (fails with
     // ERROR_USER_MAPPED_FILE on Windows). `.tmp` is skipped during subdir
-    // enumeration since it doesn't parse as a `Platform`.
+    // enumeration since it doesn't parse as a `Subdir`.
     config.atomic_write_dir = Some(root.join(".tmp").to_string_lossy().to_string());
     let builder = config.into_builder();
-    let op = Operator::new(builder)?.finish();
+    let op = Operator::new(builder)?;
     index_with_channel_metadata(
         target_platform,
         op,
@@ -1785,10 +1885,10 @@ pub async fn index_fs_with_channel_metadata(
 pub struct IndexS3Config {
     /// The channel to index.
     pub channel: Url,
-    /// The resolved credentials to use for S3 access.
-    pub credentials: ResolvedS3Credentials,
+    /// Where the credentials to use for S3 access come from.
+    pub credentials: S3CredentialSource,
     /// The target platform to index.
-    pub target_platform: Option<Platform>,
+    pub target_platform: Option<Subdir>,
     /// The path to a repodata patch to apply to the index.
     pub repodata_patch: Option<String>,
     /// Whether to write the repodata as a zstd-compressed file.
@@ -1809,26 +1909,19 @@ pub struct IndexS3Config {
     pub precondition_checks: PreconditionChecks,
 }
 
+/// Create an operator for the channel at the given S3 URL.
+///
+/// The operator asks `credentials` for a new set whenever the ones it holds are
+/// about to expire, so indexing a large channel keeps working past the lifetime
+/// of temporary credentials.
 #[cfg(feature = "s3")]
-fn s3_config(
-    credentials: &ResolvedS3Credentials,
-    channel: &Url,
-) -> Result<S3Config, anyhow::Error> {
-    let mut s3_config = S3Config::default();
-    s3_config.root = Some(channel.path().to_string());
-    s3_config.bucket = channel
+fn s3_operator(credentials: &S3CredentialSource, channel: &Url) -> Result<Operator, anyhow::Error> {
+    let bucket = channel
         .host_str()
-        .ok_or(anyhow::anyhow!("No bucket in S3 URL"))?
-        .to_string();
-    s3_config.region = Some(credentials.region.clone());
-    s3_config.endpoint = Some(credentials.endpoint_url.to_string());
-    s3_config.secret_access_key = Some(credentials.secret_access_key.clone());
-    s3_config.access_key_id = Some(credentials.access_key_id.clone());
-    s3_config.session_token = credentials.session_token.clone();
-    s3_config.enable_virtual_host_style =
-        credentials.addressing_style == rattler_s3::S3AddressingStyle::VirtualHost;
+        .ok_or(anyhow::anyhow!("No bucket in S3 URL"))?;
+    let operator = credentials.opendal_operator(bucket, channel.path())?;
 
-    Ok(s3_config)
+    Ok(operator.layer(RetryLayer::new()))
 }
 
 /// Create a new `repodata.json` for all packages in the channel at the given S3
@@ -1858,10 +1951,7 @@ pub async fn index_s3_with_channel_metadata(
     }: IndexS3Config,
     channel_metadata: ChannelMetadata,
 ) -> anyhow::Result<()> {
-    // Create the S3 configuration for opendal.
-    let s3_config = s3_config(&credentials, &channel)?;
-    let builder = s3_config.into_builder();
-    let op = Operator::new(builder)?.layer(RetryLayer::new()).finish();
+    let op = s3_operator(&credentials, &channel)?;
 
     index_with_channel_metadata(
         target_platform,
@@ -1899,7 +1989,7 @@ pub async fn index_s3_with_channel_metadata(
 /// including the number of packages added/removed and retry counts per subdir.
 #[allow(clippy::too_many_arguments)]
 pub async fn index(
-    target_platform: Option<Platform>,
+    target_platform: Option<Subdir>,
     op: Operator,
     repodata_patch: Option<String>,
     write_zst: bool,
@@ -1932,7 +2022,7 @@ pub async fn index(
 /// and write channel metadata into the generated repodata.
 #[allow(clippy::too_many_arguments)]
 pub async fn index_with_channel_metadata(
-    target_platform: Option<Platform>,
+    target_platform: Option<Subdir>,
     op: Operator,
     repodata_patch: Option<String>,
     write_zst: bool,
@@ -1974,19 +2064,16 @@ pub async fn index_with_channel_metadata(
                     None
                 }
             })
-            .filter_map(|s| Platform::from_str(&s).ok())
+            .filter_map(|s| Subdir::from_str(&s).ok())
             .collect::<HashSet<_>>()
     };
 
-    if !op
-        .exists(&format!("{}/", Platform::NoArch.as_str()))
-        .await?
-    {
+    if !op.exists(&format!("{}/", Subdir::NoArch.as_str())).await? {
         // If `noarch` subdir does not exist, we create it.
         tracing::debug!("Did not find noarch subdir, creating.");
-        op.create_dir(&format!("{}/", Platform::NoArch.as_str()))
+        op.create_dir(&format!("{}/", Subdir::NoArch.as_str()))
             .await?;
-        subdirs.insert(Platform::NoArch);
+        subdirs.insert(Subdir::NoArch);
     }
 
     let repodata_patch = if let Some(path) = repodata_patch {
@@ -2006,6 +2093,11 @@ pub async fn index_with_channel_metadata(
         let repodata_patch_bytes = op.read(&repodata_patch_path).await?.to_bytes();
         let reader = Cursor::new(repodata_patch_bytes);
         let repodata_patch = repodata_patch_from_conda_package_stream(reader)?;
+        for (subdir, instructions) in &repodata_patch.subdirs {
+            validate_patch_instructions(instructions).map_err(|error| {
+                anyhow::anyhow!("invalid repodata patch for subdir {subdir}: {error}")
+            })?;
+        }
         Some(repodata_patch)
     } else {
         None
@@ -2014,7 +2106,7 @@ pub async fn index_with_channel_metadata(
     let semaphore = Semaphore::new(max_parallel);
     let semaphore = Arc::new(semaphore);
 
-    let mut tasks: Vec<(Platform, _)> = Vec::new();
+    let mut tasks: Vec<(Subdir, _)> = Vec::new();
     for subdir in subdirs.iter() {
         // Create a separate cache for each subdir.
         // The cache persists across retry attempts for this specific subdir.
@@ -2112,7 +2204,7 @@ pub async fn ensure_channel_initialized_with_channel_metadata(
     op: &Operator,
     channel_metadata: ChannelMetadata,
 ) -> anyhow::Result<()> {
-    let noarch_repodata_path = format!("{}/{REPODATA}", Platform::NoArch.as_str());
+    let noarch_repodata_path = format!("{}/{REPODATA}", Subdir::NoArch.as_str());
 
     if op.exists(&noarch_repodata_path).await? {
         tracing::debug!("Channel already initialized");
@@ -2121,26 +2213,28 @@ pub async fn ensure_channel_initialized_with_channel_metadata(
 
     tracing::info!("Initializing channel with empty noarch/repodata.json");
 
-    let noarch_path = format!("{}/", Platform::NoArch.as_str());
+    let noarch_path = format!("{}/", Subdir::NoArch.as_str());
     if !op.exists(&noarch_path).await? {
         op.create_dir(&noarch_path).await?;
     }
 
+    let repodata_version = channel_metadata.repodata_version();
     let empty_repodata = RepoData {
         info: Some(ChannelInfo {
-            subdir: Some(Platform::NoArch.to_string()),
+            subdir: Some(Subdir::NoArch.to_string()),
             base_url: channel_metadata.base_url,
             repodata_revisions: RepodataRevisions::new(),
             channel_relations: channel_metadata.channel_relations,
+            virtual_package_detectors: channel_metadata.virtual_package_detectors,
         }),
         packages: IndexMap::default(),
         conda_packages: IndexMap::default(),
         v3: V3Packages::default(),
         removed: HashSet::default(),
-        version: Some(2),
+        version: Some(repodata_version),
     };
 
-    let repodata_bytes = serde_json::to_vec(&empty_repodata)?;
+    let repodata_bytes = serialize_indexer_repodata(&empty_repodata)?;
     match op
         .write_with(&noarch_repodata_path, repodata_bytes)
         .if_not_exists(true)
@@ -2179,7 +2273,7 @@ pub async fn ensure_channel_initialized_fs_with_channel_metadata(
     config.root = Some(root.to_string_lossy().to_string());
     // Atomic writes, see `index_fs_with_channel_metadata`.
     config.atomic_write_dir = Some(root.join(".tmp").to_string_lossy().to_string());
-    let op = Operator::new(config.into_builder())?.finish();
+    let op = Operator::new(config.into_builder())?;
     ensure_channel_initialized_with_channel_metadata(&op, channel_metadata).await
 }
 
@@ -2189,7 +2283,7 @@ pub async fn ensure_channel_initialized_fs_with_channel_metadata(
 #[cfg(feature = "s3")]
 pub async fn ensure_channel_initialized_s3(
     channel: &Url,
-    credentials: &ResolvedS3Credentials,
+    credentials: &S3CredentialSource,
 ) -> anyhow::Result<()> {
     ensure_channel_initialized_s3_with_channel_metadata(
         channel,
@@ -2204,14 +2298,10 @@ pub async fn ensure_channel_initialized_s3(
 #[cfg(feature = "s3")]
 pub async fn ensure_channel_initialized_s3_with_channel_metadata(
     channel: &Url,
-    credentials: &ResolvedS3Credentials,
+    credentials: &S3CredentialSource,
     channel_metadata: ChannelMetadata,
 ) -> anyhow::Result<()> {
-    let s3_config = s3_config(credentials, channel)?;
-
-    let op = Operator::new(s3_config.into_builder())?
-        .layer(RetryLayer::new())
-        .finish();
+    let op = s3_operator(credentials, channel)?;
     ensure_channel_initialized_with_channel_metadata(&op, channel_metadata).await
 }
 
@@ -2220,10 +2310,7 @@ mod tests {
     use std::str::FromStr;
 
     use indexmap::IndexMap;
-    use rattler_conda_types::Version;
-    use rattler_conda_types::{
-        PackageName, UrlOrPath, WhlPackageRecord, package::ArchiveIdentifier,
-    };
+    use rattler_conda_types::{Flag, package::ArchiveIdentifier};
 
     use super::*;
 
@@ -2233,7 +2320,7 @@ mod tests {
         let package_record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
             Version::from_str("1.0").unwrap(),
-            "py_0".to_string(),
+            "py_0".parse::<BuildString>().unwrap(),
         );
         let wheel_url = UrlOrPath::Path("demo-1.0-py_0.whl".to_string());
 
@@ -2363,6 +2450,19 @@ mod tests {
     }
 
     #[test]
+    fn indexer_rejects_oversized_revision_messages() {
+        let err = validate_configured_repodata_revisions(&[RepodataRevisionSelection {
+            revision: RepodataRevision::V3,
+            message: Some("é".repeat(4097)),
+        }])
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("repodata revision messages may not exceed 8192 bytes")
+        );
+    }
+
+    #[test]
     fn indexer_rejects_unsupported_producer_maps() {
         for key in ["v4", "V3", "v03", "v18446744073709551616"] {
             let repodata =
@@ -2412,6 +2512,116 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn invalid_patched_v3_dependency_is_rejected_before_any_repodata_write() {
+        let channel = tempfile::tempdir().unwrap();
+        let mut config = FsConfig::default();
+        config.root = Some(channel.path().to_string_lossy().to_string());
+        let op = Operator::new(config.into_builder()).unwrap();
+        op.create_dir("noarch/").await.unwrap();
+        op.write("noarch/repodata_from_packages.json", "source sentinel")
+            .await
+            .unwrap();
+        op.write("noarch/repodata.json", "published sentinel")
+            .await
+            .unwrap();
+
+        let identifier = ArchiveIdentifier::from_str("v3-demo-1.0-0").unwrap();
+        let mut repodata = RepoData {
+            info: None,
+            packages: IndexMap::default(),
+            conda_packages: IndexMap::default(),
+            v3: V3Packages::default(),
+            removed: HashSet::default(),
+            version: Some(1),
+        };
+        repodata.v3.conda.insert(
+            identifier.clone(),
+            PackageRecord::new(
+                PackageName::new_unchecked("v3-demo"),
+                Version::from_str("1.0").unwrap(),
+                "0".parse::<BuildString>().unwrap(),
+            ),
+        );
+        let patch = serde_json::from_value::<PatchInstructions>(serde_json::json!({
+            "v3": {
+                "conda": {
+                    (identifier.to_string()): { "depends": ["python[version="] }
+                }
+            }
+        }))
+        .unwrap();
+        let metadata = RepodataMetadataCollection::new(
+            &op,
+            Subdir::NoArch,
+            true,
+            false,
+            false,
+            PreconditionChecks::Disabled,
+        )
+        .await
+        .unwrap();
+
+        let error = write_repodata(repodata, Some(patch), Subdir::NoArch, op, &metadata)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("failed to parse v3 repodata MatchSpec in depends")
+        );
+        assert_eq!(
+            std::fs::read_to_string(channel.path().join("noarch/repodata_from_packages.json"))
+                .unwrap(),
+            "source sentinel"
+        );
+        assert_eq!(
+            std::fs::read_to_string(channel.path().join("noarch/repodata.json")).unwrap(),
+            "published sentinel"
+        );
+    }
+
+    async fn index_empty_channel(base_url: Option<String>) -> serde_json::Value {
+        let channel = tempfile::tempdir().unwrap();
+        index_fs_with_channel_metadata(
+            IndexFsConfig {
+                channel: channel.path().to_path_buf(),
+                target_platform: Some(Subdir::NoArch),
+                repodata_patch: None,
+                write_zst: false,
+                write_shards: false,
+                repodata_revisions: Vec::new(),
+                package_revision_assignment: PackageRevisionAssignment::default(),
+                force: false,
+                max_parallel: 1,
+                multi_progress: None,
+            },
+            ChannelMetadata {
+                base_url,
+                ..ChannelMetadata::default()
+            },
+        )
+        .await
+        .unwrap();
+        serde_json::from_slice(&std::fs::read(channel.path().join("noarch/repodata.json")).unwrap())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn indexer_writes_empty_v3_and_base_url_appropriate_repodata_version() {
+        let without_base_url = index_empty_channel(None).await;
+        let with_base_url = index_empty_channel(Some("../packages/".to_string())).await;
+
+        for repodata in [&without_base_url, &with_base_url] {
+            for map in ["packages", "packages.conda", "v3"] {
+                assert_eq!(repodata[map], serde_json::json!({}), "missing {map}");
+            }
+        }
+        assert_eq!(without_base_url["repodata_version"], 1);
+        assert_eq!(with_base_url["repodata_version"], 2);
+        assert_eq!(with_base_url["info"]["base_url"], "../packages/");
+    }
+
     #[test]
     fn latest_assignment_rejects_future_revision_demotion() {
         let filename = DistArchiveIdentifier::try_from_filename("demo-1.0-0.tar.bz2").unwrap();
@@ -2419,7 +2629,7 @@ mod tests {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
                 Version::from_str("1.0").unwrap(),
-                "0".to_string(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: RepodataRevision::from(4),
             matchspecs: None,
@@ -2445,7 +2655,7 @@ mod tests {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
                 Version::from_str("1.0").unwrap(),
-                "0".to_string(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: RepodataRevision::V3,
             matchspecs: None,
@@ -2478,7 +2688,7 @@ mod tests {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
             Version::from_str("1.0").unwrap(),
-            "0".to_string(),
+            "0".parse::<BuildString>().unwrap(),
         );
         record.depends = vec!["python[extras=[\"test\"]]".to_string()];
         repodata.packages.insert(
@@ -2532,11 +2742,13 @@ mod tests {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
             Version::from_str("1.0").unwrap(),
-            "0".to_string(),
+            "0".parse::<BuildString>().unwrap(),
         );
         let patch = serde_json::from_value(serde_json::json!({
             "depends": ["python >=3.10"],
-            "constrains": ["python >=3.10"]
+            "constrains": ["python >=3.10"],
+            "extra_depends": { "test": ["pytest >=8"] },
+            "flags": ["cuda"]
         }))
         .unwrap();
         record.apply_patch(&patch);
@@ -2555,6 +2767,8 @@ mod tests {
         let record = &repodata.v3.tar_bz2[&identifier];
         assert_eq!(record.depends, ["python[version=\">=3.10\"]"]);
         assert_eq!(record.constrains, ["python[version=\">=3.10\"]"]);
+        assert_eq!(record.extra_depends["test"], ["pytest[version=\">=8\"]"]);
+        assert_eq!(record.flags, [Flag::new_unchecked("cuda")]);
     }
 
     #[test]
@@ -2563,7 +2777,7 @@ mod tests {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
             Version::from_str("1.0").unwrap(),
-            "0".to_string(),
+            "0".parse::<BuildString>().unwrap(),
         );
         record.depends = vec!["python >=3.10".to_string()];
         record.constrains = vec!["python >=3.10".to_string()];
@@ -2594,13 +2808,47 @@ mod tests {
     }
 
     #[test]
+    fn legacy_records_with_flags_are_indexed_into_legacy_maps() {
+        let filename = DistArchiveIdentifier::try_from_filename("demo-1.0-0.conda").unwrap();
+        let mut record = PackageRecord::new(
+            PackageName::new_unchecked("demo"),
+            Version::from_str("1.0").unwrap(),
+            "0".parse::<BuildString>().unwrap(),
+        );
+        record.flags = vec![Flag::new_unchecked("cuda")];
+
+        let mut conda_packages = IndexMap::default();
+        let mut v3 = V3Packages::default();
+        insert_package_record_by_revision(
+            &mut IndexMap::default(),
+            &mut conda_packages,
+            &mut v3,
+            filename.clone(),
+            IndexedPackageRecord {
+                record,
+                repodata_revision: RepodataRevision::Legacy,
+                matchspecs: None,
+                wheel_url: None,
+            },
+            RepodataRevision::Legacy,
+        )
+        .unwrap();
+
+        assert!(v3.is_empty());
+        assert_eq!(
+            conda_packages[&filename].flags,
+            [Flag::new_unchecked("cuda")]
+        );
+    }
+
+    #[test]
     fn indexer_only_produces_legacy_and_v3_package_layouts() {
         let filename = DistArchiveIdentifier::try_from_filename("demo-1.0-0.tar.bz2").unwrap();
         let indexed_record = |revision| IndexedPackageRecord {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
                 Version::from_str("1.0").unwrap(),
-                "0".to_string(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: revision,
             matchspecs: None,

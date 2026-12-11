@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from rattler.rattler import (
     PyFileMode,
@@ -186,11 +186,47 @@ class PathsJson:
 
         return paths_json
 
+    def sort(self) -> None:
+        """
+        Sorts the entries in `paths` in-place by their `relative_path` (`_path`).
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> paths_json.sort()
+        >>> paths_json
+        PathsJson()
+        >>>
+        ```
+        """
+        self._inner.sort()
+
     def __repr__(self) -> str:
         """
         Returns a representation of the PathsJson.
         """
         return "PathsJson()"
+
+    def to_json(self) -> str:
+        """
+        Returns a JSON string representation of the PathsJson.
+
+        Examples
+        --------
+        ```python
+        >>> paths = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> json_data = paths.to_json()
+        >>> "paths" in json_data
+        True
+        >>>
+        ```
+        """
+        return self._inner.to_json()
 
 
 class PathsEntry:
@@ -609,6 +645,49 @@ class PrefixPlaceholder:
         ```
         """
         return self._inner.placeholder
+
+    @property
+    def experimental_offsets(self) -> list[dict[str, Any]] | None:
+        """
+        The placeholder's occurrences in the file, recorded per encoding.
+
+        Returns `None` when the field is absent or invalid, or a list of offset groups mirroring
+        the JSON: `[{"encoding": str, "ranges": list[int] | list[list[int]]}]`. `ranges` is a
+        `list[int]` for text-mode files and a `list[list[int]]` for binary-mode files (grouped by
+        c-string). Occurrences inside the shebang region (see `shebang_length`) are excluded.
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> entry = paths_json.paths[-1]
+        >>> entry.prefix_placeholder.experimental_offsets
+        >>>
+        ```
+        """
+        return self._inner.experimental_offsets
+
+    @property
+    def experimental_shebang_length(self) -> int | None:
+        """
+        The length in bytes of the file's shebang region (the first line including its trailing
+        newline), or `None` when the file has no recorded shebang region or the recorded offsets
+        are invalid.
+
+        Examples
+        --------
+        ```python
+        >>> paths_json = PathsJson.from_path(
+        ...     "../test-data/conda-22.9.0-py38haa244fe_2-paths.json"
+        ... )
+        >>> entry = paths_json.paths[-1]
+        >>> entry.prefix_placeholder.experimental_shebang_length
+        >>>
+        ```
+        """
+        return self._inner.experimental_shebang_length
 
     @classmethod
     def _from_py_prefix_placeholder(cls, py_prefix_placeholder: PyPrefixPlaceholder) -> PrefixPlaceholder:

@@ -1,7 +1,7 @@
 //! Provides an solver implementation based on the [`rattler_libsolv_c`] crate.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::CString,
     mem::ManuallyDrop,
 };
@@ -21,7 +21,10 @@ use wrapper::{
     solve_goal::SolveGoal,
 };
 
-use crate::{ChannelPriority, IntoRepoData, SolveError, SolveStrategy, SolverRepoData, SolverTask};
+use crate::{
+    ChannelPriority, IntoRepoData, SolveError, SolveStrategy, SolverRepoData, SolverTask,
+    priority_tier::PriorityTier,
+};
 
 mod input;
 mod libc_byte_slice;
@@ -37,6 +40,10 @@ pub struct RepoData<'a> {
 
     /// The in-memory .solv file built from the records (if available)
     pub solv_file: Option<&'a LibcByteSlice>,
+
+    /// The multichannel the channel of these records belongs to, see
+    /// [`crate::ChannelRepoData`].
+    pub multi_channel: Option<&'a str>,
 }
 
 impl<'a> FromIterator<&'a RepoDataRecord> for RepoData<'a> {
@@ -44,6 +51,7 @@ impl<'a> FromIterator<&'a RepoDataRecord> for RepoData<'a> {
         Self {
             records: Vec::from_iter(iter),
             solv_file: None,
+            multi_channel: None,
         }
     }
 }
@@ -55,11 +63,25 @@ impl<'a> RepoData<'a> {
         Self {
             records: records.into(),
             solv_file: None,
+            multi_channel: None,
         }
+    }
+
+    /// Returns the channel priority tier of these records.
+    fn priority_tier(&self) -> Option<PriorityTier<'a>> {
+        let first = self.records.first()?;
+        Some(PriorityTier::new(
+            self.multi_channel,
+            first.channel.as_deref(),
+        ))
     }
 }
 
-impl<'a> SolverRepoData<'a> for RepoData<'a> {}
+impl<'a> SolverRepoData<'a> for RepoData<'a> {
+    fn set_multi_channel(&mut self, name: &'a str) {
+        self.multi_channel = Some(name);
+    }
+}
 
 /// Convenience method that converts a string reference to a `CString`,
 /// replacing NUL characters with whitespace (`b' '`)
@@ -145,6 +167,15 @@ impl super::SolverImpl for Solver {
             ]));
         }
 
+        // libsolv's candidate policy always consults the repo priority before
+        // the version, so the version-first ordering (version, then channel,
+        // then build number) cannot be expressed through repo priorities.
+        if task.channel_priority == ChannelPriority::VersionFirst {
+            return Err(SolveError::UnsupportedOperations(vec![
+                "version-first channel priority".to_string(),
+            ]));
+        }
+
         for spec in task.specs.iter().chain(task.constraints.iter()) {
             ensure_matchspec_flags_supported(spec)?;
         }
@@ -164,45 +195,41 @@ impl super::SolverImpl for Solver {
             .map(IntoRepoData::into)
             .collect();
 
-        // Determine the channel priority for each channel in the repodata in the order
-        // in which the repodatas are passed, where the first channel will have
-        // the highest priority value and each successive channel will descend
-        // in priority value. If not strict, the highest priority value will be
-        // 0 and the channel priority map will not be populated as it will
-        // not be used.
+        // Determine the channel priority for each priority tier in the repodata in the
+        // order in which the repodatas are passed, where the first tier will have
+        // the highest priority value and each successive tier will descend
+        // in priority value. A tier is either a single channel or all channels of
+        // a multichannel, which therefore share one priority. If not strict, the
+        // highest priority value will be 0 and the channel priority map will not
+        // be populated as it will not be used.
         // Both `Strict` and `Flexible` channel priority assign descending
-        // priorities to the channels in order. The difference is only in the
+        // priorities to the tiers in order. The difference is only in the
         // `SOLVER_FLAG_STRICT_REPO_PRIORITY` flag set below: with it enabled
-        // the solver never crosses channel boundaries, while with it
-        // disabled the solver prefers higher-priority channels but
+        // the solver never crosses tier boundaries, while with it
+        // disabled the solver prefers higher-priority tiers but
         // falls back to lower-priority ones when required to find a solution.
         let use_channel_priority = matches!(
             task.channel_priority,
             ChannelPriority::Strict | ChannelPriority::Flexible
         );
         let mut highest_priority: i32 = 0;
-        let channel_priority = if use_channel_priority {
-            let mut seen_channels = HashSet::new();
-            let mut channel_order = Vec::new();
-            for channel in repodatas
-                .iter()
-                .filter(|&r| !r.records.is_empty())
-                .map(|r| r.records[0].channel.clone())
-            {
-                if !seen_channels.contains(&channel) {
-                    channel_order.push(channel.clone());
-                    seen_channels.insert(channel);
+        let tier_priority = if use_channel_priority {
+            let mut seen_tiers = HashSet::new();
+            let mut tier_order = Vec::new();
+            for tier in repodatas.iter().filter_map(RepoData::priority_tier) {
+                if seen_tiers.insert(tier) {
+                    tier_order.push(tier);
                 }
             }
-            let mut channel_priority = HashMap::new();
-            for (index, channel) in channel_order.iter().enumerate() {
-                let reverse_index = channel_order.len() - index;
+            let mut tier_priority = HashMap::new();
+            for (index, tier) in tier_order.iter().enumerate() {
+                let reverse_index = tier_order.len() - index;
                 if index == 0 {
                     highest_priority = reverse_index as i32;
                 }
-                channel_priority.insert(channel.clone(), reverse_index as i32);
+                tier_priority.insert(*tier, reverse_index as i32);
             }
-            channel_priority
+            tier_priority
         } else {
             HashMap::new()
         };
@@ -218,14 +245,14 @@ impl super::SolverImpl for Solver {
         let mut repo_mapping = HashMap::new();
         let mut all_repodata_records = Vec::new();
         for repodata in repodatas.iter() {
-            if repodata.records.is_empty() {
+            let Some(tier) = repodata.priority_tier() else {
                 continue;
-            }
+            };
             let channel_name = &repodata.records[0].channel;
 
             // We dont want to drop the Repo, its stored in the pool anyway.
             let priority: i32 = if use_channel_priority {
-                *channel_priority.get(channel_name).unwrap()
+                *tier_priority.get(&tier).unwrap()
             } else {
                 0
             };
@@ -252,9 +279,17 @@ impl super::SolverImpl for Solver {
         }
 
         // Create a special pool for records that are already installed or locked.
+        //
+        // These records are favored, so a record newer than the cutoff is left
+        // out here as well. Otherwise the solver would prefer it over its
+        // excluded copy from the repodata.
         let repo = Repo::new(&pool, "locked", highest_priority);
-        let installed_solvables =
-            add_repodata_records(&pool, &repo, task.locked_packages.iter().copied(), None)?;
+        let installed_solvables = add_repodata_records(
+            &pool,
+            &repo,
+            task.locked_packages.iter().copied(),
+            task.exclude_newer.as_ref(),
+        )?;
 
         // Also add the installed records to the repodata
         repo_mapping.insert(repo.id(), repo_mapping.len());
@@ -268,6 +303,63 @@ impl super::SolverImpl for Solver {
         // Also add the installed records to the repodata
         repo_mapping.insert(repo.id(), repo_mapping.len());
         all_repodata_records.push(task.pinned_packages.clone());
+
+        // Create a special pool for additional records. These are plain
+        // candidates: unlike the locked and pinned records they are neither
+        // favored nor locked.
+        //
+        // Channel priority must not discard an additional record, but an
+        // additional record must not make strict channel priority discard a
+        // channel record either. Give each record the priority of the
+        // highest-priority channel that already contains its package name; if
+        // no channel contains it, fall back to the highest priority.
+        let mut additional_repos = Vec::new();
+        if !task.additional_packages.is_empty() {
+            let mut package_priority = HashMap::new();
+
+            for repodata in &repodatas {
+                let Some(tier) = repodata.priority_tier() else {
+                    continue;
+                };
+                let priority = if use_channel_priority {
+                    *tier_priority.get(&tier).unwrap()
+                } else {
+                    0
+                };
+
+                for record in repodata.records.iter().copied() {
+                    package_priority
+                        .entry(record.package_record.name.as_normalized())
+                        .and_modify(|existing: &mut i32| *existing = (*existing).max(priority))
+                        .or_insert(priority);
+                }
+            }
+
+            let mut by_priority: BTreeMap<i32, Vec<&RepoDataRecord>> = BTreeMap::new();
+            for record in task.additional_packages.iter().copied() {
+                let priority = package_priority
+                    .get(record.package_record.name.as_normalized())
+                    .copied()
+                    .unwrap_or(highest_priority);
+                by_priority.entry(priority).or_default().push(record);
+            }
+
+            // Create the highest-priority groups first and keep the repos alive
+            // until the solve has completed.
+            for (priority, records) in by_priority.into_iter().rev() {
+                let repo = Repo::new(&pool, format!("additional-{priority}"), priority);
+                add_repodata_records(
+                    &pool,
+                    &repo,
+                    records.iter().copied(),
+                    task.exclude_newer.as_ref(),
+                )?;
+
+                repo_mapping.insert(repo.id(), repo_mapping.len());
+                all_repodata_records.push(records);
+                additional_repos.push(repo);
+            }
+        }
 
         // Create data-structures for solving
         pool.create_whatprovides();

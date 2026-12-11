@@ -7,6 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1](https://github.com/conda/rattler/compare/rattler_sigstore-v0.5.0...rattler_sigstore-v0.5.1) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.5.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.4.0...rattler_sigstore-v0.5.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.4.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.5...rattler_sigstore-v0.4.0) - 2026-12-02
+
+### Fixed
+
+- *(sigstore)* strip URL from sidecar fetch error sources ([#3255](https://github.com/conda/rattler/pull/3255))
+- *(sigstore)* bind attestations to the record's name, version and build ([#3233](https://github.com/conda/rattler/pull/3233))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.3.5](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.4...rattler_sigstore-v0.3.5) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.4](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.3...rattler_sigstore-v0.3.4) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.3](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.2...rattler_sigstore-v0.3.3) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.2](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.1...rattler_sigstore-v0.3.2) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.1](https://github.com/conda/rattler/compare/rattler_sigstore-v0.3.0...rattler_sigstore-v0.3.1) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.3.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.5...rattler_sigstore-v0.3.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** update the `sigstore-*` crates to 0.15.1. The re-exported `Bundle`, `TransparencyLogEntry`, `CertificateInfo`, `FulcioCiClaims` and `TrustedRoot` are now the 0.15 types ([#2977](https://github.com/conda/rattler/pull/2977))
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.2.5](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.4...rattler_sigstore-v0.2.5) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.2.4](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.3...rattler_sigstore-v0.2.4) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.2.3](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.2...rattler_sigstore-v0.2.3) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.2.2](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.1...rattler_sigstore-v0.2.2) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.2.1](https://github.com/conda/rattler/compare/rattler_sigstore-v0.2.0...rattler_sigstore-v0.2.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.2.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.1.0...rattler_sigstore-v0.2.0) - 2026-09-29
+
+### Added
+
+- *(sigstore)* add FulcioCiClaims from `1.3.6.1.4.1.57264.1` ([#2844](https://github.com/conda/rattler/pull/2844))
+
 ## [0.1.0](https://github.com/conda/rattler/compare/rattler_sigstore-v0.0.0...rattler_sigstore-v0.1.0) - 2026-09-23
 
 ### Added

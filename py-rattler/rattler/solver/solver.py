@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Literal
 from rattler.channel.channel import Channel
 from rattler.channel.channel_priority import ChannelPriority
 from rattler.match_spec.match_spec import MatchSpec
-from rattler.platform.platform import Platform, PlatformLiteral
+from rattler.platform.subdir import Subdir, SubdirLiteral
 from rattler.rattler import PyMatchSpec, py_solve, py_solve_with_sparse_repodata
 from rattler.repo_data.gateway import ChannelRelationsMode, Gateway, _convert_sources
+from rattler.repo_data.multi_source import MultiSource
 from rattler.repo_data.record import RepoDataRecord
 from rattler.repo_data.sparse import PackageFormatSelection, SparseRepoData
 from rattler.virtual_package.generic import GenericVirtualPackage
@@ -27,12 +28,13 @@ TimestampPolicy = Literal["allow-missing", "require-timestamp", "require-indexed
 
 
 async def solve(
-    sources: Sequence[Channel | str | RepoDataSource | SparseRepoData],
+    sources: Sequence[Channel | MultiSource | str | RepoDataSource | SparseRepoData],
     specs: Sequence[MatchSpec | str],
     gateway: Gateway | None = None,
-    platforms: Sequence[Platform | PlatformLiteral] | None = None,
+    platforms: Sequence[Subdir | SubdirLiteral] | None = None,
     locked_packages: Sequence[RepoDataRecord] | None = None,
     pinned_packages: Sequence[RepoDataRecord] | None = None,
+    additional_packages: Sequence[RepoDataRecord] | None = None,
     virtual_packages: Sequence[GenericVirtualPackage | VirtualPackage] | None = None,
     timeout: datetime.timedelta | None = None,
     channel_priority: ChannelPriority = ChannelPriority.Strict,
@@ -43,6 +45,7 @@ async def solve(
     channel_relations_max_depth: int | None = None,
     add_pip_as_python_dependency: bool = False,
     timestamp_policy: TimestampPolicy = "require-timestamp",
+    package_format_selection: PackageFormatSelection | None = None,
 ) -> list[RepoDataRecord]:
     """
     Resolve the dependencies and return the `RepoDataRecord`s
@@ -50,7 +53,8 @@ async def solve(
 
     Arguments:
         sources: The sources to query for the packages. Can be channels (by name, URL,
-                 or Channel object), custom RepoDataSource implementations or SparseRepoData objects.
+                 or Channel object), `MultiSource` groups, custom RepoDataSource implementations or
+                 SparseRepoData objects.
         specs: A list of matchspec to solve.
         platforms: The platforms to query for the packages. If `None` the current platform and
                 `noarch` is used.
@@ -70,11 +74,26 @@ async def solve(
                  there is a variant available in the `pinned_packages` field it
                  will always select that version no matter what even if that
                  means other packages have to be downgraded.
+        additional_packages: Records that are candidates in the solve, without any
+                 preference. Unlike `locked_packages`, these packages are not
+                 favored. And unlike `pinned_packages`, they do not restrict the candidates
+                 for their package. Use them for records already installed in a prefix that
+                 may come from channels no longer in `available_packages`. Channel priority
+                 treats each record as if it came from the highest-priority channel channel
+                 in `available_packages` that contains a package with the same name, or from
+                 the highest-priority channel when none does. As a result:
+                   - with `ChannelPriority.Strict`, strict channel priority never removes
+                     these records, and they never cause a channel record to be removed.
+                   - with `ChannelPriority.Flexible`, they compete with records from the same channel
+                   - with `ChannelPriority.Disabled`, they compete with all records
+                   - with `ChannelPriority.VersionFirst`, they compete with all records and
+                     rank with that channel when versions tie
+                 A record from a lower-priority channel therefore competes with higher-priority
+                 channels. For example, an installed `foo 3.0` from a lower-priority channel is selected
+                 over `foo 2.0` from a higher-priority channel
         virtual_packages: A list of virtual packages considered active.
-        channel_priority: (Default = ChannelPriority.Strict) When `ChannelPriority.Strict`
-                 the channel that the package is first found in will be used as
-                 the only channel for that package. When `ChannelPriority.Disabled`
-                 it will search for every package in every channel.
+        channel_priority: (Default = ChannelPriority.Strict) How the order of the
+                 channels affects the solve, see `ChannelPriority` for available modes.
         timeout:    The maximum time the solver is allowed to run.
         exclude_newer: Exclude any record that is newer than the given datetime,
             or newer than the cutoff produced by subtracting a timedelta from now.
@@ -104,6 +123,9 @@ async def solve(
             ``channel_relations``. ``0`` behaves like ``channel_relations="disabled"``.
         add_pip_as_python_dependency: Add `pip` as a dependency of Python 2 and 3
             package records before solving.
+        package_format_selection: Which archive formats of a package are considered when
+            the same build is available in more than one format. Applies to every source.
+            `None` uses the gateway default (`PackageFormatSelection.PREFER_CONDA`).
 
     Returns:
         Resolved list of `RepoDataRecord`s.
@@ -111,15 +133,14 @@ async def solve(
     if gateway is None:
         gateway = Gateway()
 
-    platforms = platforms if platforms is not None else [Platform.current(), Platform("noarch")]
+    platforms = platforms if platforms is not None else [Subdir.current(), Subdir("noarch")]
 
     return [
         RepoDataRecord._from_py_record(solved_package)
         for solved_package in await py_solve(
             sources=_convert_sources(sources),
             platforms=[
-                platform._inner if isinstance(platform, Platform) else Platform(platform)._inner
-                for platform in platforms
+                platform._inner if isinstance(platform, Subdir) else Subdir(platform)._inner for platform in platforms
             ],
             specs=[
                 spec._match_spec if isinstance(spec, MatchSpec) else PyMatchSpec(str(spec), True, True)
@@ -128,6 +149,7 @@ async def solve(
             gateway=gateway._gateway,
             locked_packages=[package._record for package in locked_packages or []],
             pinned_packages=[package._record for package in pinned_packages or []],
+            additional_packages=[package._record for package in additional_packages or []],
             virtual_packages=[
                 v_package.into_generic()._generic_virtual_package
                 if isinstance(v_package, VirtualPackage)
@@ -155,15 +177,17 @@ async def solve(
             channel_relations=channel_relations,
             channel_relations_max_depth=channel_relations_max_depth,
             add_pip_as_python_dependency=add_pip_as_python_dependency,
+            package_format_selection=package_format_selection.value if package_format_selection is not None else None,
         )
     ]
 
 
 async def solve_with_sparse_repodata(
     specs: Sequence[MatchSpec | str],
-    sparse_repodata: Sequence[SparseRepoData],
+    sparse_repodata: Sequence[SparseRepoData | MultiSource],
     locked_packages: Sequence[RepoDataRecord] | None = None,
     pinned_packages: Sequence[RepoDataRecord] | None = None,
+    additional_packages: Sequence[RepoDataRecord] | None = None,
     virtual_packages: Sequence[GenericVirtualPackage | VirtualPackage] | None = None,
     timeout: datetime.timedelta | None = None,
     channel_priority: ChannelPriority = ChannelPriority.Strict,
@@ -184,7 +208,8 @@ async def solve_with_sparse_repodata(
 
     Arguments:
         specs: A list of matchspec to solve.
-        sparse_repodata: The repodata to query for the packages.
+        sparse_repodata: The repodata to query for the packages. A `MultiSource` of
+            `SparseRepoData` makes its repodata share a single channel priority tier.
         locked_packages: Records of packages that are previously selected.
                  If the solver encounters multiple variants of a single
                  package (identified by its name), it will sort the records
@@ -200,11 +225,26 @@ async def solve_with_sparse_repodata(
                  there is a variant available in the `pinned_packages` field it
                  will always select that version no matter what even if that
                  means other packages have to be downgraded.
+        additional_packages: Records that are candidates in the solve, without any
+                 preference. Unlike `locked_packages`, these packages are not
+                 favored. And unlike `pinned_packages`, they do not restrict the candidates
+                 for their package. Use them for records already installed in a prefix that
+                 may come from channels no longer in `available_packages`. Channel priority
+                 treats each record as if it came from the highest-priority channel channel
+                 in `available_packages` that contains a package with the same name, or from
+                 the highest-priority channel when none does. As a result:
+                   - with `ChannelPriority.Strict`, strict channel priority never removes
+                     these records, and they never cause a channel record to be removed.
+                   - with `ChannelPriority.Flexible`, they compete with records from the same channel
+                   - with `ChannelPriority.Disabled`, they compete with all records
+                   - with `ChannelPriority.VersionFirst`, they compete with all records and
+                     rank with that channel when versions tie
+                 A record from a lower-priority channel therefore competes with higher-priority
+                 channels. For example, an installed `foo 3.0` from a lower-priority channel is selected
+                 over `foo 2.0` from a higher-priority channel
         virtual_packages: A list of virtual packages considered active.
-        channel_priority: (Default = ChannelPriority.Strict) When `ChannelPriority.Strict`
-                 the channel that the package is first found in will be used as
-                 the only channel for that package. When `ChannelPriority.Disabled`
-                 it will search for every package in every channel.
+        channel_priority: (Default = ChannelPriority.Strict) How the order of the
+                 channels affects the solve, see `ChannelPriority` for available modes.
         timeout:    The maximum time the solver is allowed to run.
         exclude_newer: Exclude any record that is newer than the given datetime,
             or newer than the cutoff produced by subtracting a timedelta from now.
@@ -231,6 +271,22 @@ async def solve_with_sparse_repodata(
     Returns:
         Resolved list of `RepoDataRecord`s.
     """
+    # Flatten the groups, remembering the group of every repodata.
+    flat_repodata: list[SparseRepoData] = []
+    multi_sources: list[str | None] = []
+    for entry in sparse_repodata:
+        if isinstance(entry, MultiSource):
+            for source in entry.sources:
+                if not isinstance(source, SparseRepoData):
+                    raise TypeError(
+                        f"MultiSource '{entry.name}' can only contain SparseRepoData here, got {type(source).__name__}"
+                    )
+                flat_repodata.append(source)
+                multi_sources.append(entry.name)
+        else:
+            flat_repodata.append(entry)
+            multi_sources.append(None)
+
     return [
         RepoDataRecord._from_py_record(solved_package)
         for solved_package in await py_solve_with_sparse_repodata(
@@ -238,9 +294,11 @@ async def solve_with_sparse_repodata(
                 spec._match_spec if isinstance(spec, MatchSpec) else PyMatchSpec(str(spec), True, True)
                 for spec in specs
             ],
-            sparse_repodata=[package._sparse for package in sparse_repodata],
+            sparse_repodata=[package._sparse for package in flat_repodata],
+            multi_sources=multi_sources,
             locked_packages=[package._record for package in locked_packages or []],
             pinned_packages=[package._record for package in pinned_packages or []],
+            additional_packages=[package._record for package in additional_packages or []],
             virtual_packages=[
                 v_package.into_generic()._generic_virtual_package
                 if isinstance(v_package, VirtualPackage)

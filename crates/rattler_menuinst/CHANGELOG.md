@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.3...rattler_menuinst-v0.5.4) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.5.3](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.2...rattler_menuinst-v0.5.3) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.5.2](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.1...rattler_menuinst-v0.5.2) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.5.1](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.0...rattler_menuinst-v0.5.1) - 2026-11-16
+
+### Other
+
+- updated the following local packages: rattler_shell
+
+## [0.5.0](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.10...rattler_menuinst-v0.5.0) - 2026-11-12
+
+### Other
+
+- Merge commit from fork
+
+## [0.4.10](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.9...rattler_menuinst-v0.4.10) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.4.9](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.8...rattler_menuinst-v0.4.9) - 2026-11-04
+
+### Other
+
+- *(ci)* Update Rust crate windows-registry to 0.100 ([#3073](https://github.com/conda/rattler/pull/3073))
+- *(ci)* Update Rust crate quick-xml to 0.42 ([#3070](https://github.com/conda/rattler/pull/3070))
+
+## [0.4.8](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.7...rattler_menuinst-v0.4.8) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.7](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.6...rattler_menuinst-v0.4.7) - 2026-10-30
+
+### Other
+
+- *(ci)* Update Rust crate configparser to v3.3.0 ([#3052](https://github.com/conda/rattler/pull/3052))
+
+## [0.4.6](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.5...rattler_menuinst-v0.4.6) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.5](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.4...rattler_menuinst-v0.4.5) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.4](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.3...rattler_menuinst-v0.4.4) - 2026-10-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.3](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.2...rattler_menuinst-v0.4.3) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.2](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.1...rattler_menuinst-v0.4.2) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.4.1](https://github.com/conda/rattler/compare/rattler_menuinst-v0.4.0...rattler_menuinst-v0.4.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_shell
+
+## [0.4.0](https://github.com/conda/rattler/compare/rattler_menuinst-v0.3.1...rattler_menuinst-v0.4.0) - 2026-09-29
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
 ## [0.3.1](https://github.com/conda/rattler/compare/rattler_menuinst-v0.3.0...rattler_menuinst-v0.3.1) - 2026-09-23
 
 ### Added

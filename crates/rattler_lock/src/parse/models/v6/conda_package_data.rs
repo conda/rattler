@@ -11,7 +11,8 @@ use crate::{
 use rattler_conda_types::package::DistArchiveIdentifier;
 use rattler_conda_types::{
     BuildNumber, ChannelUrl, Flag, NoArchType, PackageName, PackageRecord, PackageUrl,
-    VersionWithSource, package::CondaArchiveIdentifier,
+    VersionWithSource,
+    package::{BuildString, CondaArchiveIdentifier},
 };
 use rattler_digest::{Md5Hash, Sha256Hash, serde::SerializableHash};
 use serde::Deserialize;
@@ -171,7 +172,7 @@ impl<'a> TryFrom<CondaPackageDataModel<'a>> for LegacyCondaPackageData {
 
         let package_record = PackageRecord {
             attestations_sha256: None,
-            build,
+            build: BuildString::new_unchecked(build),
             build_number,
             constrains: value.constrains.into_owned(),
             depends: value.depends.into_owned(),
@@ -231,7 +232,7 @@ impl<'a> TryFrom<CondaPackageDataModel<'a>> for LegacyCondaPackageData {
             Ok(LegacyCondaPackageData::Source(LegacyCondaSourceData {
                 package_record,
                 location: value.location,
-                variants: value.variants.map(Cow::into_owned).unwrap_or_default(),
+                variants: value.variants.map_or_default(Cow::into_owned),
                 package_build_source: value.package_build_source,
                 sources: value.sources,
             }))

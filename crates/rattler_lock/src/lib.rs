@@ -46,9 +46,11 @@
 //!
 //! Initially the lock-file format was based on [`conda-lock`](https://github.com/conda/conda-lock)
 //! but over time significant changes have been made compared to the original
-//! conda-lock format. Conda-lock files (e.g. `conda-lock.yml` files) can still
-//! be parsed by this crate but the serialization format changed significantly.
-//! This means files created by this crate are not compatible with conda-lock.
+//! conda-lock format. The default serializer writes pixi lockfiles, not CEP-37.
+//! With the `conda-lock` feature enabled, use `conda_lock` for explicit,
+//! fallible conversion between CEP-37 and pixi, or `rattler_conda_lock` for
+//! source-aware CEP-37 reading and writing.
+//! The historical parser remains available for older lockfile formats.
 //!
 //! Conda-lock stores a lot of metadata to be able to verify if the lock-file is
 //! still valid given the sources/inputs. For example conda-lock contains a
@@ -81,6 +83,8 @@ use std::{collections::HashMap, io::Read, path::Path, sync::Arc};
 mod builder;
 mod channel;
 mod conda;
+#[cfg(feature = "conda-lock")]
+pub mod conda_lock;
 mod file_format_version;
 mod hash;
 pub mod options;
@@ -607,12 +611,12 @@ impl LockFile {
     /// Writes the conda lock to a file
     pub fn to_path(&self, path: &Path) -> Result<(), std::io::Error> {
         let file = std::fs::File::create(path)?;
-        serde_yaml::to_writer(file, self).map_err(std::io::Error::other)
+        yaml_serde::to_writer(file, self).map_err(std::io::Error::other)
     }
 
     /// Writes the conda lock to a string
     pub fn render_to_string(&self) -> Result<String, std::io::Error> {
-        serde_yaml::to_string(self).map_err(std::io::Error::other)
+        yaml_serde::to_string(self).map_err(std::io::Error::other)
     }
 
     /// Returns the platform with the given name.
@@ -1423,7 +1427,7 @@ packages:
         let lock_file = LockFile::builder()
             .with_platforms(vec![crate::PlatformData {
                 name: PlatformName::try_from("linux-64").unwrap(),
-                subdir: rattler_conda_types::Platform::Linux64,
+                subdir: rattler_conda_types::Subdir::Linux64,
                 virtual_packages: Vec::new(),
             }])
             .unwrap()
@@ -1465,6 +1469,48 @@ packages:
         // But if we render it again, the lockfile should look the same at least
         let rerendered_lock_file_two = parsed_lock_file.render_to_string().unwrap();
         assert_eq!(rendered_lock_file, rerendered_lock_file_two);
+    }
+
+    /// The multichannel of a channel survives a roundtrip, and channels
+    /// without one are written without the key.
+    #[test]
+    fn test_multichannel_roundtrip() {
+        let lock_file_str = "\
+version: 7
+platforms:
+  - name: linux-64
+environments:
+  default:
+    channels:
+      - url: https://conda.anaconda.org/conda-forge/
+      - url: https://repo.anaconda.com/pkgs/main/
+        multichannel: defaults
+      - url: https://repo.anaconda.com/pkgs/r/
+        multichannel: defaults
+    packages:
+      linux-64: []
+packages: []
+";
+        let lock_file = LockFile::from_str_with_base_directory(lock_file_str, None).unwrap();
+        let environment = lock_file.environment(DEFAULT_ENVIRONMENT_NAME).unwrap();
+        let channels = environment.channels();
+        let multichannels: Vec<_> = channels
+            .iter()
+            .map(|channel| channel.multichannel.as_deref())
+            .collect();
+        assert_eq!(multichannels, [None, Some("defaults"), Some("defaults")]);
+
+        let rendered = lock_file.render_to_string().unwrap();
+        assert_eq!(rendered.matches("multichannel: defaults").count(), 2);
+        let reparsed = LockFile::from_str_with_base_directory(&rendered, None).unwrap();
+        assert_eq!(
+            reparsed
+                .environment(DEFAULT_ENVIRONMENT_NAME)
+                .unwrap()
+                .channels(),
+            channels
+        );
+        similar_asserts::assert_eq!(rendered, reparsed.render_to_string().unwrap());
     }
 
     /// Verify that a source package with partial metadata (no version/subdir)
@@ -1695,7 +1741,7 @@ packages:
         // This catches mismatches between PackageSelector (which serializes
         // the inner UrlOrPath via Display) and the package data (which
         // serializes via Verbatim, preferring the `given` string).
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
@@ -1769,7 +1815,7 @@ packages:
         // the package path. This fails because the selector serializes the
         // inner UrlOrPath (producing "/tmp/project/my_pkg") while the package
         // serializes via Verbatim (producing "file:///tmp/project/my_pkg").
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
@@ -2183,7 +2229,7 @@ packages:
     fn builder_deduplicates_conda_source_packages() {
         use std::collections::BTreeMap;
 
-        use rattler_conda_types::{PackageName, PackageRecord};
+        use rattler_conda_types::{PackageName, PackageRecord, package::BuildString};
 
         use crate::{
             CondaPackageData, CondaSourceData, PlatformData, SourceData, SourceMetadata, UrlOrPath,
@@ -2204,7 +2250,7 @@ packages:
                 let mut r = PackageRecord::new(
                     PackageName::new_unchecked("my-source-pkg"),
                     version,
-                    "py_0".to_string(),
+                    "py_0".parse::<BuildString>().unwrap(),
                 );
                 r.subdir = "noarch".to_string();
                 r
@@ -2214,7 +2260,7 @@ packages:
         let lock_file = LockFile::builder()
             .with_platforms(vec![PlatformData {
                 name: PlatformName::try_from("linux-64").unwrap(),
-                subdir: rattler_conda_types::Platform::Linux64,
+                subdir: rattler_conda_types::Subdir::Linux64,
                 virtual_packages: Vec::new(),
             }])
             .unwrap()
@@ -2354,7 +2400,7 @@ packages:
         let lock_file = LockFile::builder()
             .with_platforms(vec![PlatformData {
                 name: PlatformName::try_from("linux-64").unwrap(),
-                subdir: rattler_conda_types::Platform::Linux64,
+                subdir: rattler_conda_types::Subdir::Linux64,
                 virtual_packages: Vec::new(),
             }])
             .unwrap()
@@ -2388,7 +2434,8 @@ packages:
         };
 
         use rattler_conda_types::{
-            PackageName, PackageRecord, Version, package::DistArchiveIdentifier,
+            PackageName, PackageRecord, Version,
+            package::{BuildString, DistArchiveIdentifier},
         };
         use url::Url;
 
@@ -2410,7 +2457,7 @@ packages:
                     ..PackageRecord::new(
                         PackageName::new_unchecked(name),
                         Version::from_str(version).unwrap(),
-                        "build0".into(),
+                        "build0".parse::<BuildString>().unwrap(),
                     )
                 },
                 location: Url::parse(&format!(

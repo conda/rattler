@@ -32,8 +32,8 @@ pub fn global_multi_progress() -> MultiProgress {
 }
 
 /// Returns the conda platform of the host, or an error when the host has none.
-pub fn host_platform() -> miette::Result<rattler_conda_types::Platform> {
-    rattler_conda_types::Platform::current().ok_or_else(|| {
+pub fn host_platform() -> miette::Result<rattler_conda_types::Subdir> {
+    rattler_conda_types::Subdir::current().ok_or_else(|| {
         miette::miette!(
             "the current host is not a known conda platform, specify the platform explicitly"
         )
@@ -82,6 +82,8 @@ enum Command {
     Link(commands::link::Opt),
     InjectIntoPrefix(commands::prefix::InjectOpt),
     RemoveFromPrefix(commands::prefix::RemoveFromPrefixOpt),
+    #[cfg(feature = "mount")]
+    Mount(commands::mount::Opt),
     Upload(Box<rattler_upload::upload::opt::UploadOpts>),
     List(commands::list::Opt),
     Exec(commands::exec::Opt),
@@ -162,6 +164,8 @@ async fn async_main() -> miette::Result<()> {
         Command::Link(opts) => commands::link::link(opts).await,
         Command::InjectIntoPrefix(opts) => commands::prefix::inject(opts, offline).await,
         Command::RemoveFromPrefix(opts) => commands::prefix::remove_from_prefix(opts).await,
+        #[cfg(feature = "mount")]
+        Command::Mount(opts) => commands::mount::mount(opts).await,
         Command::Upload(opts) => {
             if offline {
                 return Err(miette::miette!(

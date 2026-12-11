@@ -127,15 +127,21 @@ nav:
       - networking:
           - Client: client.md
       - package:
+          - BuildString: build_string.md
           - PackageName: package_name.md
           - PackageNameMatcher: package_name_matcher.md
+      - package_cache:
+          - PackageCache: package_cache.md
+          - PackageCacheLayer: package_cache_layer.md
+          - CacheIndex: cache_index.md
+          - ValidationMode: validation_mode.md
       - package_streaming:
           - download & extract: package_streaming.md
           - PackageArchive: package_archive.md
           - ArchiveEntry: archive_entry.md
-      - platform:
+      - subdir:
           - Arch: arch.md
-          - Platform: platform.md
+          - Subdir: subdir.md
       - prefix:
           - PrefixPaths: prefix_paths.md
           - PrefixRecord: prefix_record.md
@@ -153,6 +159,7 @@ nav:
           - Repodata: repo_data.md
           - WhoNeeds: who_needs.md
           - SparseRepoData: sparse_repo_data.md
+          - MultiSource: multi_source.md
           - RepoDataSource: repo_data_source.md
       - version:
           - Version: version.md
@@ -182,7 +189,7 @@ nav:
           - IoError: io_error.md
           - LinkError: link_error.md
           - ParseArchError: parse_arch_error.md
-          - ParsePlatformError: parse_platform_error.md
+          - ParseSubdirError: parse_subdir_error.md
           - SolverError: solver_error.md
           - TransactionError: transaction_error.md
 

@@ -1,20 +1,29 @@
-use std::sync::Arc;
+use reqwest_middleware::ClientWithMiddleware;
+use std::{
+    convert::Infallible,
+    sync::{Arc, LazyLock},
+};
+
+type ClientResult<E> = Result<ClientWithMiddleware, Arc<E>>;
+type Factory<E> = Box<dyn FnOnce() -> ClientResult<E> + Send + Sync>;
 
 /// Initialization of the reqwest client can be expensive, using this struct
 /// allows creating the client only when needed.
 ///
 /// Clones of this struct will share the same underlying client.
-#[derive(Clone)]
-pub struct LazyClient {
-    initializer: Arc<
-        std::sync::LazyLock<
-            reqwest_middleware::ClientWithMiddleware,
-            Box<dyn FnOnce() -> reqwest_middleware::ClientWithMiddleware + Send + Sync>,
-        >,
-    >,
+pub struct LazyClient<E = Infallible> {
+    initializer: Arc<LazyLock<ClientResult<E>, Factory<E>>>,
 }
 
-impl std::fmt::Debug for LazyClient {
+impl<E> Clone for LazyClient<E> {
+    fn clone(&self) -> Self {
+        Self {
+            initializer: self.initializer.clone(),
+        }
+    }
+}
+
+impl<E> std::fmt::Debug for LazyClient<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LazyClient").finish_non_exhaustive()
     }
@@ -26,12 +35,12 @@ impl Default for LazyClient {
     }
 }
 
-impl From<reqwest_middleware::ClientWithMiddleware> for LazyClient {
+impl<E> From<reqwest_middleware::ClientWithMiddleware> for LazyClient<E> {
     fn from(client: reqwest_middleware::ClientWithMiddleware) -> Self {
         let result = Self {
-            initializer: Arc::new(std::sync::LazyLock::new(Box::new(move || client))),
+            initializer: Arc::new(LazyLock::new(Box::new(move || Ok(client)))),
         };
-        std::sync::LazyLock::force(&result.initializer);
+        let _ = LazyLock::force(&result.initializer);
         result
     }
 }
@@ -47,14 +56,31 @@ impl LazyClient {
     pub fn new<F: FnOnce() -> reqwest_middleware::ClientWithMiddleware + Send + Sync + 'static>(
         f: F,
     ) -> Self {
-        Self {
-            initializer: Arc::new(std::sync::LazyLock::new(Box::new(f))),
-        }
+        Self::new_fallible(move || Ok(f()))
     }
 
     /// Returns the initialized reqwest client. This will initialize the client
     /// on the first request.
     pub fn client(&self) -> &reqwest_middleware::ClientWithMiddleware {
-        &self.initializer
+        match self.try_client() {
+            Ok(client) => client,
+            Err(never) => match *never {},
+        }
+    }
+}
+
+impl<E> LazyClient<E> {
+    /// Run the factory on first use and share its result, including errors, across clones.
+    pub fn new_fallible(
+        f: impl FnOnce() -> Result<ClientWithMiddleware, E> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            initializer: Arc::new(LazyLock::new(Box::new(move || f().map_err(Arc::new)))),
+        }
+    }
+
+    /// Get the shared client, or the cached initialization error.
+    pub fn try_client(&self) -> Result<&ClientWithMiddleware, Arc<E>> {
+        self.initializer.as_ref().as_ref().map_err(Arc::clone)
     }
 }

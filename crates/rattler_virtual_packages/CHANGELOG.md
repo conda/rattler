@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.1.11](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.10...rattler_virtual_packages-v8.1.11) - 2026-12-10
+
+### Fixed
+
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
+## [8.1.10](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.9...rattler_virtual_packages-v8.1.10) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.9](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.8...rattler_virtual_packages-v8.1.9) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [8.1.8](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.7...rattler_virtual_packages-v8.1.8) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.7](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.6...rattler_virtual_packages-v8.1.7) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.6](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.5...rattler_virtual_packages-v8.1.6) - 2026-11-04
+
+### Fixed
+
+- detect glibc on minimal Linux systems without ldd ([#3105](https://github.com/conda/rattler/pull/3105))
+
+## [8.1.5](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.4...rattler_virtual_packages-v8.1.5) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.4](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.3...rattler_virtual_packages-v8.1.4) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.3](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.2...rattler_virtual_packages-v8.1.3) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.2](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.1...rattler_virtual_packages-v8.1.2) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [8.1.1](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.1.0...rattler_virtual_packages-v8.1.1) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.1.0](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.0.1...rattler_virtual_packages-v8.1.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+- *(virtual-packages)* expose the boot session ID ([#2861](https://github.com/conda/rattler/pull/2861))
+
+## [8.0.1](https://github.com/conda/rattler/compare/rattler_virtual_packages-v8.0.0...rattler_virtual_packages-v8.0.1) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [8.0.0](https://github.com/conda/rattler/compare/rattler_virtual_packages-v7.1.0...rattler_virtual_packages-v8.0.0) - 2026-09-29
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
 ## [7.1.0](https://github.com/conda/rattler/compare/rattler_virtual_packages-v7.0.0...rattler_virtual_packages-v7.1.0) - 2026-09-23
 
 ### Added

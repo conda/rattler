@@ -13,8 +13,9 @@ use conda_sorting::SolvableSorter;
 use itertools::Itertools;
 use rattler_conda_types::MatchSpecCondition;
 use rattler_conda_types::{
-    GenericVirtualPackage, MatchSpec, Matches, NamelessMatchSpec, PackageName, PackageNameMatcher,
-    ParseMatchSpecError, ParseMatchSpecOptions, RepoDataRecord, RepodataRevision, SolverResult,
+    Channel, GenericVirtualPackage, MatchSpec, Matches, NamelessMatchSpec, PackageName,
+    PackageNameMatcher, ParseMatchSpecError, ParseMatchSpecOptions, RepoDataRecord,
+    RepodataRevision, SolverResult,
     package::{ArchiveIdentifier, DistArchiveType},
 };
 use resolvo::{
@@ -25,13 +26,16 @@ use resolvo::{
     utils::{Pool, VersionSet},
 };
 use url::Url;
+use version_index::VersionIndex;
 
 use crate::{
     CancellationToken, ChannelPriority, ExcludeNewer, IntoRepoData, SolveError, SolveStrategy,
-    SolverRepoData, SolverTask, resolvo::conda_sorting::CompareStrategy,
+    SolverRepoData, SolverTask, priority_tier::PriorityTier,
+    resolvo::conda_sorting::CompareStrategy,
 };
 
 mod conda_sorting;
+mod version_index;
 
 type MatchSpecParseCache = HashMap<String, (Vec<VersionSetId>, Option<ConditionId>)>;
 
@@ -60,17 +64,26 @@ struct PreparedDependencyOverride {
 pub struct RepoData<'a> {
     /// The actual records after parsing `repodata.json`
     pub records: Vec<&'a RepoDataRecord>,
+
+    /// The multichannel the channel of these records belongs to, see
+    /// [`crate::ChannelRepoData`].
+    pub multi_channel: Option<&'a str>,
 }
 
 impl<'a> FromIterator<&'a RepoDataRecord> for RepoData<'a> {
     fn from_iter<T: IntoIterator<Item = &'a RepoDataRecord>>(iter: T) -> Self {
         Self {
             records: Vec::from_iter(iter),
+            multi_channel: None,
         }
     }
 }
 
-impl<'a> SolverRepoData<'a> for RepoData<'a> {}
+impl<'a> SolverRepoData<'a> for RepoData<'a> {
+    fn set_multi_channel(&mut self, name: &'a str) {
+        self.multi_channel = Some(name);
+    }
+}
 
 /// Wrapper around `MatchSpec` so that we can use it in the `resolvo` pool
 #[allow(clippy::large_enum_variant)]
@@ -200,7 +213,7 @@ impl Display for SolverPackageRecord<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             SolverPackageRecord::Record(rec) => {
-                write!(f, "{}", &rec.package_record)
+                write!(f, "{}", rec.package_record)
             }
             SolverPackageRecord::Extra { package, extra } => {
                 write!(f, "{}[{}]", package.as_normalized(), extra)
@@ -305,11 +318,19 @@ pub struct CondaDependencyProvider<'a> {
     /// Holds all the cached candidates for each package name.
     records: HashMap<NameId, Candidates>,
 
+    /// Caches the records of each package grouped by version, so a version spec
+    /// is tested once per version.
+    version_index: RefCell<VersionIndex<'a>>,
+
     /// Caches the dependency-based ordering of equivalent package variants.
     dependency_tiebreak_cache: RefCell<DependencyTiebreakCache>,
 
+    /// The rank of each candidate's version among the versions of its package,
+    /// indexed by solvable. `None` if its package has not been sorted yet.
+    version_ranks: RefCell<Vec<Option<u32>>>,
+
     matchspec_to_highest_version:
-        RefCell<HashMap<VersionSetId, Option<(rattler_conda_types::Version, bool)>>>,
+        RefCell<HashMap<VersionSetId, Option<(&'a rattler_conda_types::Version, bool)>>>,
 
     parse_match_spec_cache: RefCell<MatchSpecParseCache>,
 
@@ -326,14 +347,24 @@ pub struct CondaDependencyProvider<'a> {
     /// The channel priority mode used for this solve.
     channel_priority: ChannelPriority,
 
-    /// Maps a channel to its priority rank. Lower ranks indicate
-    /// higher-priority channels. Ranks are assigned in the order
-    /// channels are first encountered in the repodata,
-    /// which matches the order in which channels were provided to the solver.
+    /// Maps a channel to the priority rank of its [`PriorityTier`]. Lower
+    /// ranks indicate higher-priority tiers. Ranks are assigned in the order
+    /// tiers are first encountered in the repodata, which matches the order in
+    /// which channels were provided to the solver. All channels of a
+    /// multichannel share a single rank.
     ///
     /// This is only populated (and consulted) for
-    /// [`ChannelPriority::Flexible`].
+    /// [`ChannelPriority::Flexible`] and [`ChannelPriority::VersionFirst`].
     channel_order: HashMap<Option<String>, u32>,
+
+    /// The channel-priority rank of each solvable interned from the additional
+    /// records. Under [`ChannelPriority::Flexible`] and
+    /// [`ChannelPriority::VersionFirst`] an additional record ranks with the
+    /// highest-priority tier that contains its package name, like the
+    /// per-package tier the libsolv backend places its additional repos in.
+    /// Tracking ids rather than channel names leaves repodata records from the
+    /// same channel at their own rank.
+    additional_ranks: HashMap<SolvableId, u32>,
 }
 
 impl<'a> CondaDependencyProvider<'a> {
@@ -343,6 +374,7 @@ impl<'a> CondaDependencyProvider<'a> {
         repodata: impl IntoIterator<Item = RepoData<'a>>,
         favored_records: &[&'a RepoDataRecord],
         locked_records: &[&'a RepoDataRecord],
+        additional_records: &[&'a RepoDataRecord],
         virtual_packages: &'a [GenericVirtualPackage],
         match_specs: &[MatchSpec],
         stop_time: Option<std::time::SystemTime>,
@@ -356,21 +388,25 @@ impl<'a> CondaDependencyProvider<'a> {
         let pool = Pool::default();
         let mut records: HashMap<NameId, Candidates> = HashMap::default();
 
-        // Applies the caller's exclusions to a solvable that was just interned,
-        // reporting whether the record is excluded.
+        // Applies the caller's exclusions and `exclude_newer` to a solvable
+        // that was just interned, reporting whether the record is excluded.
         //
         // Every site that interns a record has to go through this. The same
         // record is interned once from the repodata and again when it is
         // favored or locked, so an exclusion missed at any one of them lets the
         // record back into the solve through that other door.
         let exclude_if_requested =
-            |candidates: &mut Candidates, solvable: SolvableId, url: &Url| -> bool {
-                let Some(reason) = excluded_candidates.get(url) else {
+            |candidates: &mut Candidates, solvable: SolvableId, record: &RepoDataRecord| -> bool {
+                let reason = if let Some(reason) = excluded_candidates.get(&record.url) {
+                    pool.intern_string(&**reason)
+                } else if let Some(reason) =
+                    exclude_newer.and_then(|config| config.exclusion_reason(record))
+                {
+                    pool.intern_string(reason.to_string())
+                } else {
                     return false;
                 };
-                candidates
-                    .excluded
-                    .push((solvable, pool.intern_string(&**reason)));
+                candidates.excluded.push((solvable, reason));
                 true
             };
 
@@ -395,17 +431,35 @@ impl<'a> CondaDependencyProvider<'a> {
             .filter(|spec| spec.channel.is_some())
             .collect::<Vec<_>>();
 
-        // Hashmap that maps the package name to the channel it was first found in.
+        // Hashmap that maps the package name to the priority tier it was first found in.
         // Only maintained (and consulted) for [`ChannelPriority::Strict`].
-        let mut package_name_found_in_channel = HashMap::<&str, &Option<String>>::new();
+        let mut package_name_found_in_tier = HashMap::<&str, PriorityTier<'a>>::new();
 
-        // Maps each channel to a priority rank in the order channels are first
-        // encountered (which matches the order channels were provided). Lower
-        // rank == higher priority. Used by `ChannelPriority::Flexible`.
+        // Maps each channel to the priority rank of its tier in the order tiers are
+        // first encountered (which matches the order channels were provided). Lower
+        // rank == higher priority. Used by `ChannelPriority::Flexible` and
+        // `ChannelPriority::VersionFirst`.
         let mut channel_order = HashMap::<Option<String>, u32>::new();
+        let mut tier_order = HashMap::<PriorityTier<'a>, u32>::new();
+
+        // Maps each package name to the rank of the highest-priority tier that
+        // contains it. Only maintained for [`ChannelPriority::Flexible`] and
+        // [`ChannelPriority::VersionFirst`], so additional records can rank
+        // with the tier containing their package.
+        let mut package_rank = HashMap::<&str, u32>::new();
+
+        // A channel-specific spec that names one of these multichannels accepts
+        // records from every channel of that multichannel.
+        let repodata: Vec<RepoData<'a>> = repodata.into_iter().collect();
+        let multi_channels: HashSet<&'a str> = repodata
+            .iter()
+            .filter_map(|repo_data| repo_data.multi_channel)
+            .collect();
 
         // Add additional records
         for repo_data in repodata {
+            let multi_channel = repo_data.multi_channel;
+
             // Iterate over all records and dedup records that refer to the same package
             // data but with different archive types. This can happen if you
             // have two variants of the same package but with different
@@ -464,9 +518,19 @@ impl<'a> CondaDependencyProvider<'a> {
                                     // A previous package that we already stored
                                     // is actually a package of a better
                                     // "type" so we'll just use that instead
-                                    // (.conda > .tar.bz)
+                                    // (.conda > .whl > .tar.bz2)
                                 }
                                 Ordering::Equal => {
+                                    // Compare the complete record, including its source and
+                                    // checksums, rather than just its package identity.
+                                    if ordered_repodata[*idx] == record {
+                                        tracing::warn!(
+                                            identifier = %record.identifier,
+                                            url = %record.url,
+                                            "ignoring identical duplicate package record; keeping the first record"
+                                        );
+                                        continue;
+                                    }
                                     return Err(SolveError::DuplicateRecords(
                                         record.identifier.to_string(),
                                     ));
@@ -487,24 +551,28 @@ impl<'a> CondaDependencyProvider<'a> {
                 let candidates = records.entry(package_name).or_default();
                 candidates.candidates.push(solvable_id);
 
-                // Only [`ChannelPriority::Flexible`] consults channel ranks.
-                if channel_priority == ChannelPriority::Flexible
-                    && !channel_order.contains_key(&record.channel)
-                {
-                    let next_rank = channel_order.len() as u32;
-                    channel_order.insert(record.channel.clone(), next_rank);
+                let tier = PriorityTier::new(multi_channel, record.channel.as_deref());
+
+                // Flexible and version-first channel priority both consult
+                // channel ranks: flexible sorts on them before the version,
+                // version-first uses them only to break version ties.
+                if matches!(
+                    channel_priority,
+                    ChannelPriority::Flexible | ChannelPriority::VersionFirst
+                ) {
+                    let next_rank = tier_order.len() as u32;
+                    let rank = *tier_order.entry(tier).or_insert(next_rank);
+                    channel_order.entry(record.channel.clone()).or_insert(rank);
+                    package_rank
+                        .entry(record.package_record.name.as_normalized())
+                        .and_modify(|existing| *existing = (*existing).min(rank))
+                        .or_insert(rank);
                 }
 
                 // Exclusions the caller derived from outside the repodata, for
-                // example from what a local package cache holds.
-                exclude_if_requested(candidates, solvable_id, &record.url);
-
-                if let Some(config) = &exclude_newer
-                    && let Some(reason) = config.exclusion_reason(record)
-                {
-                    let reason = pool.intern_string(reason.to_string());
-                    candidates.excluded.push((solvable_id, reason));
-                }
+                // example from what a local package cache holds, and records
+                // newer than the `exclude_newer` cutoff.
+                exclude_if_requested(candidates, solvable_id, record);
 
                 // Add to excluded when package is not in the specified channel.
                 if !channel_specific_specs.is_empty()
@@ -519,13 +587,18 @@ impl<'a> CondaDependencyProvider<'a> {
                     // Check if the spec has a channel, and compare it to the repodata
                     // channel
                     if let Some(spec_channel) = &spec.channel
-                        && record.channel.as_ref() != Some(&spec_channel.canonical_name())
+                        && !is_in_requested_channel(
+                            spec_channel,
+                            record,
+                            multi_channel,
+                            &multi_channels,
+                        )
                     {
                         tracing::debug!(
                             "Ignoring {} {} because it was not requested from that channel.",
                             &record.package_record.name.as_normalized(),
                             match &record.channel {
-                                Some(channel) => format!("from {}", &channel),
+                                Some(channel) => format!("from {channel}"),
                                 None => "without a channel".to_string(),
                             }
                         );
@@ -533,10 +606,7 @@ impl<'a> CondaDependencyProvider<'a> {
                         // requested channel.
                         let message = format!(
                             "candidate not in requested channel: '{}'",
-                            spec_channel
-                                .name
-                                .clone()
-                                .unwrap_or(spec_channel.base_url.to_string())
+                            spec_channel.canonical_name()
                         );
                         candidates
                             .excluded
@@ -548,12 +618,12 @@ impl<'a> CondaDependencyProvider<'a> {
                 // Enforce channel priority only in strict mode. Other modes do not
                 // consult this map, so avoid allocating and populating it for every record.
                 if channel_priority == ChannelPriority::Strict {
-                    match package_name_found_in_channel
+                    match package_name_found_in_tier
                         .entry(record.package_record.name.as_normalized())
                     {
-                        std::collections::hash_map::Entry::Occupied(first_channel) => {
-                            // Add the record to the excluded list when it is from a different channel.
-                            if *first_channel.get() != &record.channel {
+                        std::collections::hash_map::Entry::Occupied(first_tier) => {
+                            // Add the record to the excluded list when it is from a different tier.
+                            if *first_tier.get() != tier {
                                 if let Some(channel) = &record.channel {
                                     tracing::debug!(
                                         "Ignoring '{}' from '{}' because of strict channel priority.",
@@ -579,11 +649,33 @@ impl<'a> CondaDependencyProvider<'a> {
                             }
                         }
                         std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(&record.channel);
+                            entry.insert(tier);
                         }
                     }
                 }
             }
+        }
+
+        // Add additional packages to the records. These are plain candidates:
+        // they are neither favored nor locked, so the solver weighs them like
+        // any record from the repodata. These records may represent packages
+        // that are not in repodata for the current solve. But are already
+        // installed in the prefix.
+        let mut additional_ranks = HashMap::with_capacity(additional_records.len());
+        for &additional_record in additional_records {
+            let name =
+                pool.intern_package_name(NameType::from(&additional_record.package_record.name));
+            let solvable =
+                pool.intern_solvable(name, SolverPackageRecord::Record(additional_record));
+            // No channel contains the package, so it ranks with the top tier.
+            let rank = package_rank
+                .get(additional_record.package_record.name.as_normalized())
+                .copied()
+                .unwrap_or(0);
+            additional_ranks.insert(solvable, rank);
+            let candidates = records.entry(name).or_default();
+            candidates.candidates.push(solvable);
+            exclude_if_requested(candidates, solvable, additional_record);
         }
 
         // Add favored packages to the records.
@@ -598,7 +690,7 @@ impl<'a> CondaDependencyProvider<'a> {
             let candidates = records.entry(name).or_default();
             candidates.candidates.push(solvable);
 
-            if !exclude_if_requested(candidates, solvable, &favored_record.url) {
+            if !exclude_if_requested(candidates, solvable, favored_record) {
                 candidates.favored = Some(solvable);
             }
         }
@@ -615,7 +707,7 @@ impl<'a> CondaDependencyProvider<'a> {
             // solver quietly select a different version of a deliberately
             // pinned package. The conflict report names the pin as the
             // culprit together with the exclusion reason.
-            exclude_if_requested(candidates, solvable, &locked_record.url);
+            exclude_if_requested(candidates, solvable, locked_record);
             candidates.locked = Some(solvable);
         }
 
@@ -644,7 +736,9 @@ impl<'a> CondaDependencyProvider<'a> {
             pool,
             name_to_condition: RefCell::default(),
             records,
+            version_index: RefCell::default(),
             dependency_tiebreak_cache: RefCell::default(),
+            version_ranks: RefCell::default(),
             matchspec_to_highest_version: RefCell::default(),
             parse_match_spec_cache: RefCell::default(),
             stop_time,
@@ -654,13 +748,15 @@ impl<'a> CondaDependencyProvider<'a> {
             dependency_overrides: override_map,
             channel_priority,
             channel_order,
+            additional_ranks,
         })
     }
 
     /// Returns the priority rank for a channel, where a lower rank indicates a
-    /// higher-priority channel. Channels not seen during the construction sort last.
-    /// Channel strings are compared byte-for-byte as URL normalization is still missing
-    /// (see TODO: Normalize these channel names to urls above)
+    /// higher-priority channel. Channels of the same multichannel share a rank.
+    /// Channels not seen during the construction sort last. Channel strings are
+    /// compared byte-for-byte as URL normalization is still missing (see TODO:
+    /// Normalize these channel names to urls above)
     fn channel_rank(&self, channel: &Option<String>) -> u32 {
         self.channel_order.get(channel).copied().unwrap_or(u32::MAX)
     }
@@ -695,6 +791,79 @@ impl<'a> CondaDependencyProvider<'a> {
         }
         None
     }
+}
+
+/// Returns true if `record`, which was requested through `multi_channel`,
+/// comes from the channel that a match spec asked for. A channel named after
+/// one of the multichannels of the solve refers to every channel of that
+/// multichannel. Only top-level specs use this; dependencies use
+/// [`dependency_channel_matches`].
+fn is_in_requested_channel(
+    spec_channel: &Channel,
+    record: &RepoDataRecord,
+    multi_channel: Option<&str>,
+    multi_channels: &HashSet<&str>,
+) -> bool {
+    match spec_channel
+        .name
+        .as_deref()
+        .filter(|name| multi_channels.contains(name))
+    {
+        Some(requested) => multi_channel == Some(requested),
+        None => record.channel.as_ref() == Some(&spec_channel.canonical_name()),
+    }
+}
+
+/// Returns true if `record` satisfies the channel of a dependency spec.
+///
+/// The spec channel is resolved with the default channel alias, while records
+/// carry the channel they were fetched from. Match the record's canonical
+/// channel URL or the channel name at the end of that URL, which covers
+/// mirrors.
+///
+/// A record without a channel matches any channel. Caller-supplied records such
+/// as `additional_packages` may not carry their origin, and refusing them would
+/// force a reinstall; this is intentionally looser than
+/// [`is_in_requested_channel`].
+fn dependency_channel_matches(spec_channel: &Channel, record: &RepoDataRecord) -> bool {
+    record.channel.as_deref().is_none_or(|record_channel| {
+        record_channel == spec_channel.canonical_name().as_str()
+            || spec_channel
+                .name
+                .as_deref()
+                .is_some_and(|name| channel_url_ends_with_name(record_channel, name))
+    })
+}
+
+/// True when the URL path ends with `name` on a segment boundary, so
+/// `chan-low` matches `.../chan-low/` but not `.../other-chan-low/`.
+fn channel_url_ends_with_name(url: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('/');
+    let url = url.trim_end_matches('/');
+    !name.is_empty()
+        && (url == name
+            || url
+                .strip_suffix(name)
+                .is_some_and(|rest| rest.ends_with('/')))
+}
+
+/// Splits the sorted `versions` into runs that are consecutive in the sorted
+/// `all_versions`. A version missing from `all_versions` forms its own run.
+fn version_runs<'v>(
+    all_versions: &[&rattler_conda_types::Version],
+    versions: &[&'v rattler_conda_types::Version],
+) -> Vec<Vec<&'v rattler_conda_types::Version>> {
+    let mut runs: Vec<Vec<&rattler_conda_types::Version>> = Vec::new();
+    let mut previous_index = None;
+    for &version in versions {
+        let index = all_versions.binary_search(&version).ok();
+        match (runs.last_mut(), previous_index, index) {
+            (Some(run), Some(previous), Some(index)) if index == previous + 1 => run.push(version),
+            _ => runs.push(vec![version]),
+        }
+        previous_index = index;
+    }
+    runs
 }
 
 /// The reason why the solver was cancelled
@@ -745,26 +914,96 @@ impl Interner for CondaDependencyProvider<'_> {
             .dedup()
             .collect::<Vec<_>>();
 
+        // Collapse runs of consecutive versions into ranges, `2.1 | 2.2 | 2.3`
+        // into `>=2.1,<=2.3`. A run only spans versions that are all in the
+        // set, so the range never covers a candidate that is not meant.
+        let all_versions = self
+            .records
+            .get(&self.solvable_name(solvables[0]))
+            .into_iter()
+            .flat_map(|candidates| candidates.candidates.iter())
+            .filter_map(|&id| self.pool.resolve_solvable(id).record.version())
+            .sorted()
+            .dedup()
+            .collect::<Vec<_>>();
+        let segments = version_runs(&all_versions, &versions)
+            .into_iter()
+            .flat_map(|run| match run.as_slice() {
+                [first, _, .., last] => vec![format!(">={first},<={last}")],
+                run => run.iter().map(ToString::to_string).collect(),
+            })
+            .collect::<Vec<_>>();
+
         // Abbreviate long lists with an ellipsis so a package with many versions
         // does not flood the error message, similar to micromamba.
-        let versions = if versions.len() > HEAD + TAIL + 1 {
-            versions[..HEAD]
+        let versions = if segments.len() > HEAD + TAIL + 1 {
+            segments[..HEAD]
                 .iter()
-                .map(ToString::to_string)
-                .chain(std::iter::once("...".to_string()))
-                .chain(
-                    versions[versions.len() - TAIL..]
-                        .iter()
-                        .map(ToString::to_string),
-                )
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(segments[segments.len() - TAIL..].iter().map(String::as_str))
                 .join(" | ")
         } else {
-            versions.iter().map(ToString::to_string).join(" | ")
+            segments.join(" | ")
         };
 
         let name = self.display_solvable_name(solvables[0]);
         let result = format!("{name} {versions}");
         result.trim_end().to_string()
+    }
+
+    fn display_merged_solvables_detailed(&self, solvables: &[SolvableId]) -> impl Display + '_ {
+        // Used when two candidate groups would otherwise print the same, such
+        // as `mpi 1.0` built for mpich and for openmpi: add the build strings.
+        const HEAD: usize = 2;
+        const TAIL: usize = 1;
+
+        if solvables.is_empty() {
+            return String::new();
+        }
+
+        let records = solvables
+            .iter()
+            .filter_map(|&id| match self.pool.resolve_solvable(id).record {
+                SolverPackageRecord::Record(rec) => Some(&rec.package_record),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if records.len() != solvables.len() {
+            return self.display_merged_solvables(solvables).to_string();
+        }
+
+        let single_version = records.iter().map(|r| &r.version).all_equal();
+        let entries = records
+            .iter()
+            .map(|r| (r.version.version(), r.build.as_str()))
+            .sorted()
+            .dedup()
+            .map(|(version, build)| {
+                if single_version {
+                    build.to_string()
+                } else {
+                    format!("{version} {build}")
+                }
+            })
+            .collect::<Vec<_>>();
+        let entries = if entries.len() > HEAD + TAIL + 1 {
+            entries[..HEAD]
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(entries[entries.len() - TAIL..].iter().map(String::as_str))
+                .join(" | ")
+        } else {
+            entries.join(" | ")
+        };
+
+        let name = self.display_solvable_name(solvables[0]);
+        if single_version {
+            format!("{name} {} {entries}", records[0].version)
+        } else {
+            format!("{name} {entries}")
+        }
     }
 
     fn display_name(&self, name: NameId) -> impl Display + '_ {
@@ -997,43 +1236,14 @@ impl DependencyProvider for CondaDependencyProvider<'_> {
     ) -> Vec<SolvableId> {
         let spec = self.pool.resolve_version_set(version_set);
         match spec {
-            SolverMatchSpec::MatchSpec(spec) => {
-                candidates
-                    .iter()
-                    .copied()
-                    .filter(|c| {
-                        let record = &self.pool.resolve_solvable(*c).record;
-                        match record {
-                            SolverPackageRecord::Record(rec) => {
-                                // Base package matches if spec matches and no features are required
-                                spec.matches(*rec) != inverse
-                            }
-                            SolverPackageRecord::VirtualPackage(GenericVirtualPackage {
-                                version,
-                                build_string,
-                                ..
-                            }) => {
-                                if let Some(spec) = spec.version.as_ref()
-                                    && !spec.matches(version)
-                                {
-                                    return inverse;
-                                }
-
-                                if let Some(build_match) = spec.build.as_ref()
-                                    && !build_match.matches(build_string)
-                                {
-                                    return inverse;
-                                }
-
-                                !inverse
-                            }
-                            SolverPackageRecord::Extra { .. } => {
-                                unreachable!("extras should never be compared to matchspecs")
-                            }
-                        }
-                    })
-                    .collect()
-            }
+            SolverMatchSpec::MatchSpec(spec) => self.version_index.borrow_mut().filter(
+                &self.pool,
+                &self.records,
+                self.pool.resolve_version_set_package_name(version_set),
+                candidates,
+                spec,
+                inverse,
+            ),
             SolverMatchSpec::Extra => {
                 // Extras are already filtered by name.
                 if inverse {
@@ -1095,6 +1305,7 @@ impl super::SolverImpl for Solver {
             task.available_packages.into_iter().map(|r| r.into()),
             &task.locked_packages,
             &task.pinned_packages,
+            &task.additional_packages,
             &task.virtual_packages,
             task.specs.clone().as_ref(),
             stop_time,
@@ -1118,13 +1329,12 @@ impl super::SolverImpl for Solver {
 
         let root_requirements = task.specs.into_iter().flat_map(|spec| {
             let condition_id = if let Some(condition) = spec.condition.as_ref() {
-                let mut cache = provider.parse_match_spec_cache.borrow_mut();
-                Some(parse_condition(condition, &provider.pool, &mut cache))
+                Some(parse_condition(condition, &provider.pool))
             } else {
                 None
             };
 
-            version_sets_for_match_spec(&provider.pool, spec)
+            version_sets_for_match_spec(&provider.pool, spec, false)
                 .into_iter()
                 .map(move |version_set_id| ConditionalRequirement {
                     requirement: version_set_id.into(),
@@ -1141,9 +1351,11 @@ impl super::SolverImpl for Solver {
             .constraints
             .iter()
             .map(|spec| {
-                let (PackageNameMatcher::Exact(name), spec) = spec.clone().into_nameless() else {
+                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
+                else {
                     unimplemented!("only exact package names are supported");
                 };
+                spec.channel = None;
                 let name_id = provider.pool.intern_package_name(NameType::from(&name));
                 provider.pool.intern_version_set(name_id, spec.into())
             })
@@ -1205,14 +1417,14 @@ fn parse_match_spec(
         ParseMatchSpecOptions::lenient().with_repodata_revision(RepodataRevision::V3),
     )?;
     let condition_id = if let Some(condition) = match_spec.condition.as_ref() {
-        let condition_id = parse_condition(condition, pool, parse_match_spec_cache);
+        let condition_id = parse_condition(condition, pool);
         Some(condition_id)
     } else {
         None
     };
 
     // Get the version sets for the match spec.
-    let version_set_ids = version_sets_for_match_spec(pool, match_spec);
+    let version_set_ids = version_sets_for_match_spec(pool, match_spec, true);
 
     // Store in the match spec cache
     parse_match_spec_cache.insert(
@@ -1226,10 +1438,15 @@ fn parse_match_spec(
 fn version_sets_for_match_spec(
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
     spec: MatchSpec,
+    filter_by_channel: bool,
 ) -> Vec<VersionSetId> {
-    let (PackageNameMatcher::Exact(name), spec) = spec.into_nameless() else {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.into_nameless() else {
         unimplemented!("only exact package names are supported");
     };
+
+    if !filter_by_channel {
+        spec.channel = None;
+    }
 
     // Add a dependency on each extra.
     let mut version_set_ids = vec![];
@@ -1285,16 +1502,17 @@ pub fn extra_version_set(
 fn parse_condition(
     condition: &MatchSpecCondition,
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
-    parse_match_spec_cache: &mut MatchSpecParseCache,
 ) -> ConditionId {
     match condition {
         MatchSpecCondition::MatchSpec(match_spec) => {
-            // Parse the match spec and intern it
-            let (spec, condition) =
-                parse_match_spec(pool, &match_spec.to_string(), parse_match_spec_cache).unwrap();
-            if let Some(_condition) = condition {
-                panic!("conditions cannot be nested");
-            }
+            // Intern the spec itself rather than reparsing its rendering,
+            // which drops credentials from `url` and `channel` and would no
+            // longer match the records fetched with them.
+            assert!(
+                match_spec.condition.is_none(),
+                "conditions cannot be nested"
+            );
+            let spec = version_sets_for_match_spec(pool, (**match_spec).clone(), true);
             let conditions = spec.into_iter().map(resolvo::Condition::Requirement);
             // Intern the conditions
             let condition_ids = conditions
@@ -1321,8 +1539,8 @@ fn parse_condition(
             }
         }
         MatchSpecCondition::And(left, right) => {
-            let condition_id_lhs = parse_condition(left, pool, parse_match_spec_cache);
-            let condition_id_rhs = parse_condition(right, pool, parse_match_spec_cache);
+            let condition_id_lhs = parse_condition(left, pool);
+            let condition_id_rhs = parse_condition(right, pool);
             // Intern the AND condition
             let condition = resolvo::Condition::Binary(
                 resolvo::LogicalOperator::And,
@@ -1332,8 +1550,8 @@ fn parse_condition(
             pool.intern_condition(condition)
         }
         MatchSpecCondition::Or(left, right) => {
-            let condition_id_lhs = parse_condition(left, pool, parse_match_spec_cache);
-            let condition_id_rhs = parse_condition(right, pool, parse_match_spec_cache);
+            let condition_id_lhs = parse_condition(left, pool);
+            let condition_id_rhs = parse_condition(right, pool);
             // Intern the OR condition
             let condition = resolvo::Condition::Binary(
                 resolvo::LogicalOperator::Or,
@@ -1342,5 +1560,74 @@ fn parse_condition(
             );
             pool.intern_condition(condition)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use rattler_conda_types::Version;
+
+    use super::channel_url_ends_with_name;
+    use super::version_runs;
+
+    fn versions(versions: &[&str]) -> Vec<Version> {
+        versions
+            .iter()
+            .map(|v| Version::from_str(v).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn channel_url_ends_with_name_matches_on_segment_boundary() {
+        let matches = [
+            ("https://mirror.example.com/chan-low/", "chan-low"),
+            ("https://prefix.dev/t/<token>/chan-low", "chan-low"),
+            ("https://conda.anaconda.org/myorg/mychannel", "mychannel"),
+            ("file:///opt/channels/chan-low", "chan-low"),
+            ("chan-low", "chan-low"),
+            ("chan-low/", "chan-low"),
+        ];
+        for (url, name) in matches {
+            assert!(
+                channel_url_ends_with_name(url, name),
+                "{url} should match {name}"
+            );
+        }
+
+        let rejects = [
+            ("https://conda.anaconda.org/other-chan-low/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low2/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low/", ""),
+        ];
+        for (url, name) in rejects {
+            assert!(
+                !channel_url_ends_with_name(url, name),
+                "{url} should not match {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_runs_stop_at_gaps() {
+        let all = versions(&["1.0", "1.1", "1.2", "2.0", "2.1", "3.0"]);
+        // 2.0 is a candidate that is not in the set, so it splits the run.
+        let set = versions(&["1.0", "1.1", "1.2", "2.1", "3.0", "4.0"]);
+        let all = all.iter().collect::<Vec<_>>();
+        let set = set.iter().collect::<Vec<_>>();
+        let runs = version_runs(&all, &set)
+            .into_iter()
+            .map(|run| run.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            runs,
+            vec![
+                vec!["1.0", "1.1", "1.2"],
+                vec!["2.1", "3.0"],
+                // Not a known candidate, so it is never merged into a range.
+                vec!["4.0"],
+            ]
+        );
     }
 }

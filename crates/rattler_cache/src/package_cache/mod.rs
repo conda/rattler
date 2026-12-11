@@ -21,7 +21,8 @@ use futures::TryFutureExt;
 use itertools::Itertools;
 use parking_lot::Mutex;
 use rattler_conda_types::{
-    MatchSpec, PackageRecord, RepoDataRecord, package::CondaArchiveIdentifier,
+    MatchSpec, PackageRecord, RepoDataRecord,
+    package::{CondaArchiveIdentifier, DistArchiveType},
 };
 use rattler_digest::Sha256Hash;
 use rattler_networking::{
@@ -35,11 +36,19 @@ use simple_spawn_blocking::Cancelled;
 use tracing::instrument;
 use url::Url;
 
-use crate::validation::{ValidationMode, validate_package_directory};
+use crate::validation::{ValidationMode, validate_package_directory_lazily};
 
 mod cache_key;
 mod cache_lock;
+#[cfg(feature = "rattler_config")]
+mod config;
 mod reporter;
+
+#[derive(Clone)]
+enum UrlExtractor {
+    Conda,
+    Wheel(Arc<PackageRecord>),
+}
 
 /// A [`PackageCache`] manages a cache of extracted Conda packages on disk.
 ///
@@ -48,6 +57,11 @@ mod reporter;
 /// package is found in the cache it is returned immediately. However, if the
 /// cache is stale a user defined function is called to populate the cache. This
 /// separates the concerns between caching and fetching of the content.
+///
+/// Conda entries live directly under each layer root. Converted wheels live under
+/// `wheels-v<CONVERSION_VERSION>/`, allowing different converters to coexist.
+/// Legacy unversioned wheels and other conversion versions are left untouched;
+/// a miss downloads/converts again (or re-extracts a local wheel) in a writable layer.
 #[derive(Clone)]
 pub struct PackageCache {
     inner: Arc<PackageCacheInner>,
@@ -65,6 +79,7 @@ pub struct PackageCacheLayer {
     packages: Arc<DashMap<BucketKey, Arc<tokio::sync::Mutex<Entry>>>>,
     validation_mode: ValidationMode,
     filter: PackageCacheLayerFilter,
+    writable: Option<bool>,
 }
 
 /// Controls which packages may be read from or written to a package-cache layer.
@@ -81,6 +96,18 @@ pub struct PackageCacheLayerFilter {
 }
 
 impl PackageCacheLayerFilter {
+    /// Returns the inclusion specifications of this filter.
+    ///
+    /// An empty list means every package is included.
+    pub fn includes(&self) -> &[MatchSpec] {
+        &self.includes
+    }
+
+    /// Returns the exclusion specifications of this filter.
+    pub fn excludes(&self) -> &[MatchSpec] {
+        &self.excludes
+    }
+
     fn accepts(&self, cache_key: &CacheKey) -> bool {
         let included = self.includes.is_empty()
             || self
@@ -98,7 +125,7 @@ impl PackageCacheLayerFilter {
 /// A snapshot of the packages present in a [`PackageCache`] at the moment it
 /// was created.
 ///
-/// Building the snapshot reads each layer directory once, which is far cheaper
+/// Building the snapshot reads each layer root and its current wheel namespace, which is far cheaper
 /// than probing packages one by one. In exchange the snapshot is fixed: a
 /// package added to the cache afterwards is not reported as present. Create a
 /// new snapshot when a current view is needed.
@@ -108,13 +135,13 @@ impl PackageCacheLayerFilter {
 /// is reported as present and is only rejected by validation on use.
 #[derive(Debug, Clone)]
 pub struct CacheIndex {
-    /// Directory names as produced by [`CacheKey::to_path_segment`], mapped to
+    /// Relative paths as produced by [`CacheKey::relative_path`], mapped to
     /// the sha256 and filter of each layer holding that entry. A sha256 is
     /// absent when the entry predates hash recording or its metadata could not
-    /// be read. Every layer holding the name contributes, in layer order:
-    /// lookup walks past a filtered or hash-mismatching layer, so the index
-    /// must too.
-    entries: HashMap<String, Vec<CacheIndexEntry>>,
+    /// be read; such an entry only matches requests without a sha256. Every
+    /// layer holding the name contributes, in layer order: lookup walks past a
+    /// filtered or hash-mismatching layer, so the index must too.
+    entries: HashMap<PathBuf, Vec<CacheIndexEntry>>,
     cache_origin: bool,
 }
 
@@ -134,15 +161,19 @@ impl CacheIndex {
     ///
     /// A `file:` URL is looked up by its path, because that is how the
     /// installer stores it: local packages go through
-    /// [`PackageCache::get_or_fetch_from_path`], everything else through
-    /// [`PackageCache::get_or_fetch_from_url_with_retry`].
+    /// [`PackageCache::get_or_fetch_from_path`]; remote packages select their
+    /// namespace using the record's archive type, not the URL extension.
     pub fn contains_record(&self, record: &RepoDataRecord) -> bool {
+        let key = match record.identifier.archive_type {
+            DistArchiveType::Conda(_) => CacheKey::from(&record.package_record),
+            DistArchiveType::Wheel(_) => CacheKey::from_wheel_record(&record.package_record),
+        };
         if record.url.scheme() == "file"
             && let Ok(path) = record.url.to_file_path()
         {
-            return self.contains_path(&record.package_record, &path);
+            return self.contains_path(key, &path);
         }
-        self.contains_url(&record.package_record, &record.url)
+        self.contains_url(key, &record.url)
     }
 
     /// Returns whether a package fetched from `url` is present in the cache.
@@ -151,6 +182,8 @@ impl CacheIndex {
     /// always matches the way
     /// [`PackageCache::get_or_fetch_from_url_with_retry`] stores packages. It
     /// only affects caches built with [`PackageCache::with_cached_origin`].
+    /// For wheels, pass [`CacheKey::from_wheel_record`] or use [`Self::contains_record`];
+    /// URLs, including extensionless download endpoints, do not determine the format.
     pub fn contains_url(&self, pkg: impl Into<CacheKey>, url: &Url) -> bool {
         let mut cache_key = pkg.into();
         if self.cache_origin {
@@ -164,7 +197,10 @@ impl CacheIndex {
     /// The path counterpart of [`Self::contains_url`], matching the way
     /// [`PackageCache::get_or_fetch_from_path`] stores packages.
     pub fn contains_path(&self, pkg: impl Into<CacheKey>, path: &Path) -> bool {
-        let mut cache_key = pkg.into();
+        let mut cache_key = match DistArchiveType::try_from(path) {
+            Some(DistArchiveType::Wheel(_)) => pkg.into().with_wheel_namespace(),
+            Some(DistArchiveType::Conda(_)) | None => pkg.into(),
+        };
         if self.cache_origin {
             cache_key = cache_key.with_path(path);
         }
@@ -172,10 +208,10 @@ impl CacheIndex {
     }
 
     fn contains_key(&self, cache_key: &CacheKey) -> bool {
-        let Ok(segment) = cache_key.to_path_segment() else {
+        let Ok(relative_path) = cache_key.relative_path() else {
             return false;
         };
-        let Some(cached_sha256s) = self.entries.get(&segment) else {
+        let Some(cached_sha256s) = self.entries.get(&relative_path) else {
             return false;
         };
 
@@ -188,7 +224,7 @@ impl CacheIndex {
         // anywhere is a match.
         cached_sha256s.iter().any(|entry| {
             entry.filter.accepts(cache_key)
-                && !cache_lock::sha256_mismatch(cache_key.sha256().as_ref(), entry.sha256.as_ref())
+                && cache_lock::sha256_satisfies(cache_key.sha256().as_ref(), entry.sha256.as_ref())
         })
     }
 
@@ -206,6 +242,7 @@ impl CacheIndex {
 /// A key that defines the actual location of the package in the cache.
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]
 pub struct BucketKey {
+    namespace: cache_key::CacheNamespace,
     name: String,
     version: String,
     build_string: String,
@@ -215,6 +252,7 @@ pub struct BucketKey {
 impl From<CacheKey> for BucketKey {
     fn from(key: CacheKey) -> Self {
         Self {
+            namespace: key.namespace,
             name: key.name,
             version: key.version,
             build_string: key.build_string,
@@ -245,6 +283,18 @@ pub enum PackageCacheError {
     #[error("no eligible writable layers to cache package to")]
     NoWritableLayers,
 
+    /// Every attempted destination refused writes, in configuration order.
+    #[error("no cache layer accepted the write:\n  {}", .0.iter().format("\n  "))]
+    WritesDenied(Vec<LayerWriteError>),
+
+    /// A selected layer failed without permitting fallback.
+    #[error(transparent)]
+    WriteFailed(#[from] LayerWriteError),
+
+    /// Wheel conversion requires a package record to generate conda metadata.
+    #[error("a package record is required to cache the wheel at {0}")]
+    WheelRequiresRecord(PathBuf),
+
     /// The cache key contains metadata that could lead to path traversal.
     #[error(transparent)]
     UnsafeCacheKey(#[from] rattler_conda_types::utils::InvalidPathComponentError),
@@ -266,6 +316,10 @@ pub enum PackageCacheLayerError {
     #[error("{0}")]
     LockError(String, #[source] std::io::Error),
 
+    /// A filesystem operation that writes to the destination layer failed.
+    #[error("{0}: {1}")]
+    DestinationWrite(String, #[source] std::io::Error),
+
     /// The operation was cancelled
     #[error("the operation was cancelled")]
     Cancelled,
@@ -280,6 +334,51 @@ pub enum PackageCacheLayerError {
     /// The cache key contains metadata that could lead to path traversal.
     #[error(transparent)]
     UnsafeCacheKey(#[from] rattler_conda_types::utils::InvalidPathComponentError),
+}
+
+/// The cache layer and the operation that failed there.
+#[derive(Debug, thiserror::Error)]
+#[error("{}: {source}", path.display())]
+pub struct LayerWriteError {
+    path: PathBuf,
+    source: PackageCacheLayerError,
+}
+
+#[derive(Default)]
+struct WriteAttempts(Vec<LayerWriteError>);
+
+impl WriteAttempts {
+    fn failed(
+        &mut self,
+        layer: &PackageCacheLayer,
+        error: PackageCacheLayerError,
+    ) -> Result<(), PackageCacheError> {
+        let denied = matches!(&error, PackageCacheLayerError::DestinationWrite(_, e)
+            if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem));
+        if layer.writable.is_none()
+            && !matches!(error, PackageCacheLayerError::DestinationWrite(..))
+        {
+            return Err(error.into());
+        }
+        let failure = LayerWriteError {
+            path: layer.path.clone(),
+            source: error,
+        };
+        if layer.writable.is_none() && denied {
+            self.0.push(failure);
+            Ok(())
+        } else {
+            Err(failure.into())
+        }
+    }
+
+    fn exhausted(self) -> PackageCacheError {
+        if self.0.is_empty() {
+            PackageCacheError::NoWritableLayers
+        } else {
+            PackageCacheError::WritesDenied(self.0)
+        }
+    }
 }
 
 impl From<Cancelled> for PackageCacheError {
@@ -325,7 +424,14 @@ impl PackageCacheLayer {
             packages: Arc::new(DashMap::default()),
             validation_mode: ValidationMode::default(),
             filter: PackageCacheLayerFilter::default(),
+            writable: None,
         }
+    }
+
+    /// Sets the write policy: detect (`None`), required, or forbidden.
+    pub fn with_writable(mut self, writable: Option<bool>) -> Self {
+        self.writable = writable;
+        self
     }
 
     /// Sets the validation mode used by this layer.
@@ -356,16 +462,30 @@ impl PackageCacheLayer {
         &self.path
     }
 
+    /// Returns the validation mode used by this layer.
+    pub fn validation_mode(&self) -> ValidationMode {
+        self.validation_mode
+    }
+
+    /// Returns the filter that controls which packages this layer accepts.
+    pub fn filter(&self) -> &PackageCacheLayerFilter {
+        &self.filter
+    }
+
     /// Returns whether this layer accepts `cache_key`.
     pub fn accepts(&self, cache_key: &CacheKey) -> bool {
         self.filter.accepts(cache_key)
     }
 
-    /// Determine if the layer is read-only in the filesystem
+    /// Determine if the layer is read-only, either because it was marked
+    /// read-only with [`Self::with_writable`] or because the filesystem does
+    /// not permit writing to it.
     pub fn is_readonly(&self) -> bool {
-        self.path
-            .metadata()
-            .is_ok_and(|m| m.permissions().readonly())
+        self.writable == Some(false)
+            || self
+                .path
+                .metadata()
+                .is_ok_and(|m| m.permissions().readonly())
             || is_mounted_readonly(&self.path)
     }
 
@@ -385,11 +505,11 @@ impl PackageCacheLayer {
             .or_default()
             .clone();
         let mut cache_entry = cache_entry.lock().await;
-        let cache_path = self.path.join(cache_key.to_path_segment()?);
+        let cache_path = self.path.join(cache_key.relative_path()?);
 
         match validate_package_common::<
             fn(PathBuf) -> _,
-            Pin<Box<dyn Future<Output = Result<(), _>> + Send>>,
+            Pin<Box<dyn Future<Output = Result<Option<Sha256Hash>, _>> + Send>>,
             std::io::Error,
         >(
             cache_path,
@@ -411,6 +531,13 @@ impl PackageCacheLayer {
     }
 
     /// Validate the package, and fetch it if invalid.
+    ///
+    /// `fetch` returns the sha256 of the archive it extracted, which is
+    /// recorded for the entry, or `None` if it does not know it.
+    ///
+    /// A layer explicitly marked read-only only validates existing entries;
+    /// missing or invalid entries return [`PackageCacheLayerError::InvalidPackage`]
+    /// without calling `fetch` or writing metadata.
     pub async fn validate_or_fetch<F, Fut, E>(
         &self,
         fetch: F,
@@ -418,8 +545,8 @@ impl PackageCacheLayer {
         reporter: Option<Arc<dyn CacheReporter>>,
     ) -> Result<CacheMetadata, PackageCacheLayerError>
     where
-        F: (Fn(PathBuf) -> Fut) + Send + 'static,
-        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        F: FnOnce(PathBuf) -> Fut + Send,
+        Fut: Future<Output = Result<Option<Sha256Hash>, E>> + Send + 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
         let entry = self
@@ -429,13 +556,13 @@ impl PackageCacheLayer {
             .clone();
 
         let mut cache_entry = entry.lock().await;
-        let cache_path = self.path.join(cache_key.to_path_segment()?);
+        let cache_path = self.path.join(cache_key.relative_path()?);
 
         match validate_package_common(
             cache_path,
             cache_entry.last_revision,
             cache_key.sha256.as_ref(),
-            Some(fetch),
+            (self.writable != Some(false)).then_some(fetch),
             reporter,
             self.validation_mode,
         )
@@ -501,15 +628,13 @@ impl PackageCache {
     /// This is particularly useful when installing many packages at once,
     /// as it significantly reduces the number of file locking syscalls.
     pub async fn acquire_global_lock(&self) -> Result<CacheGlobalLock, PackageCacheError> {
-        // Use the first writable layer's path for the global cache lock
+        // All packages share one lock regardless of their destination layer.
         let (_, writable_layers) = self.split_layers();
         let cache_layer = writable_layers
             .first()
             .ok_or(PackageCacheError::NoWritableLayers)?;
 
         let lock_file_path = cache_layer.path.join(".cache.lock");
-
-        // Ensure the directory exists
         tokio_fs::create_dir_all(&cache_layer.path)
             .await
             .map_err(|e| {
@@ -579,29 +704,39 @@ impl PackageCache {
         let cache_origin = self.cache_origin;
 
         let scan = tokio::task::spawn_blocking(move || {
-            let mut entries: HashMap<String, Vec<CacheIndexEntry>> = HashMap::new();
+            let mut entries: HashMap<PathBuf, Vec<CacheIndexEntry>> = HashMap::new();
             for (layer_path, filter) in layers {
-                let dir = match fs_err::read_dir(&layer_path) {
-                    Ok(dir) => dir,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(err) => return Err(err),
-                };
-
-                for entry in dir {
-                    let entry = entry?;
-                    if entry.file_type()?.is_dir()
-                        && let Some(name) = entry.file_name().to_str()
-                    {
-                        let sha256 = cache_lock::peek_sha256(&entry.path());
-                        // Every layer holding the name contributes: lookup
-                        // walks past a layer whose hash does not match.
-                        entries
-                            .entry(name.to_owned())
-                            .or_default()
-                            .push(CacheIndexEntry {
-                                sha256,
-                                filter: filter.clone(),
-                            });
+                for namespace in [
+                    cache_key::CacheNamespace::Conda,
+                    cache_key::CacheNamespace::Wheel(
+                        rattler_package_streaming::wheel::CONVERSION_VERSION,
+                    ),
+                ] {
+                    let directory = namespace.directory();
+                    let dir = match fs_err::read_dir(layer_path.join(&directory)) {
+                        Ok(dir) => dir,
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(err) => return Err(err),
+                    };
+                    for entry in dir {
+                        let entry = entry?;
+                        if entry.file_type()?.is_dir()
+                            && let Some(name) = entry.file_name().to_str()
+                        {
+                            if namespace == cache_key::CacheNamespace::Conda
+                                && cache_key::CacheNamespace::is_wheel_directory(name)
+                            {
+                                continue;
+                            }
+                            let sha256 = cache_lock::peek_sha256(&entry.path());
+                            // Keep all layers: lookup can skip a filtered or hash-mismatching entry.
+                            entries.entry(directory.join(name)).or_default().push(
+                                CacheIndexEntry {
+                                    sha256,
+                                    filter: filter.clone(),
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -621,6 +756,19 @@ impl PackageCache {
             entries,
             cache_origin,
         })
+    }
+
+    /// Returns the layers of this cache in the order they are queried.
+    ///
+    /// Unlike [`Self::split_layers`], this does not touch the filesystem.
+    pub fn layers(&self) -> &[PackageCacheLayer] {
+        &self.inner.layers
+    }
+
+    /// Returns whether the origin (url or path) of a package is part of its
+    /// cache key. See [`Self::with_cached_origin`].
+    pub fn cache_origin(&self) -> bool {
+        self.cache_origin
     }
 
     /// Returns a tuple containing two sets of layers:
@@ -652,21 +800,24 @@ impl PackageCache {
     ///
     /// If the package is already being fetched by another task/thread the
     /// request is coalesced. No duplicate fetch is performed.
+    ///
+    /// `fetch` returns the sha256 of the archive it extracted, which is
+    /// recorded for the entry, or `None` if it does not know it.
     pub async fn get_or_fetch<F, Fut, E>(
         &self,
         pkg: impl Into<CacheKey>,
-        fetch: F,
+        mut fetch: F,
         reporter: Option<Arc<dyn CacheReporter>>,
     ) -> Result<CacheMetadata, PackageCacheError>
     where
         F: (Fn(PathBuf) -> Fut) + Send + 'static,
-        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        Fut: Future<Output = Result<Option<Sha256Hash>, E>> + Send + 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
         let cache_key = pkg.into();
 
         // Reject keys that could escape the cache root (GHSA-h672-p7h7-97v9).
-        let cache_segment = cache_key.to_path_segment()?;
+        let relative_path = cache_key.relative_path()?;
 
         for layer in self
             .inner
@@ -674,7 +825,7 @@ impl PackageCache {
             .iter()
             .filter(|layer| layer.accepts(&cache_key))
         {
-            let cache_path = layer.path.join(&cache_segment);
+            let cache_path = layer.path.join(&relative_path);
 
             if cache_path.exists() {
                 match layer.try_validate(&cache_key).await {
@@ -700,23 +851,24 @@ impl PackageCache {
             }
         }
 
-        // No matches in eligible layers: write to the first eligible,
-        // writable layer.
-        tracing::debug!("no matches in eligible layers; writing to first eligible writable layer");
-        if let Some(layer) = self
+        tracing::debug!("cache miss; trying eligible layers in order");
+        let mut attempts = WriteAttempts::default();
+        for layer in self
             .inner
             .layers
             .iter()
-            .filter(|layer| layer.accepts(&cache_key))
-            .find(|layer| !layer.is_readonly())
+            .filter(|layer| layer.accepts(&cache_key) && layer.writable != Some(false))
         {
-            return match layer.validate_or_fetch(fetch, &cache_key, reporter).await {
-                Ok(cache_metadata) => Ok(cache_metadata),
-                Err(e) => Err(e.into()),
-            };
+            match layer
+                .validate_or_fetch(&mut fetch, &cache_key, reporter.clone())
+                .await
+            {
+                Ok(cache_metadata) => return Ok(cache_metadata),
+                Err(e) => attempts.failed(layer, e)?,
+            }
         }
 
-        Err(PackageCacheError::NoWritableLayers)
+        Err(attempts.exhausted())
     }
 
     /// Returns the directory that contains the specified package.
@@ -761,7 +913,16 @@ impl PackageCache {
         reporter: Option<Arc<dyn CacheReporter>>,
     ) -> Result<CacheMetadata, PackageCacheError> {
         let path_buf = path.to_path_buf();
+        let wheel_record = match DistArchiveType::try_from(path) {
+            Some(DistArchiveType::Wheel(_)) => Some(
+                record
+                    .ok_or_else(|| PackageCacheError::WheelRequiresRecord(path_buf.clone()))?
+                    .clone(),
+            ),
+            Some(DistArchiveType::Conda(_)) | None => None,
+        };
         let mut cache_key: CacheKey = match record {
+            Some(record) if wheel_record.is_some() => CacheKey::from_wheel_record(record),
             Some(record) => record.into(),
             None => CondaArchiveIdentifier::try_from_path(&path_buf)
                 .unwrap()
@@ -770,15 +931,42 @@ impl PackageCache {
         if self.cache_origin {
             cache_key = cache_key.with_path(path);
         }
+        let sha256 = cache_key.sha256();
 
         self.get_or_fetch(
             cache_key,
             move |destination| {
                 let path_buf = path_buf.clone();
+                let wheel_record = wheel_record.clone();
                 async move {
-                    rattler_package_streaming::tokio::fs::extract(&path_buf, &destination)
-                        .await
-                        .map(|_| ())
+                    let result = match wheel_record {
+                        Some(record) => {
+                            rattler_package_streaming::tokio::fs::extract_wheel(
+                                &path_buf,
+                                &destination,
+                                &record,
+                            )
+                            .await?
+                        }
+                        None => {
+                            rattler_package_streaming::tokio::fs::extract(&path_buf, &destination)
+                                .await?
+                        }
+                    };
+                    // Recording the archive's hash for a record that claims a
+                    // different one would make every later lookup re-extract.
+                    if let Some(sha256) = sha256
+                        && sha256 != result.sha256
+                    {
+                        return Err(ExtractError::HashMismatch {
+                            url: path_buf.display().to_string(),
+                            destination: destination.display().to_string(),
+                            expected: hex::encode(sha256),
+                            actual: hex::encode(result.sha256),
+                            total_size: result.total_size,
+                        });
+                    }
+                    Ok(Some(result.sha256))
                 }
             },
             reporter,
@@ -802,6 +990,9 @@ impl PackageCache {
     /// simultaneous downloads. A permit is acquired only when a download is
     /// actually started (i.e. the package is not already cached), and is held
     /// for the duration of the download and extraction.
+    ///
+    /// This method handles conda archives. For wheels, use
+    /// [`Self::get_or_fetch_wheel_from_url_with_retry`].
     #[instrument(skip_all, fields(url=%url))]
     pub async fn get_or_fetch_from_url_with_retry(
         &self,
@@ -812,9 +1003,54 @@ impl PackageCache {
         reporter: Option<Arc<dyn CacheReporter>>,
         concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     ) -> Result<CacheMetadata, PackageCacheError> {
+        self.fetch_from_url_with_retry(
+            pkg.into(),
+            url,
+            client,
+            retry_policy,
+            reporter,
+            concurrent_requests_semaphore,
+            UrlExtractor::Conda,
+        )
+        .await
+    }
+
+    /// Fetch a wheel as a conda-layout cache entry, using `record` for its key,
+    /// hashes, and metadata. Retry behavior matches [`Self::get_or_fetch_from_url_with_retry`].
+    #[instrument(skip_all, fields(url=%url))]
+    pub async fn get_or_fetch_wheel_from_url_with_retry(
+        &self,
+        record: &PackageRecord,
+        url: Url,
+        client: LazyClient,
+        retry_policy: impl RetryPolicy + Send + 'static + Clone,
+        reporter: Option<Arc<dyn CacheReporter>>,
+        concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+    ) -> Result<CacheMetadata, PackageCacheError> {
+        self.fetch_from_url_with_retry(
+            CacheKey::from_wheel_record(record),
+            url,
+            client,
+            retry_policy,
+            reporter,
+            concurrent_requests_semaphore,
+            UrlExtractor::Wheel(Arc::new(record.clone())),
+        )
+        .await
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    async fn fetch_from_url_with_retry(
+        &self,
+        mut cache_key: CacheKey,
+        url: Url,
+        client: LazyClient,
+        retry_policy: impl RetryPolicy + Send + 'static + Clone,
+        reporter: Option<Arc<dyn CacheReporter>>,
+        concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+        extractor: UrlExtractor,
+    ) -> Result<CacheMetadata, PackageCacheError> {
         let request_start = SystemTime::now();
-        // Convert into cache key
-        let mut cache_key = pkg.into();
         if self.cache_origin {
             cache_key = cache_key.with_url(url.clone());
         }
@@ -829,6 +1065,7 @@ impl PackageCache {
             let retry_policy = retry_policy.clone();
             let download_reporter = download_reporter.clone();
             let concurrent_requests_semaphore = concurrent_requests_semaphore.clone();
+            let extractor = extractor.clone();
             async move {
                 // Acquire a permit to limit the number of concurrent download
                 // and extraction operations. The permit is held until the
@@ -847,19 +1084,38 @@ impl PackageCache {
                 // Retry until the retry policy says to stop
                 loop {
                     current_try += 1;
+                    // A failed attempt can leave files behind that are not part
+                    // of the package that is eventually verified and cached.
+                    // Start every retry from an empty destination.
+                    if current_try > 1 {
+                        tokio_fs::remove_dir_all(&destination).await?;
+                        tokio_fs::create_dir_all(&destination).await?;
+                    }
                     tracing::debug!("downloading {} to {}", &url, destination.display());
+                    let reporter = download_reporter.clone().map(|reporter| Arc::new(PassthroughReporter {
+                        reporter,
+                        index: Mutex::new(None),
+                    }) as Arc::<dyn DownloadReporter>);
                     // Extract the package
-                    let result = rattler_package_streaming::reqwest::tokio::extract(
-                        client.client().clone(),
-                        url.clone(),
-                        &destination,
-                        sha256,
-                        download_reporter.clone().map(|reporter| Arc::new(PassthroughReporter {
+                    let result = match &extractor {
+                        UrlExtractor::Wheel(record) => rattler_package_streaming::reqwest::tokio::extract_wheel(
+                            client.client().clone(),
+                            url.clone(),
+                            &destination,
+                            sha256,
                             reporter,
-                            index: Mutex::new(None),
-                        }) as Arc::<dyn DownloadReporter>),
-                    )
-                        .await;
+                            record,
+                        )
+                        .await,
+                        UrlExtractor::Conda => rattler_package_streaming::reqwest::tokio::extract(
+                            client.client().clone(),
+                            url.clone(),
+                            &destination,
+                            sha256,
+                            reporter,
+                        )
+                        .await,
+                    };
 
                     let err = match result {
                         Ok(result) => {
@@ -909,7 +1165,7 @@ impl PackageCache {
                                         total_size: result.total_size,
                                     });
                                 }
-                            return Ok(());
+                            return Ok(Some(result.sha256));
                         }
                         Err(err) => err,
                     };
@@ -1034,7 +1290,7 @@ where
 #[cfg(windows)]
 fn is_transient_rename_error(err: &std::io::Error) -> bool {
     // 5 = ERROR_ACCESS_DENIED, 32 = ERROR_SHARING_VIOLATION.
-    matches!(err.raw_os_error(), Some(5) | Some(32))
+    matches!(err.raw_os_error(), Some(5 | 32))
 }
 
 /// Shared logic for validating a package.
@@ -1047,31 +1303,34 @@ async fn validate_package_common<F, Fut, E>(
     validation_mode: ValidationMode,
 ) -> Result<CacheMetadata, PackageCacheLayerError>
 where
-    F: Fn(PathBuf) -> Fut + Send,
-    Fut: Future<Output = Result<(), E>> + 'static,
+    F: FnOnce(PathBuf) -> Fut + Send,
+    Fut: Future<Output = Result<Option<Sha256Hash>, E>> + 'static,
     E: Error + Send + Sync + 'static,
 {
-    // Open the cache metadata file to read/write revision and hash information.
+    // Only population may create directories or open metadata for writing.
     // Concurrent access is coordinated via the global cache lock.
     let lock_file_path = cache_lock::metadata_path(&path);
+    let mut metadata = if fetch.is_some() {
+        if let Some(root_dir) = lock_file_path.parent() {
+            tokio_fs::create_dir_all(root_dir)
+                .map_err(|e| {
+                    PackageCacheLayerError::DestinationWrite(
+                        format!("failed to create cache directory: '{}'", root_dir.display()),
+                        e,
+                    )
+                })
+                .await?;
+        }
+        Some(CacheMetadataFile::acquire(&lock_file_path).await?)
+    } else {
+        CacheMetadataFile::open_existing(&lock_file_path).await?
+    };
+    let (cache_revision, locked_sha256) = match metadata.as_mut() {
+        Some(metadata) => (metadata.read_revision()?, metadata.read_sha256()?),
+        None => (0, None),
+    };
 
-    // Ensure the directory containing the lock-file exists.
-    if let Some(root_dir) = lock_file_path.parent() {
-        tokio_fs::create_dir_all(root_dir)
-            .map_err(|e| {
-                PackageCacheLayerError::LockError(
-                    format!("failed to create cache directory: '{}'", root_dir.display()),
-                    e,
-                )
-            })
-            .await?;
-    }
-
-    let mut metadata = CacheMetadataFile::acquire(&lock_file_path).await?;
-    let cache_revision = metadata.read_revision()?;
-    let locked_sha256 = metadata.read_sha256()?;
-
-    let hash_mismatch = cache_lock::sha256_mismatch(given_sha, locked_sha256.as_ref());
+    let hash_mismatch = !cache_lock::sha256_satisfies(given_sha, locked_sha256.as_ref());
 
     let cache_dir_exists = path.is_dir();
     if cache_dir_exists && !hash_mismatch {
@@ -1080,7 +1339,7 @@ where
         let reporter = reporter.as_deref().map(|r| (r, r.on_validate_start()));
 
         // If we know the revision is already valid we can return immediately.
-        if known_valid_revision == Some(cache_revision) {
+        if metadata.is_some() && known_valid_revision == Some(cache_revision) {
             if let Some((reporter, index)) = reporter {
                 reporter.on_validate_complete(index);
             }
@@ -1095,7 +1354,7 @@ where
 
         // Validate the package directory.
         let validation_result = tokio::task::spawn_blocking(move || {
-            validate_package_directory(&path_inner, validation_mode)
+            validate_package_directory_lazily(&path_inner, validation_mode)
         })
         .await;
 
@@ -1111,7 +1370,7 @@ where
                     sha256: locked_sha256,
                     path,
                     index_json: Some(index_json),
-                    paths_json: Some(paths_json),
+                    paths_json,
                 });
             }
             Ok(Err(e)) => {
@@ -1144,11 +1403,14 @@ where
     // If the cache is stale, we need to fetch the package again.
     // Since we hold the global cache lock, we can safely update the metadata
     // and fetch the package without worrying about concurrent modifications.
-    if let Some(ref fetch_fn) = fetch {
-        // Write the new revision
-        let new_revision = cache_revision + 1;
+    if let Some(fetch_fn) = fetch {
+        // Bump the revision and forget the old hash until the new package is
+        // in place, so an interrupted fetch never leaves a hash behind that
+        // vouches for content it did not produce.
         metadata
-            .write_revision_and_sha(new_revision, given_sha)
+            .as_mut()
+            .expect("fetching opens writable cache metadata")
+            .write_revision_and_sha(cache_revision + 1, None)
             .await?;
 
         // Create a temporary directory in the same parent folder for atomic extraction.
@@ -1167,51 +1429,62 @@ where
             .prefix(&format!(".{prefix}"))
             .tempdir_in(parent_dir)
             .map_err(|e| {
-                PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(format!(
-                    "failed to create temp directory in '{}': {}",
-                    parent_dir.display(),
-                    e
-                ))))
+                PackageCacheLayerError::DestinationWrite(
+                    format!(
+                        "failed to create temp directory in '{}'",
+                        parent_dir.display()
+                    ),
+                    e,
+                )
             })?;
 
-        // Fetch/extract the package to the temporary directory.
-        let fetch_result = fetch_fn(temp_dir.path().to_path_buf()).await;
-
-        // Handle fetch result
-        match fetch_result {
-            Ok(()) => {
-                // Take ownership of the temp directory path so it won't be auto-deleted
-                let temp_path = temp_dir.keep();
-
+        match fetch_fn(temp_dir.path().to_path_buf()).await {
+            Ok(fetched_sha) => {
                 // Remove any existing (potentially corrupted) directory at the final path
                 if path.is_dir() {
                     tokio_fs::remove_dir_all(&path).await.map_err(|e| {
-                        PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(
+                        PackageCacheLayerError::DestinationWrite(
                             format!(
-                                "failed to remove existing cache directory '{}': {}",
-                                path.display(),
-                                e
+                                "failed to remove existing cache directory '{}'",
+                                path.display()
                             ),
-                        )))
+                            e,
+                        )
                     })?;
                 }
 
                 // Atomically rename the temp directory into the cache;
                 // see `rename_with_retry` for the Windows retry rationale.
-                rename_with_retry(&temp_path, &path).await.map_err(|e| {
-                    PackageCacheLayerError::OtherError(Box::new(std::io::Error::other(format!(
-                        "failed to rename temp directory '{}' to '{}': {}",
-                        temp_path.display(),
-                        path.display(),
-                        e
-                    ))))
-                })?;
+                rename_with_retry(temp_dir.path(), &path)
+                    .await
+                    .map_err(|e| {
+                        PackageCacheLayerError::DestinationWrite(
+                            format!(
+                                "failed to rename temp directory '{}' to '{}'",
+                                temp_dir.path().display(),
+                                path.display()
+                            ),
+                            e,
+                        )
+                    })?;
+                let _ = temp_dir.keep();
+
+                // Record the hash of what was actually fetched, not the one
+                // that was asked for. Bump the revision again: anyone who
+                // validated the old package while it was being replaced must
+                // not mistake the new one for it.
+                let new_revision = cache_revision + 2;
+                metadata
+                    .as_mut()
+                    .expect("fetching opens writable cache metadata")
+                    .write_revision_and_sha(new_revision, fetched_sha.as_ref())
+                    .await?;
 
                 // After fetching, return the cache metadata with the new revision.
                 // We don't need to re-validate since we just fetched it.
                 Ok(CacheMetadata {
                     revision: new_revision,
-                    sha256: given_sha.copied(),
+                    sha256: fetched_sha,
                     path,
                     index_json: None,
                     paths_json: None,
@@ -1284,12 +1557,14 @@ mod test {
     };
     use bytes::Bytes;
     use futures::stream;
-    use rattler_conda_types::package::{CondaArchiveIdentifier, PackageFile, PathsJson};
+    use rattler_conda_types::package::{
+        BuildString, CondaArchiveIdentifier, PackageFile, PathsJson,
+    };
     use rattler_conda_types::{
         MatchSpec, PackageName, PackageRecord, RepoDataRecord, VersionWithSource,
     };
     use rattler_digest::{
-        Sha256, compute_bytes_digest, compute_file_digest, parse_digest_from_hex,
+        Md5, Sha256, compute_bytes_digest, compute_file_digest, parse_digest_from_hex,
     };
     use rattler_networking::retry_policies::{DoNotRetryPolicy, ExponentialBackoffBuilder};
     use reqwest::Client;
@@ -1300,11 +1575,14 @@ mod test {
     use tokio_stream::StreamExt;
     use url::Url;
 
-    use super::{PackageCache, PackageCacheLayer, cache_lock, rename_with_retry};
+    use super::{
+        PackageCache, PackageCacheLayer, PackageCacheLayerError, cache_lock, rename_with_retry,
+    };
     use crate::{
         package_cache::{CacheKey, PackageCacheError},
         validation::{ValidationMode, validate_package_directory},
     };
+    use rattler_package_streaming::ExtractError;
 
     fn get_test_data_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")
@@ -1593,7 +1871,7 @@ mod test {
                             &destination,
                         )
                         .await
-                        .map(|_| ())
+                        .map(|result| Some(result.sha256))
                     }
                 },
                 None,
@@ -1608,6 +1886,94 @@ mod test {
         // Make sure that the paths are the same as what we would expect from the
         // original tar archive.
         assert_eq!(current_paths, paths);
+    }
+
+    #[tokio::test]
+    async fn test_wheel_package_cache() {
+        use rattler_networking::OfflineMiddleware;
+        use rattler_package_streaming::wheel::{CONVERSION_VERSION, WheelJson};
+
+        let sha256 = "274b1e6fc1b966d53976333eb90ac94cb07a450a700b455af9fbdf882244b30a";
+        let wheel = tools::download_and_cache_file_async(
+            "https://files.pythonhosted.org/packages/f1/13/63c0a02c44024ee16f664e0b36eefeb22d54e93531630bd99e237986f534/cowsay-6.1-py3-none-any.whl".parse().unwrap(),
+            sha256,
+        )
+        .await
+        .unwrap();
+        let router =
+            Router::new().route_service("/download", tower_http::services::ServeFile::new(wheel));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/download",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let server = tokio::spawn(axum::serve(listener, router).into_future());
+        let record = PackageRecord {
+            subdir: "noarch".into(),
+            noarch: rattler_conda_types::NoArchType::python(),
+            depends: vec!["python >=3.8".into()],
+            sha256: parse_digest_from_hex::<Sha256>(sha256),
+            ..PackageRecord::new(
+                PackageName::new_unchecked("cowsay"),
+                "6.1".parse::<VersionWithSource>().unwrap(),
+                "py3_none_any_0".parse::<BuildString>().unwrap(),
+            )
+        };
+        let packages_dir = tempdir().unwrap();
+        let cached = PackageCache::new(packages_dir.path())
+            .get_or_fetch_wheel_from_url_with_retry(
+                &record,
+                url.clone(),
+                ClientBuilder::new(Client::default()).build().into(),
+                DoNotRetryPolicy,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        server.abort();
+        let _ = server.await;
+        assert_eq!(
+            cached.path(),
+            packages_dir.path().join(format!(
+                "wheels-v{CONVERSION_VERSION}/cowsay-6.1-py3_none_any_0"
+            ))
+        );
+        let (index, _) = validate_package_directory(cached.path(), ValidationMode::Full).unwrap();
+        assert_eq!(index.name, record.name);
+        assert_eq!(index.depends, record.depends);
+        assert!(
+            cached
+                .path()
+                .join("site-packages/cowsay/__init__.py")
+                .is_file()
+        );
+        assert_eq!(cached.sha256, record.sha256);
+        assert_eq!(
+            WheelJson::from_package_directory(cached.path())
+                .unwrap()
+                .conversion_version,
+            CONVERSION_VERSION
+        );
+
+        // Reopen the cache with HTTP blocked to verify reuse across instances.
+        let reused = PackageCache::new(packages_dir.path())
+            .get_or_fetch_wheel_from_url_with_retry(
+                &record,
+                url,
+                ClientBuilder::new(Client::default())
+                    .with(OfflineMiddleware)
+                    .build()
+                    .into(),
+                DoNotRetryPolicy,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reused.path(), cached.path());
+        assert_eq!(reused.revision(), cached.revision());
     }
 
     /// A helper middleware function that fails the first two requests.
@@ -1892,6 +2258,57 @@ mod test {
         );
     }
 
+    #[test]
+    fn test_layer_accessors_preserve_configuration_and_order() {
+        let readonly = tempdir().unwrap();
+        let writable = tempdir().unwrap();
+        let overlay = tempdir().unwrap();
+        let spec = clobber_python_spec();
+
+        // A read-only first layer is where `split_layers` reorders; `layers`
+        // must keep the configured query order.
+        let mut permissions = std::fs::metadata(readonly.path()).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(readonly.path(), permissions.clone()).unwrap();
+
+        let cache = PackageCache::new_layered(
+            [readonly.path(), writable.path()],
+            false,
+            ValidationMode::Full,
+        )
+        .with_cached_origin()
+        .excluding_from_all_layers(spec.clone())
+        .with_prepended_layer(
+            PackageCacheLayer::new(overlay.path())
+                .with_filter(spec.clone())
+                .with_validation_mode(ValidationMode::Skip),
+        );
+
+        let paths: Vec<_> = cache.layers().iter().map(PackageCacheLayer::path).collect();
+        assert_eq!(paths, [overlay.path(), readonly.path(), writable.path()]);
+        assert!(cache.cache_origin());
+
+        let [overlay_layer, readonly_layer, writable_layer] = cache.layers() else {
+            panic!("expected three layers");
+        };
+        assert_eq!(overlay_layer.validation_mode(), ValidationMode::Skip);
+        assert_eq!(
+            overlay_layer.filter().includes(),
+            std::slice::from_ref(&spec)
+        );
+        assert!(overlay_layer.filter().excludes().is_empty());
+        for layer in [readonly_layer, writable_layer] {
+            assert_eq!(layer.validation_mode(), ValidationMode::Full);
+            assert!(layer.filter().includes().is_empty());
+            assert_eq!(layer.filter().excludes(), std::slice::from_ref(&spec));
+        }
+        assert!(!PackageCache::new(writable.path()).cache_origin());
+
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(readonly.path(), permissions).unwrap();
+    }
+
     #[tokio::test]
     async fn test_layer_filters_apply_to_lookup_and_index() {
         let temp = tempdir().unwrap();
@@ -1953,6 +2370,204 @@ mod test {
             .await
             .unwrap();
         assert!(metadata.path().starts_with(first.path()));
+    }
+
+    #[tokio::test]
+    async fn test_layer_marked_read_only_is_read_but_never_written() {
+        let shared = tempdir().unwrap();
+        let local = tempdir().unwrap();
+        let cached = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let missing = get_test_data_dir().join("clobber/clobber-pypy-0.1.0-h4616a5c_0.conda");
+        PackageCache::new(shared.path())
+            .get_or_fetch_from_path(&cached, None, None)
+            .await
+            .unwrap();
+
+        // `shared` is writable on disk; only the flag keeps writes out of it.
+        let cache = PackageCache::from_layers(
+            [
+                PackageCacheLayer::new(shared.path()).with_writable(Some(false)),
+                PackageCacheLayer::new(local.path()),
+            ],
+            false,
+        );
+
+        let hit = cache
+            .get_or_fetch_from_path(&cached, None, None)
+            .await
+            .unwrap();
+        assert!(hit.path().starts_with(shared.path()));
+
+        let miss = cache
+            .get_or_fetch_from_path(&missing, None, None)
+            .await
+            .unwrap();
+        assert!(miss.path().starts_with(local.path()));
+        assert!(
+            !shared
+                .path()
+                .join(miss.path().file_name().unwrap())
+                .exists()
+        );
+        let _lock = cache.acquire_global_lock().await.unwrap();
+        assert!(local.path().join(".cache.lock").exists());
+        assert!(!shared.path().join(".cache.lock").exists());
+    }
+
+    #[tokio::test]
+    async fn test_read_only_layer_direct_validation_never_writes() {
+        let shared = tempdir().unwrap();
+        let source = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let key: CacheKey = CondaArchiveIdentifier::try_from_path(&source)
+            .unwrap()
+            .into();
+        let populated = PackageCache::new(shared.path())
+            .get_or_fetch_from_path(&source, None, None)
+            .await
+            .unwrap();
+        let metadata = cache_lock::metadata_path(populated.path());
+        std::fs::remove_file(&metadata).unwrap();
+        let layer = PackageCacheLayer::new(shared.path()).with_writable(Some(false));
+        let fetch = |_| async {
+            Err::<Option<rattler_digest::Sha256Hash>, _>(std::io::Error::other(
+                "read-only fetch must not run",
+            ))
+        };
+
+        let hit = layer.validate_or_fetch(fetch, &key, None).await.unwrap();
+        assert_eq!(hit.path(), populated.path());
+        assert!(!metadata.exists());
+
+        let index = populated.path().join("info/index.json");
+        std::fs::write(&index, b"invalid").unwrap();
+        assert_matches!(
+            layer.validate_or_fetch(fetch, &key, None).await,
+            Err(PackageCacheLayerError::InvalidPackage)
+        );
+        assert_eq!(std::fs::read(&index).unwrap(), b"invalid");
+        assert!(!metadata.exists());
+
+        let absent = shared.path().join("absent");
+        let layer = PackageCacheLayer::new(&absent).with_writable(Some(false));
+        assert_matches!(
+            layer.validate_or_fetch(fetch, &key, None).await,
+            Err(PackageCacheLayerError::InvalidPackage)
+        );
+        assert!(!absent.exists());
+    }
+
+    #[tokio::test]
+    async fn required_layer_is_only_touched_on_a_miss() {
+        let root = tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let package = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        PackageCache::new(&second)
+            .get_or_fetch_from_path(&package, None, None)
+            .await
+            .unwrap();
+        let cache = PackageCache::from_layers(
+            [
+                PackageCacheLayer::new(&first).with_writable(Some(true)),
+                PackageCacheLayer::new(&second),
+            ],
+            false,
+        );
+        assert!(
+            cache
+                .get_or_fetch_from_path(&package, None, None)
+                .await
+                .unwrap()
+                .path()
+                .starts_with(second)
+        );
+        assert!(!first.exists());
+        let missing = get_test_data_dir().join("clobber/clobber-pypy-0.1.0-h4616a5c_0.conda");
+        assert!(
+            cache
+                .get_or_fetch_from_path(&missing, None, None)
+                .await
+                .unwrap()
+                .path()
+                .starts_with(first)
+        );
+    }
+
+    #[test]
+    fn only_detect_retries_destination_write_denials() {
+        use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem, StorageFull};
+        let detect = PackageCacheLayer::new("one");
+        let required = detect.clone().with_writable(Some(true));
+        let destination = |kind: std::io::ErrorKind| {
+            PackageCacheLayerError::DestinationWrite("creating metadata".to_owned(), kind.into())
+        };
+        let mut attempts = super::WriteAttempts::default();
+        for (path, kind) in [("one", PermissionDenied), ("two", ReadOnlyFilesystem)] {
+            attempts
+                .failed(&PackageCacheLayer::new(path), destination(kind))
+                .unwrap();
+            let err = attempts.failed(&required, destination(kind)).unwrap_err();
+            assert_matches!(err, PackageCacheError::WriteFailed(_));
+            assert!(err.to_string().contains("one: creating metadata"));
+        }
+        let message = attempts.exhausted().to_string();
+        let mut lines = message.lines().skip(1);
+        for (path, kind) in [("one", PermissionDenied), ("two", ReadOnlyFilesystem)] {
+            let line = lines.next().unwrap();
+            assert!(line.contains(path) && line.contains(&std::io::Error::from(kind).to_string()));
+        }
+        let mut attempts = super::WriteAttempts::default();
+        assert!(attempts.failed(&detect, destination(StorageFull)).is_err());
+        let fetch_error =
+            PackageCacheLayerError::FetchError(Arc::new(std::io::Error::from(PermissionDenied)));
+        assert_matches!(
+            attempts.failed(&detect, fetch_error),
+            Err(PackageCacheError::LayerError(_))
+        );
+    }
+
+    #[tokio::test]
+    async fn denied_wheel_metadata_respects_layer_policy() {
+        let root = tempdir().unwrap();
+        let team = root.path().join("team");
+        let local = root.path().join("local");
+        let archive = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let key = CacheKey::from(CondaArchiveIdentifier::try_from_path(&archive).unwrap())
+            .with_wheel_namespace();
+        let metadata = cache_lock::metadata_path(&team.join(key.relative_path().unwrap()));
+        std::fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&metadata).unwrap();
+        let original = file.metadata().unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        file.set_permissions(readonly).unwrap();
+        // A privileged account can write even after setting the read-only bit.
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&metadata)
+            .is_err()
+        {
+            let cache = |writable| {
+                PackageCache::from_layers(
+                    [
+                        PackageCacheLayer::new(&team).with_writable(writable),
+                        PackageCacheLayer::new(&local),
+                    ],
+                    false,
+                )
+            };
+            let fetch = |_| async { Ok::<_, std::io::Error>(None) };
+            let err = cache(Some(true))
+                .get_or_fetch(key.clone(), fetch, None)
+                .await
+                .unwrap_err();
+            assert_matches!(err, PackageCacheError::WriteFailed(_));
+            assert!(err.to_string().contains(&team.display().to_string()));
+            assert!(!local.exists());
+            let hit = cache(None).get_or_fetch(key, fetch, None).await.unwrap();
+            assert!(hit.path().starts_with(local));
+        }
+        file.set_permissions(original).unwrap();
     }
 
     #[tokio::test]
@@ -2019,7 +2634,7 @@ mod test {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("clobber-python"),
             "0.1.0".parse::<VersionWithSource>().unwrap(),
-            "cpython".to_string(),
+            "cpython".parse::<BuildString>().unwrap(),
         );
         record.sha256 = Some(compute_file_digest::<Sha256>(&package_path).unwrap());
 
@@ -2062,7 +2677,7 @@ mod test {
         let mut package_record = PackageRecord::new(
             PackageName::new_unchecked("clobber-python"),
             "0.1.0".parse::<VersionWithSource>().unwrap(),
-            "cpython".to_string(),
+            "cpython".parse::<BuildString>().unwrap(),
         );
         package_record.sha256 = Some(compute_file_digest::<Sha256>(&package_path).unwrap());
 
@@ -2105,14 +2720,11 @@ mod test {
         assert!(!index.contains_path(identifier, Path::new("/somewhere/else.conda")));
     }
 
-    /// An entry whose metadata is unreadable stays present in the index.
-    ///
-    /// Entries written before hashes were recorded have no readable hash
-    /// either, and kicking those out would remove every older cache from
-    /// offline availability. Presence has never promised validity: the entry
-    /// is validated on use, exactly as `get_or_fetch` would.
+    /// An entry whose hash is unreadable is not reported as present for a
+    /// record that carries a sha256, because `get_or_fetch` would re-fetch it.
+    /// It still counts for a record without a sha256.
     #[tokio::test]
-    async fn test_cache_index_keeps_entries_with_unreadable_metadata() {
+    async fn test_cache_index_entries_with_unreadable_metadata() {
         let packages_dir = tempdir().unwrap();
         let cache = PackageCache::new(packages_dir.path());
         let package_path = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
@@ -2120,7 +2732,7 @@ mod test {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("clobber-python"),
             "0.1.0".parse::<VersionWithSource>().unwrap(),
-            "cpython".to_string(),
+            "cpython".parse::<BuildString>().unwrap(),
         );
         record.sha256 = Some(compute_file_digest::<Sha256>(&package_path).unwrap());
 
@@ -2140,9 +2752,11 @@ mod test {
 
         let index = cache.index().await.unwrap();
         assert!(
-            index.contains_path(&record, &package_path),
-            "an unreadable hash must not remove the entry from the index"
+            !index.contains_path(&record, &package_path),
+            "an entry without a hash cannot vouch for a record with one"
         );
+        record.sha256 = None;
+        assert!(index.contains_path(&record, &package_path));
     }
 
     /// A `file:` record on an origin-keyed cache is stored through
@@ -2175,7 +2789,7 @@ mod test {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("clobber-python"),
                 "0.1.0".parse::<VersionWithSource>().unwrap(),
-                "cpython".to_string(),
+                "cpython".parse::<BuildString>().unwrap(),
             ),
             url: record_url,
             channel: None,
@@ -2202,7 +2816,7 @@ mod test {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("clobber-python"),
             "0.1.0".parse::<VersionWithSource>().unwrap(),
-            "cpython".to_string(),
+            "cpython".parse::<BuildString>().unwrap(),
         );
         record.sha256 = Some(compute_file_digest::<Sha256>(&package_path).unwrap());
 
@@ -2255,7 +2869,7 @@ mod test {
             .get_or_fetch(
                 key,
                 |_destination| async move {
-                    Err::<(), std::io::Error>(std::io::Error::other(
+                    Err::<Option<_>, std::io::Error>(std::io::Error::other(
                         "an indexed package must be served without fetching",
                     ))
                 },
@@ -2280,7 +2894,7 @@ mod test {
             .await
             .unwrap();
 
-        assert_eq!(cache_a_lock.revision(), 1);
+        assert_eq!(cache_a_lock.revision(), 2);
 
         // Get the file to the cache
         let cache_b_lock = cache_b
@@ -2288,7 +2902,7 @@ mod test {
             .await
             .unwrap();
 
-        assert_eq!(cache_b_lock.revision(), 1);
+        assert_eq!(cache_b_lock.revision(), 2);
 
         // Now delete the index.json from the cache entry, effectively
         // corrupting the cache.
@@ -2304,7 +2918,7 @@ mod test {
             .await
             .unwrap();
 
-        assert_eq!(cache_c_lock.revision(), 2);
+        assert_eq!(cache_c_lock.revision(), 4);
     }
 
     fn get_file_name_from_path(path: &Path) -> &str {
@@ -2352,7 +2966,7 @@ mod test {
         let record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
             "1.0".parse::<VersionWithSource>().unwrap(),
-            r"x\..\..\..\escaped".to_string(),
+            BuildString::new_unchecked(r"x\..\..\..\escaped"),
         );
         let key = CacheKey::from(&record);
 
@@ -2369,7 +2983,7 @@ mod test {
                         fetch_called_inner.store(true, Ordering::Release);
                         std::fs::create_dir_all(&destination).unwrap();
                         std::fs::write(destination.join("payload.txt"), b"escaped").unwrap();
-                        Ok::<(), Infallible>(())
+                        Ok::<_, Infallible>(None)
                     }
                 },
                 None,
@@ -2420,7 +3034,7 @@ mod test {
                             &destination,
                         )
                         .await
-                        .map(|_| ())
+                        .map(|result| Some(result.sha256))
                     }
                 },
                 None,
@@ -2437,7 +3051,7 @@ mod test {
         .unwrap();
         let key = key.with_sha256(new_sha);
         // Change the sha256 of the package
-        // And expect the package to be replaced
+        // And expect the package to be fetched again
         let should_run = Arc::new(AtomicBool::new(false));
         let cloned = should_run.clone();
         let cache_metadata = cache
@@ -2452,7 +3066,7 @@ mod test {
                             &destination,
                         )
                         .await
-                        .map(|_| ())
+                        .map(|result| Some(result.sha256))
                     }
                 },
                 None,
@@ -2463,10 +3077,10 @@ mod test {
             should_run.load(Ordering::Relaxed),
             "fetch function should run again"
         );
-        assert_ne!(
-            sha_1,
-            cache_metadata.sha256.expect("expected sha256 to be set"),
-            "expected sha256 to be different"
+        assert_eq!(
+            cache_metadata.sha256,
+            Some(sha_1),
+            "expected the sha256 of the fetched archive, not the requested one"
         );
     }
 
@@ -2535,7 +3149,7 @@ mod test {
                                 &destination,
                             )
                             .await
-                            .map(|_| ())
+                            .map(|result| Some(result.sha256))
                         }
                     },
                     &key,
@@ -2591,7 +3205,7 @@ mod test {
                 cache_key.clone(),
                 move |_destination| {
                     cloned.store(true, Ordering::Relaxed);
-                    async { Ok::<_, PackageCacheError>(()) }
+                    async { Ok::<_, PackageCacheError>(None) }
                 },
                 None,
             )
@@ -2633,7 +3247,7 @@ mod test {
                 cache_key.clone(),
                 move |_destination| {
                     cloned.store(true, Ordering::Relaxed);
-                    async { Ok::<_, PackageCacheError>(()) }
+                    async { Ok::<_, PackageCacheError>(None) }
                 },
                 None,
             )
@@ -2694,7 +3308,7 @@ mod test {
                             &destination,
                         )
                         .await
-                        .map(|_| ())
+                        .map(|result| Some(result.sha256))
                     }
                 },
                 None,
@@ -2724,7 +3338,7 @@ mod test {
             let mut record = PackageRecord::new(
                 PackageName::new_unchecked("clobber-python"),
                 "0.1.0".parse::<VersionWithSource>().unwrap(),
-                "cpython".to_string(),
+                "cpython".parse::<BuildString>().unwrap(),
             );
             record.sha256 = Some(compute_file_digest::<Sha256>(archive).unwrap());
             record
@@ -2737,7 +3351,7 @@ mod test {
             .get_or_fetch_from_path(&cpython_archive, Some(&record_for(&cpython_archive)), None)
             .await
             .unwrap();
-        assert_eq!(cache_metadata.revision(), 1);
+        assert_eq!(cache_metadata.revision(), 2);
         assert_eq!(
             std::fs::read(cache_metadata.path().join("bin/python")).unwrap(),
             b"cpython\n"
@@ -2753,7 +3367,7 @@ mod test {
             .unwrap();
         assert_eq!(
             cache_metadata.revision(),
-            2,
+            4,
             "expected the stale cache entry to be re-extracted"
         );
         assert_eq!(cache_metadata.sha256, pypy_record.sha256);
@@ -2772,6 +3386,289 @@ mod test {
         .unwrap();
         assert_eq!(lock_contents.len(), 40);
         assert_eq!(&lock_contents[8..], pypy_record.sha256.unwrap().as_slice());
+    }
+
+    #[tokio::test]
+    // A package fetched without a known sha256 is recorded under the sha256
+    // of the archive that was extracted. A later request for a different
+    // package with the same name-version-build but a known sha256 must not be
+    // served the cached one.
+    async fn test_entry_without_wanted_sha_is_recorded_with_computed_sha() {
+        let cpython_archive =
+            get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+
+        // A record without a sha256.
+        let mut record = PackageRecord::new(
+            PackageName::new_unchecked("clobber-python"),
+            "0.1.0".parse::<VersionWithSource>().unwrap(),
+            "cpython".parse::<BuildString>().unwrap(),
+        );
+
+        let packages_dir = tempdir().unwrap();
+        let cache = PackageCache::new(packages_dir.path());
+
+        let cache_metadata = cache
+            .get_or_fetch_from_path(&cpython_archive, Some(&record), None)
+            .await
+            .unwrap();
+        let cpython_sha = compute_file_digest::<Sha256>(&cpython_archive).unwrap();
+        assert_eq!(cache_metadata.sha256, Some(cpython_sha));
+
+        let pypy_archive = get_test_data_dir().join("clobber/clobber-python-0.1.0-pypy.conda");
+        record.sha256 = Some(compute_file_digest::<Sha256>(&pypy_archive).unwrap());
+        let cache_metadata = cache
+            .get_or_fetch_from_path(&pypy_archive, Some(&record), None)
+            .await
+            .unwrap();
+        assert_eq!(cache_metadata.revision(), 4);
+        assert_eq!(cache_metadata.sha256, record.sha256);
+        assert!(
+            !cache_metadata.path().join("bin/python").exists(),
+            "content of the previously cached package was served"
+        );
+    }
+
+    #[tokio::test]
+    // A record whose sha256 does not match the local archive is rejected
+    // instead of being cached under the archive's hash.
+    async fn test_get_or_fetch_from_path_rejects_hash_mismatch() {
+        let cpython_archive =
+            get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+        let pypy_archive = get_test_data_dir().join("clobber/clobber-python-0.1.0-pypy.conda");
+
+        let mut record = PackageRecord::new(
+            PackageName::new_unchecked("clobber-python"),
+            "0.1.0".parse::<VersionWithSource>().unwrap(),
+            "cpython".parse::<BuildString>().unwrap(),
+        );
+        record.sha256 = Some(compute_file_digest::<Sha256>(&pypy_archive).unwrap());
+
+        let packages_dir = tempdir().unwrap();
+        let cache = PackageCache::new(packages_dir.path());
+        let err = cache
+            .get_or_fetch_from_path(&cpython_archive, Some(&record), None)
+            .await
+            .unwrap_err();
+        let PackageCacheError::LayerError(err) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_matches!(
+            err.downcast_ref::<PackageCacheLayerError>(),
+            Some(PackageCacheLayerError::FetchError(err))
+                if matches!(
+                    err.downcast_ref::<ExtractError>(),
+                    Some(ExtractError::HashMismatch { .. })
+                )
+        );
+        assert!(
+            !packages_dir
+                .path()
+                .join("clobber-python-0.1.0-cpython")
+                .exists()
+        );
+    }
+
+    /// Serves `archive` from a local HTTP server and returns its URL.
+    async fn serve_archive(archive: PathBuf) -> Url {
+        let file_name = archive.file_name().unwrap().to_str().unwrap().to_owned();
+        let router = Router::new().route(
+            &format!("/{file_name}"),
+            get(move || {
+                let archive = archive.clone();
+                async move { fs_err::read(archive).unwrap() }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new([127, 0, 0, 1].into(), 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(axum::serve(listener, router.into_make_service()).into_future());
+
+        Url::parse(&format!("http://localhost:{port}/{file_name}")).unwrap()
+    }
+
+    /// The first response is an archive that writes a file and then fails to
+    /// extract, the retry gets the genuine archive. The cache entry must hold
+    /// only the genuine package, even though it is stored under its hash.
+    #[tokio::test]
+    async fn test_retry_discards_files_of_failed_attempt() {
+        let archive = get_test_data_dir().join("clobber/clobber-1-0.1.0-h4616a5c_0.tar.bz2");
+        let file_name = archive.file_name().unwrap().to_str().unwrap().to_owned();
+        let genuine = fs_err::read(&archive).unwrap();
+
+        let noise = |seed: u32, len: usize| {
+            let mut state = seed;
+            (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (state >> 24) as u8
+                })
+                .collect::<Vec<u8>>()
+        };
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, seed) in [("planted.txt", 1), ("zz_tail.bin", 2)] {
+            let data = noise(seed, 300_000);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &data[..]).unwrap();
+        }
+        let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+        std::io::Write::write_all(&mut encoder, &tar.into_inner().unwrap()).unwrap();
+        let mut failing = encoder.finish().unwrap();
+        failing.truncate(failing.len() - 100_000);
+
+        let served_failing = Arc::new(AtomicBool::new(false));
+        let router = Router::new().route(
+            &format!("/{file_name}"),
+            get(move || {
+                let body = if served_failing.swap(true, Ordering::SeqCst) {
+                    genuine.clone()
+                } else {
+                    failing.clone()
+                };
+                async move { body }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new([127, 0, 0, 1].into(), 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(axum::serve(listener, router.into_make_service()).into_future());
+        let url = Url::parse(&format!("http://localhost:{port}/{file_name}")).unwrap();
+
+        let key = CacheKey::from(CondaArchiveIdentifier::try_from_url(&url).unwrap())
+            .with_sha256(compute_file_digest::<Sha256>(&archive).unwrap());
+        let packages_dir = tempdir().unwrap();
+        let cache = PackageCache::new(packages_dir.path());
+        let metadata = cache
+            .get_or_fetch_from_url_with_retry(
+                key,
+                url,
+                ClientBuilder::new(Client::default()).build().into(),
+                ExponentialBackoffBuilder::default()
+                    .retry_bounds(
+                        std::time::Duration::from_millis(1),
+                        std::time::Duration::from_millis(1),
+                    )
+                    .build_with_max_retries(2),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert!(metadata.path().join("another-clobber.txt").is_file());
+        assert!(!metadata.path().join("planted.txt").exists());
+    }
+
+    /// Downloads the cpython archive while the cache key advertises the hash
+    /// set by `with_hash`, and asserts that the download is rejected without
+    /// caching anything.
+    async fn assert_download_rejects_advertised_hash(with_hash: impl FnOnce(CacheKey) -> CacheKey) {
+        let url =
+            serve_archive(get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda"))
+                .await;
+        let key = with_hash(CondaArchiveIdentifier::try_from_url(&url).unwrap().into());
+
+        let packages_dir = tempdir().unwrap();
+        let cache = PackageCache::new(packages_dir.path());
+        let err = cache
+            .get_or_fetch_from_url(
+                key,
+                url,
+                ClientBuilder::new(Client::default()).build().into(),
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        let PackageCacheError::LayerError(err) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_matches!(
+            err.downcast_ref::<PackageCacheLayerError>(),
+            Some(PackageCacheLayerError::FetchError(err))
+                if matches!(
+                    err.downcast_ref::<ExtractError>(),
+                    Some(ExtractError::HashMismatch { .. })
+                )
+        );
+        assert!(
+            !packages_dir
+                .path()
+                .join("clobber-python-0.1.0-cpython")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    // A channel advertising the wrong sha256 for a package must not get the
+    // download cached.
+    async fn test_get_or_fetch_from_url_rejects_sha256_mismatch() {
+        let pypy_sha = compute_file_digest::<Sha256>(
+            get_test_data_dir().join("clobber/clobber-python-0.1.0-pypy.conda"),
+        )
+        .unwrap();
+        assert_download_rejects_advertised_hash(|key| key.with_sha256(pypy_sha)).await;
+    }
+
+    #[tokio::test]
+    // Without a sha256, the advertised md5 is checked instead.
+    async fn test_get_or_fetch_from_url_rejects_md5_mismatch() {
+        let pypy_md5 = compute_file_digest::<Md5>(
+            get_test_data_dir().join("clobber/clobber-python-0.1.0-pypy.conda"),
+        )
+        .unwrap();
+        assert_download_rejects_advertised_hash(|key| key.with_md5(pypy_md5)).await;
+    }
+
+    #[tokio::test]
+    // An entry recorded without a sha256 cannot vouch for any particular
+    // package, so a request with a known sha256 re-fetches it.
+    async fn test_entry_without_sha_is_refetched_when_sha_is_wanted() {
+        let packages_dir = tempdir().unwrap();
+        let cache = PackageCache::new(packages_dir.path());
+        let key: CacheKey =
+            CondaArchiveIdentifier::try_from_filename("clobber-python-0.1.0-cpython.conda")
+                .unwrap()
+                .into();
+
+        let extract = |destination: PathBuf| async move {
+            let archive = get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda");
+            rattler_package_streaming::tokio::fs::extract(&archive, &destination).await
+        };
+
+        // A fetch function that does not report the hash leaves the entry
+        // without one.
+        let cache_metadata = cache
+            .get_or_fetch(
+                key.clone(),
+                move |destination| async move { extract(destination).await.map(|_| None) },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(cache_metadata.sha256, None);
+
+        let sha = compute_file_digest::<Sha256>(
+            get_test_data_dir().join("clobber/clobber-python-0.1.0-cpython.conda"),
+        )
+        .unwrap();
+        let cache_metadata = cache
+            .get_or_fetch(
+                key.with_sha256(sha),
+                move |destination| async move {
+                    extract(destination).await.map(|result| Some(result.sha256))
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(cache_metadata.revision(), 4);
+        assert_eq!(cache_metadata.sha256, Some(sha));
     }
 
     /// Verify that a fully-exhausted semaphore does not block a cache hit.

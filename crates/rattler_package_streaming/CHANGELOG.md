@@ -7,6 +7,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.2](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.1...rattler_package_streaming-v0.29.2) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_networking
+
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.0...rattler_package_streaming-v0.29.1) - 2026-12-10
+
+### Fixed
+
+- only retry transient I/O errors in should_retry() ([#2317](https://github.com/conda/rattler/pull/2317))
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.7...rattler_package_streaming-v0.29.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.28.7](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.6...rattler_package_streaming-v0.28.7) - 2026-12-02
+
+### Other
+
+- *(ci)* Lock file maintenance ([#3216](https://github.com/conda/rattler/pull/3216))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.28.6](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.5...rattler_package_streaming-v0.28.6) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking
+
+## [0.28.5](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.4...rattler_package_streaming-v0.28.5) - 2026-11-06
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking
+
+## [0.28.4](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.3...rattler_package_streaming-v0.28.4) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking
+
+## [0.28.3](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.2...rattler_package_streaming-v0.28.3) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_networking
+
+## [0.28.2](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.1...rattler_package_streaming-v0.28.2) - 2026-10-30
+
+### Other
+
+- *(ci)* Update Rust crate astral-tokio-tar to 0.7 ([#3048](https://github.com/conda/rattler/pull/3048))
+- remove obsolete getrandom_v02 alias and pin getrandom_v03 in renovate ([#3061](https://github.com/conda/rattler/pull/3061))
+
+## [0.28.1](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.0...rattler_package_streaming-v0.28.1) - 2026-10-30
+
+### Fixed
+
+- support raw wheel script shebangs ([#3039](https://github.com/conda/rattler/pull/3039))
+
+## [0.28.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.16...rattler_package_streaming-v0.28.0) - 2026-10-28
+
+### Added
+
+- *(cache)* download and cache wheels as extracted conda packages ([#2964](https://github.com/conda/rattler/pull/2964))
+
+## [0.27.16](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.15...rattler_package_streaming-v0.27.16) - 2026-10-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.27.15](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.14...rattler_package_streaming-v0.27.15) - 2026-10-16
+
+### Fixed
+
+- bump zip to 9 (all zip 8.x releases are yanked) ([#2957](https://github.com/conda/rattler/pull/2957))
+
+## [0.27.14](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.13...rattler_package_streaming-v0.27.14) - 2026-10-13
+
+### Fixed
+
+- *(rattler_package_streaming)* remove num_cpus crate ([#2911](https://github.com/conda/rattler/pull/2911))
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.27.13](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.12...rattler_package_streaming-v0.27.13) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_networking
+
+## [0.27.12](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.11...rattler_package_streaming-v0.27.12) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking
+
+## [0.27.11](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.10...rattler_package_streaming-v0.27.11) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_networking
+
+## [0.27.10](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.9...rattler_package_streaming-v0.27.10) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+## [0.27.9](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.8...rattler_package_streaming-v0.27.9) - 2026-10-05
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking
+
+## [0.27.8](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.7...rattler_package_streaming-v0.27.8) - 2026-09-29
+
+### Fixed
+
+- *(rattler_package_streaming)* compare verbatim paths in extraction containment check ([#2857](https://github.com/conda/rattler/pull/2857))
+
 ## [0.27.7](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.27.6...rattler_package_streaming-v0.27.7) - 2026-09-23
 
 ### Added

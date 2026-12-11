@@ -1,12 +1,11 @@
 [package]
 exclude = ["tests/**"]
 name = "rattler_index"
-version = "0.31.7"
+version = "0.34.14"
 edition.workspace = true
 authors = []
 description = "A crate to index conda channels and create a repodata.json file."
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -27,7 +26,7 @@ rustls = [
   "rattler_s3?/rustls",
   "opendal/reqwest-rustls-tls",
 ]
-s3 = ["opendal/services-s3", "dep:rattler_s3"]
+s3 = ["opendal/services-s3", "dep:rattler_s3", "rattler_s3/opendal"]
 
 [[bin]]
 name = "rattler-index"

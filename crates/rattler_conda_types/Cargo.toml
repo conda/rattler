@@ -1,12 +1,11 @@
 [package]
 exclude = ["**/snapshots/**", "benches/**"]
 name = "rattler_conda_types"
-version = "0.54.0"
+version = "0.60.0"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "Rust data types for common types used within the Conda ecosystem"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -27,7 +26,7 @@ hex = { workspace = true }
 itertools = { workspace = true }
 lazy-regex = { workspace = true }
 nom = { workspace = true }
-nom-language = { workspace = true }
+percent-encoding = { workspace = true }
 purl = { workspace = true, features = ["serde"] }
 rattler_digest = { workspace = true, default-features = false, features = [
   "serde",
@@ -36,14 +35,13 @@ rattler_conda_version = { workspace = true }
 rattler_macros = { workspace = true, default-features = false }
 rattler_redaction = { workspace = true, default-features = false }
 fancy-regex = { workspace = true }
-regex = { workspace = true }
 simd-json = { workspace = true, features = ["serde_impl"] }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }
 serde_repr = { workspace = true }
 serde_with = { workspace = true, features = ["indexmap_2"] }
 serde-untagged = { workspace = true }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }
 smallvec = { workspace = true, features = [
   "serde",
   "const_new",
@@ -100,4 +98,8 @@ harness = false
 
 [[bench]]
 name = "matchspec_parse"
+harness = false
+
+[[bench]]
+name = "string_matcher"
 harness = false

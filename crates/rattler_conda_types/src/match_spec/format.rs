@@ -23,7 +23,7 @@ use super::package_name_matcher::PackageNameMatcher;
 use super::parse::{escape_bracket_value, is_valid_extra_group_name};
 use super::{CanonicalMatchSpecError, MatchSpec, NamelessMatchSpec};
 use crate::flags::is_valid_matchspec_flag;
-use crate::{Channel, ChannelConfig, Platform, VersionSpec, build_spec::BuildNumberSpec};
+use crate::{Channel, ChannelConfig, Subdir, VersionSpec, build_spec::BuildNumberSpec};
 
 /// The dialect a match spec is rendered in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,8 @@ pub(crate) enum DisplayStyle {
     /// The historic positional format produced by `Display`. Infallible and
     /// best-effort: layout and field order stay stable for existing callers
     /// and values are quoted losslessly when possible (a value holding both
-    /// quote characters is not). Not a serialization format; use
+    /// quote characters is not). Like the canonical dialect, it never
+    /// renders URL credentials. Not a serialization format; use
     /// [`MatchSpec::to_canonical_string`] for verified output.
     Legacy,
     /// The stable all-bracket representation produced by
@@ -268,8 +269,20 @@ fn string_matcher_is_canonical(matcher: &StringMatcher) -> bool {
     let regex = classifies_as_regex(&text);
     let glob = !regex && text.contains('*');
     match matcher {
+        StringMatcher::Any => true,
         StringMatcher::Exact(_) => !regex && !glob,
-        StringMatcher::Glob(_) => glob,
+        StringMatcher::Prefix(s) | StringMatcher::Suffix(s) => {
+            !s.is_empty() && super::matcher::is_glob_literal(s) && !regex
+        }
+        StringMatcher::Glob(_) => {
+            glob && text != "*"
+                && !text
+                    .strip_suffix('*')
+                    .is_some_and(super::matcher::is_glob_literal)
+                && !text
+                    .strip_prefix('*')
+                    .is_some_and(super::matcher::is_glob_literal)
+        }
         StringMatcher::Regex(_) => regex,
     }
 }
@@ -359,22 +372,22 @@ fn channel_name_for_url(url: &Url) -> Option<String> {
     // trailing slash and survives.
     if name
         .rsplit_once('/')
-        .is_some_and(|(_, last)| Platform::from_str(last).is_ok())
+        .is_some_and(|(_, last)| Subdir::from_str(last).is_ok())
     {
         return None;
     }
-    Channel::try_from_name(&name, &config)
-        .is_some_and(|derived| derived.base_url.url().as_str() == url.as_str())
-        .then_some(name)
+    (Channel::from_name(&name, &config).base_url.as_str() == url.as_str()).then_some(name)
 }
 
-/// Whether the legacy `{name}::` prefix can carry this channel: the name has
-/// to be the one the URL resolves to, and the prefix has no room for a
+/// The name the legacy dialect writes this channel as, if any: the name its
+/// URL resolves to once credentials are stripped, so a token cannot come
+/// through as part of the name. The `{name}::` prefix has no room for a
 /// platform selector.
-fn channel_renders_by_name(channel: &Channel) -> bool {
-    channel.platforms.is_none()
-        && channel.name.is_some()
-        && channel_name_for_url(channel.base_url.url()) == channel.name
+fn legacy_channel_name(channel: &Channel) -> Option<String> {
+    if channel.platforms.is_some() || channel.name.is_none() {
+        return None;
+    }
+    channel_name_for_url(&strip_url_for_serialization(channel.base_url.url()))
 }
 
 /// Whether a channel name or namespace can occupy a positional slot without
@@ -416,12 +429,13 @@ fn with_platform_selector(mut value: String, channel: &Channel) -> String {
     value
 }
 
-/// Renders a channel as its base URL plus any explicit platform selector.
-/// Values are raw: only the legacy dialect renders a channel this way, and it
-/// has always shown URLs as they are. See [`canonical_channel_value`] for the
-/// dialect that removes credentials.
+/// Renders a channel as its base URL, without credentials, plus any explicit
+/// platform selector.
 fn channel_url_value(channel: &Channel) -> String {
-    with_platform_selector(channel.base_url.url().to_string(), channel)
+    with_platform_selector(
+        strip_url_for_serialization(channel.base_url.url()).to_string(),
+        channel,
+    )
 }
 
 /// A borrowed, name-optional view over the fields shared by [`MatchSpec`] and
@@ -589,7 +603,7 @@ impl SpecView<'_> {
         // `{name}::` only when the name reconstructs the channel, `/{subdir}`
         // only when the parser splits it back off (a known platform), and the
         // `:{namespace}:` slot needs a positional channel.
-        let channel = self.name.is_some() && self.channel.is_some_and(channel_renders_by_name);
+        let channel = self.name.is_some() && self.channel.and_then(legacy_channel_name).is_some();
         // A version rendering with whitespace (some lenient version groups)
         // or tokenizer characters would re-split into version and build.
         let version = self
@@ -600,7 +614,7 @@ impl SpecView<'_> {
             subdir: channel
                 && self
                     .subdir
-                    .is_some_and(|subdir| Platform::from_str(subdir).is_ok()),
+                    .is_some_and(|subdir| Subdir::from_str(subdir).is_ok()),
             namespace: channel && self.namespace.is_some_and(is_safe_positional_token),
             version,
             // Positional only after a positional version (the old
@@ -641,7 +655,8 @@ impl SpecView<'_> {
 
         if placement.channel {
             let channel = self.channel.expect("placement checked by caller");
-            write!(f, "{}", channel.name())?;
+            let name = legacy_channel_name(channel).expect("placement checked by caller");
+            write!(f, "{name}")?;
             if placement.subdir {
                 let subdir = self.subdir.expect("placement checked by caller");
                 write!(f, "/{subdir}")?;
@@ -778,8 +793,8 @@ impl SpecView<'_> {
                                 escape_bracket_value(&channel_url_value(channel))
                             )?;
                             Ok(())
-                        } else if channel_renders_by_name(channel) {
-                            write_scalar(f, ctx, "channel", &channel.name())
+                        } else if let Some(name) = legacy_channel_name(channel) {
+                            write_scalar(f, ctx, "channel", &name)
                         } else {
                             write_scalar(f, ctx, "channel", &channel_url_value(channel))
                         }
@@ -809,13 +824,9 @@ impl SpecView<'_> {
             }
             Field::Url => {
                 let url = self.url.expect("presence checked by caller");
-                match ctx.style {
-                    DisplayStyle::Legacy => write_scalar(f, ctx, "url", url),
-                    // The canonical dialect never serializes credentials.
-                    DisplayStyle::Canonical => {
-                        write_scalar(f, ctx, "url", &strip_url_for_serialization(url))
-                    }
-                }
+                // Rendered specs end up in files such as conda-meta records,
+                // so neither dialect writes credentials.
+                write_scalar(f, ctx, "url", &strip_url_for_serialization(url))
             }
             Field::License => {
                 let license = self.license.expect("presence checked by caller");

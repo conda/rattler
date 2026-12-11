@@ -46,8 +46,7 @@ impl ProxyConfig {
             https: https.and_then(|s| Url::parse(&s).ok()),
             http: http.and_then(|s| Url::parse(&s).ok()),
             non_proxy_hosts: env(&["no_proxy", "NO_PROXY"])
-                .map(|s| s.split(',').map(String::from).collect())
-                .unwrap_or_default(),
+                .map_or_default(|s| s.split(',').map(String::from).collect()),
         }
     }
 
