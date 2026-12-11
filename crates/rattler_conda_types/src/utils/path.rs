@@ -71,6 +71,24 @@ pub(crate) fn is_path(path: &str) -> bool {
         Some((letter, ':', '/' | '\\')) if letter.is_alphabetic())
 }
 
+/// Returns true if `path` is not a plain relative path inside a package: it is
+/// empty, absolute, starts with a drive letter, or has a `.` or `..`
+/// component.
+///
+/// Such a path could resolve outside the directory it is joined to (`..`), or
+/// name a file in a way that does not compare equal to the path another
+/// package uses for it (`./`), which is how the installer finds out that two
+/// packages write to the same place. Both `/` and `\` count as separators,
+/// because a package built on one platform may be installed on Windows.
+pub(crate) fn is_unsafe_package_path(path: &str) -> bool {
+    path.is_empty()
+        || path.starts_with(['/', '\\'])
+        || matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+        || path
+            .split(['/', '\\'])
+            .any(|component| matches!(component, "." | ".."))
+}
+
 mod tests {
     #[test]
     fn test_ensure_safe_path_component() {
