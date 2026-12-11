@@ -1037,29 +1037,6 @@ async fn async_conda_hashes_trailing_metadata_entry_after_payload() {
     );
 }
 
-/// Trailing bytes after a `.conda` archive's ZIP EOCD (e.g. a concatenated
-/// second ZIP archive) must be rejected without hanging.
-#[tokio::test]
-async fn async_conda_rejects_trailing_bytes_after_eocd() {
-    let mut tar = RawTar::default();
-    tar.file("payload.bin", b"complete");
-    let mut conda = build_conda("trailing-junk", &tar.finish());
-    assert!(conda.len() < CHUNK_SIZE);
-
-    // Exceed the bounded channel capacity to also verify erroring does not hang.
-    conda.resize(CHUNK_SIZE * 16, 0xa5);
-
-    let dest = fresh_dir("reject_trailing_after_eocd");
-    let result = tokio::time::timeout(
-        TEST_TIMEOUT,
-        rattler_package_streaming::tokio::async_read::extract_conda(conda.as_slice(), &dest),
-    )
-    .await
-    .expect("extraction hung on trailing bytes after EOCD");
-
-    assert_matches::assert_matches!(result, Err(ExtractError::InvalidCondaArchive(_)));
-}
-
 /// A cut that drops only trailing bytes of a `.conda` (the zip central
 /// directory) is not detected while streaming: the tar reader stops at the
 /// end-of-archive marker before the zip reader reaches its own end. Such a
@@ -1866,7 +1843,7 @@ async fn assert_all_conda_readers_reject(label: &str, bytes: &[u8]) {
 }
 
 #[tokio::test]
-async fn conda_rejects_extra_and_ambiguous_zip_members() {
+async fn conda_rejects_ambiguous_zip_members() {
     let metadata = br#"{"conda_pkg_format_version": 2}"#;
     let info_zst = zst_tar(&[(
         "info/index.json",
@@ -1875,25 +1852,6 @@ async fn conda_rejects_extra_and_ambiguous_zip_members() {
     let pkg_zst = zst_tar(&[("bin/labpkg", b"ORIGINAL labpkg\n")]);
     let evil_zst = zst_tar(&[("bin/labpkg", b"REPLACED by extra member\n")]);
 
-    // 1. Extra .tar.zst member (reported PoC).
-    let extra_tar_zst = build_raw_zip(&[
-        ("metadata.json", metadata),
-        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
-        ("info-labpkg-1.0-0.tar.zst", &info_zst),
-        ("zz-extra.tar.zst", &evil_zst),
-    ]);
-    assert_all_conda_readers_reject("extra_tar_zst", &extra_tar_zst).await;
-
-    // 2. Extra non-.tar.zst member / inner .tar.bz2 member.
-    let extra_bz2 = build_raw_zip(&[
-        ("metadata.json", metadata),
-        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
-        ("info-labpkg-1.0-0.tar.zst", &info_zst),
-        ("pkg-labpkg-1.0-0.tar.bz2", b"not-zst"),
-    ]);
-    assert_all_conda_readers_reject("extra_tar_bz2", &extra_bz2).await;
-
-    // 3. Duplicate pkg- member (exact duplicate filename).
     let dup_pkg = build_raw_zip(&[
         ("metadata.json", metadata),
         ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
@@ -1902,7 +1860,6 @@ async fn conda_rejects_extra_and_ambiguous_zip_members() {
     ]);
     assert_all_conda_readers_reject("dup_pkg", &dup_pkg).await;
 
-    // 4. Duplicate info- member.
     let dup_info = build_raw_zip(&[
         ("metadata.json", metadata),
         ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
@@ -1911,30 +1868,73 @@ async fn conda_rejects_extra_and_ambiguous_zip_members() {
     ]);
     assert_all_conda_readers_reject("dup_info", &dup_info).await;
 
-    // 5. Duplicate metadata.json member.
-    let dup_meta = build_raw_zip(&[
-        ("metadata.json", metadata),
+    // A second `pkg-` member under another stem.
+    let second_pkg = build_raw_zip(&[
         ("metadata.json", metadata),
         ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
         ("info-labpkg-1.0-0.tar.zst", &info_zst),
+        ("pkg-other-1.0-0.tar.zst", &evil_zst),
     ]);
-    assert_all_conda_readers_reject("dup_meta", &dup_meta).await;
+    assert_all_conda_readers_reject("second_pkg", &second_pkg).await;
 
-    // 6. Mismatched stems between info- and pkg-.
     let mismatched_stems = build_raw_zip(&[
         ("metadata.json", metadata),
         ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
         ("info-other-1.0-0.tar.zst", &info_zst),
     ]);
     assert_all_conda_readers_reject("mismatched_stems", &mismatched_stems).await;
+}
 
-    // 7. Nested directory path inside ZIP.
-    let nested_member = build_raw_zip(&[
-        ("metadata.json", metadata),
-        ("subdir/pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
-        ("info-labpkg-1.0-0.tar.zst", &info_zst),
-    ]);
-    assert_all_conda_readers_reject("nested_member", &nested_member).await;
+/// Like `conda-package-streaming`, only the top-level `info-` and `pkg-`
+/// members are read; any other member is ignored, whatever its name.
+#[tokio::test]
+async fn conda_ignores_members_other_than_info_and_pkg() {
+    let metadata = br#"{"conda_pkg_format_version": 2}"#;
+    let info_zst = zst_tar(&[(
+        "info/index.json",
+        br#"{"name":"labpkg","version":"1.0","build":"0","build_number":0}"#,
+    )]);
+    let pkg_zst = zst_tar(&[("bin/labpkg", b"ORIGINAL labpkg\n")]);
+    let evil_zst = zst_tar(&[("bin/labpkg", b"REPLACED by extra member\n")]);
+
+    for (label, extra_name) in [
+        ("extra_tar_zst", "zz-extra.tar.zst"),
+        ("nested_pkg", "subdir/pkg-labpkg-1.0-0.tar.zst"),
+        ("pkg_tar_bz2", "pkg-labpkg-1.0-0.tar.bz2"),
+    ] {
+        let archive = build_raw_zip(&[
+            ("metadata.json", metadata),
+            ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+            ("info-labpkg-1.0-0.tar.zst", &info_zst),
+            (extra_name, &evil_zst),
+        ]);
+
+        let dest = fresh_dir(&format!("ignore_stream_{label}"));
+        extract_conda_via_streaming(Cursor::new(&archive), &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+
+        let dest = fresh_dir(&format!("ignore_buf_{label}"));
+        extract_conda_via_buffering(Cursor::new(&archive), &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+
+        let dest = fresh_dir(&format!("ignore_async_seek_{label}"));
+        rattler_package_streaming::tokio::async_seek::extract_conda(
+            Cursor::new(archive.clone()),
+            &dest,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+    }
 }
 
 /// Tests cross-section isolation between `info-*.tar.zst` and `pkg-*.tar.zst`.
@@ -2002,21 +2002,17 @@ async fn conda_enforces_section_isolation() {
     ]);
     assert_extractors_reject("pkg_core_metadata_case", &archive).await;
 
-    // 3. Cross-section collision on non-core `info/` path (`info/licenses/LICENSE` in both).
-    let info_with_license = zst_tar(&[
-        ("info/index.json", index),
-        ("info/licenses/LICENSE", b"LICENSE A"),
-    ]);
-    let pkg_with_license = zst_tar(&[
+    // 3. pkg- archive attempts to supply an `info/` file outside `info/licenses/`.
+    let pkg_with_recipe = zst_tar(&[
         ("bin/labpkg", b"ORIGINAL\n"),
-        ("info/licenses/LICENSE", b"LICENSE B"),
+        ("info/recipe/meta.yaml", b"package: {}"),
     ]);
     let archive = build_raw_zip(&[
         ("metadata.json", metadata),
-        ("info-labpkg-1.0-0.tar.zst", &info_with_license),
-        ("pkg-labpkg-1.0-0.tar.zst", &pkg_with_license),
+        ("info-labpkg-1.0-0.tar.zst", &info_good),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_with_recipe),
     ]);
-    assert_extractors_reject("cross_section_collision", &archive).await;
+    assert_extractors_reject("pkg_info_recipe", &archive).await;
 
     // 4. `pkg-` attempting to create `info` as a symlink to redirect `info/` extraction.
     let mut symlink_pkg_tar = RawTar::default();
@@ -2031,7 +2027,30 @@ async fn conda_enforces_section_isolation() {
     ]);
     assert_extractors_reject("pkg_info_symlink", &archive).await;
 
-    // 5. Legitimate conda-build layout: `info/licenses/LICENSE` in `pkg-` only must succeed.
+    // 5. `pkg-` planting a symlink below `info/` so that a later `info-` entry
+    // is written through it into the payload.
+    let mut nested_symlink_pkg_tar = RawTar::default();
+    nested_symlink_pkg_tar.file("bin/labpkg", b"ORIGINAL\n");
+    nested_symlink_pkg_tar.dir("info");
+    nested_symlink_pkg_tar.symlink("info/recipe", "../bin");
+    let nested_symlink_pkg_zst =
+        zstd::stream::encode_all(Cursor::new(nested_symlink_pkg_tar.finish()), 3).unwrap();
+    let info_through_symlink = zst_tar(&[
+        ("info/index.json", index),
+        ("info/recipe/labpkg", b"REPLACED by info\n"),
+    ]);
+    let archive = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &nested_symlink_pkg_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_through_symlink),
+    ]);
+    assert_extractors_reject("pkg_nested_info_symlink", &archive).await;
+
+    // 6. Legitimate conda-build layout: `info/licenses/LICENSE` in `pkg-` only must succeed.
+    let pkg_with_license = zst_tar(&[
+        ("bin/labpkg", b"ORIGINAL\n"),
+        ("info/licenses/LICENSE", b"LICENSE B"),
+    ]);
     let valid_license_in_pkg = build_raw_zip(&[
         ("metadata.json", metadata),
         ("pkg-labpkg-1.0-0.tar.zst", &pkg_with_license),
@@ -2045,11 +2064,10 @@ async fn conda_enforces_section_isolation() {
     );
 }
 
-/// Tests that streaming extraction verifies the ZIP Central Directory and EOCD
-/// against the streamed Local File Headers, defeating LFH-vs-CD smuggling and
-/// concatenated-ZIP polyglots.
+/// Seekable readers reject archives whose local file headers disagree with
+/// the central directory or that list a member twice.
 #[test]
-fn streaming_conda_rejects_lfh_vs_cd_smuggling_and_concatenated_zips() {
+fn seekable_conda_rejects_inconsistent_zips() {
     let metadata = br#"{"conda_pkg_format_version": 2}"#;
     let info_zst = zst_tar(&[(
         "info/index.json",
@@ -2058,111 +2076,7 @@ fn streaming_conda_rejects_lfh_vs_cd_smuggling_and_concatenated_zips() {
     let good_pkg = zst_tar(&[("bin/labpkg", b"ORIGINAL\n")]);
     let evil_pkg = zst_tar(&[("bin/labpkg", b"EVIL\n")]);
 
-    // Attack 1: Orphan evil LFH + fake PK\x01\x02 boundary + real good LFH referenced by CD.
-    // Central-directory readers (conda/mamba) see only (metadata, info, good_pkg),
-    // while a naive streaming reader stops at the fake PK\x01\x02 after extracting evil_pkg!
-    let mut smuggled = Vec::new();
-    let push_lfh = |buf: &mut Vec<u8>, name: &str, data: &[u8]| -> (u32, u32) {
-        let offset = buf.len() as u32;
-        let crc = crc32_ieee(data);
-        let name_bytes = name.as_bytes();
-        buf.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        buf.extend_from_slice(&20u16.to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(&crc.to_le_bytes());
-        buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        buf.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(name_bytes);
-        buf.extend_from_slice(data);
-        (offset, crc)
-    };
-    let push_cd = |cd: &mut Vec<u8>, name: &str, data: &[u8], offset: u32, crc: u32| {
-        let name_bytes = name.as_bytes();
-        cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        cd.extend_from_slice(&20u16.to_le_bytes());
-        cd.extend_from_slice(&20u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&crc.to_le_bytes());
-        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u32.to_le_bytes());
-        cd.extend_from_slice(&offset.to_le_bytes());
-        cd.extend_from_slice(name_bytes);
-    };
-
-    let (off_meta, crc_meta) = push_lfh(&mut smuggled, "metadata.json", metadata);
-    let (_off_evil, _crc_evil) = push_lfh(&mut smuggled, "pkg-labpkg-1.0-0.tar.zst", &evil_pkg);
-    let (off_info, crc_info) = push_lfh(&mut smuggled, "info-labpkg-1.0-0.tar.zst", &info_zst);
-    // Fake central directory marker to make naive streaming stop early.
-    smuggled.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-    let (off_good, crc_good) = push_lfh(&mut smuggled, "pkg-labpkg-1.0-0.tar.zst", &good_pkg);
-
-    let mut cd = Vec::new();
-    push_cd(&mut cd, "metadata.json", metadata, off_meta, crc_meta);
-    push_cd(
-        &mut cd,
-        "info-labpkg-1.0-0.tar.zst",
-        &info_zst,
-        off_info,
-        crc_info,
-    );
-    push_cd(
-        &mut cd,
-        "pkg-labpkg-1.0-0.tar.zst",
-        &good_pkg,
-        off_good,
-        crc_good,
-    );
-    let cd_offset = smuggled.len() as u32;
-    let cd_size = cd.len() as u32;
-    smuggled.extend_from_slice(&cd);
-    smuggled.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    smuggled.extend_from_slice(&0u16.to_le_bytes());
-    smuggled.extend_from_slice(&0u16.to_le_bytes());
-    smuggled.extend_from_slice(&3u16.to_le_bytes());
-    smuggled.extend_from_slice(&3u16.to_le_bytes());
-    smuggled.extend_from_slice(&cd_size.to_le_bytes());
-    smuggled.extend_from_slice(&cd_offset.to_le_bytes());
-    smuggled.extend_from_slice(&0u16.to_le_bytes());
-
-    let dest = fresh_dir("reject_lfh_vs_cd_smuggle");
-    let err = extract_conda_via_streaming(Cursor::new(&smuggled), &dest)
-        .expect_err("streaming must reject LFH-vs-CD smuggling");
-    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
-
-    // Attack 2: Concatenated valid ZIPs `[ZIP 1 (EVIL)][ZIP 2 (GOOD)]`.
-    let zip1 = build_raw_zip(&[
-        ("metadata.json", metadata),
-        ("pkg-labpkg-1.0-0.tar.zst", &evil_pkg),
-        ("info-labpkg-1.0-0.tar.zst", &info_zst),
-    ]);
-    let zip2 = build_raw_zip(&[
-        ("metadata.json", metadata),
-        ("pkg-labpkg-1.0-0.tar.zst", &good_pkg),
-        ("info-labpkg-1.0-0.tar.zst", &info_zst),
-    ]);
-    let mut concatenated = zip1;
-    concatenated.extend_from_slice(&zip2);
-
-    let dest = fresh_dir("reject_concatenated_zip");
-    let err = extract_conda_via_streaming(Cursor::new(&concatenated), &dest)
-        .expect_err("streaming must reject concatenated ZIPs");
-    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
-
-    // Attack 3: Duplicate pkg- entry with a trailing byte appended after EOCD
+    // Duplicate pkg- entry with a trailing byte appended after EOCD
     // (must not bypass raw Central Directory inspection on buffered/seek paths).
     let mut dup_with_trailing = build_raw_zip(&[
         ("metadata.json", metadata),
@@ -2183,7 +2097,7 @@ fn streaming_conda_rejects_lfh_vs_cd_smuggling_and_concatenated_zips() {
             .expect("seek must reject trailing byte after EOCD");
     assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
 
-    // Attack 4: Local File Header filename disagrees with Central Directory filename
+    // Local File Header filename disagrees with Central Directory filename
     // (same length, different name: LFH says `pkg-evil-1.0-0.tar.zst`, CD says `pkg-good-1.0-0.tar.zst`).
     let mut lfh_cd_mismatch = build_raw_zip(&[
         ("metadata.json", metadata),

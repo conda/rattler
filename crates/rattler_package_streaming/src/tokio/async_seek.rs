@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncSeek};
 use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 
 use crate::ExtractError;
-use crate::conda::{CondaZipValidator, SectionPathTracker};
+use crate::conda::CondaZipValidator;
 
 use super::shared::{DEFAULT_BUF_SIZE, extract_tar_zst_entry};
 
@@ -48,12 +48,11 @@ pub async fn extract_conda(
         let filename = entry.filename().as_str().map_err(|e| {
             ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
         })?;
-        let member = validator.visit(filename)?;
-        if let Some(section) = member.section() {
+        if let Some(section) = validator.visit(filename)? {
             sections_to_extract.push((index, section));
         }
     }
-    validator.ensure_has_component()?;
+    validator.finish()?;
     if min_offset != 0 {
         return Err(ExtractError::InvalidCondaArchive(
             "unexpected leading bytes before first zip entry".to_owned(),
@@ -61,7 +60,6 @@ pub async fn extract_conda(
     }
 
     // Extract validated inner tar.zst sections
-    let mut section_tracker = SectionPathTracker::default();
     for (index, section) in sections_to_extract {
         let entry_reader = zip_reader
             .reader_with_entry(index)
@@ -70,13 +68,7 @@ pub async fn extract_conda(
 
         // Convert from futures traits to tokio traits
         let mut compat_entry = entry_reader.compat();
-        extract_tar_zst_entry(
-            &mut compat_entry,
-            &destination,
-            section,
-            &mut section_tracker,
-        )
-        .await?;
+        extract_tar_zst_entry(&mut compat_entry, &destination, section).await?;
     }
 
     Ok(())

@@ -2,7 +2,7 @@
 //! [`std::io::Read`] and [`std::io::Seek`] like a [`std::fs::File`] or a [`std::io::Cursor<T>`].
 
 use crate::ExtractError;
-use crate::conda::{CondaZipSection, CondaZipValidator, validate_seekable_conda_zip};
+use crate::conda::{CondaZipSection, CondaZipValidator, open_conda_zip};
 use crate::read::{stream_tar_bz2, stream_tar_zst};
 use rattler_conda_types::package::CondaArchiveType;
 use rattler_conda_types::package::PackageFile;
@@ -28,8 +28,7 @@ fn find_conda_zip_entry_index<R: Read + Seek>(
                 ExtractError::InvalidCondaArchive("missing zip member index".to_owned())
             })?
             .map_err(ExtractError::from)?;
-        let member = validator.visit(name.as_ref())?;
-        if member.section() == Some(target) {
+        if validator.visit(name.as_ref())? == Some(target) {
             found_index = Some(index);
         }
     }
@@ -67,20 +66,18 @@ fn stream_conda_zip_entry<'a, R: Read + Seek + 'a>(
 
 /// Stream the info section of a `.conda` package as a tar archive.
 pub fn stream_conda_info<'a>(
-    mut reader: impl Read + Seek + 'a,
+    reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
-    validate_seekable_conda_zip(&mut reader)?;
-    let archive = zip::ZipArchive::new(reader)?;
+    let archive = open_conda_zip(reader)?;
     let index = find_conda_zip_entry_index(&archive, CondaZipSection::Info)?;
     stream_conda_zip_entry(archive, index)
 }
 
 /// Stream the content section of a `.conda` package as a tar archive.
 pub fn stream_conda_content<'a>(
-    mut reader: impl Read + Seek + 'a,
+    reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
-    validate_seekable_conda_zip(&mut reader)?;
-    let archive = zip::ZipArchive::new(reader)?;
+    let archive = open_conda_zip(reader)?;
     let index = find_conda_zip_entry_index(&archive, CondaZipSection::Pkg)?;
     stream_conda_zip_entry(archive, index)
 }

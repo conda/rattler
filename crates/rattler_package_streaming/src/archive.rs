@@ -904,7 +904,7 @@ fn collect_members(
                 ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             })?
             .to_owned();
-        let section = validator.visit(&name)?.section();
+        let section = validator.visit(&name)?;
         if section.is_some() && entry.compression() != Compression::Stored {
             return Err(ExtractError::UnsupportedCompressionMethod);
         }
@@ -916,7 +916,6 @@ fn collect_members(
             end: archive_size,
         });
     }
-    validator.ensure_has_component()?;
     // Bound each member by the next member's local header offset.
     members.sort_unstable_by_key(|m| m.header_offset);
     if members.first().is_some_and(|m| m.header_offset != 0) {

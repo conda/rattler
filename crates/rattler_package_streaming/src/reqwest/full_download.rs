@@ -78,9 +78,7 @@ pub async fn fetch_file_from_remote_full_download(
                 let filename = entry.reader().entry().filename().as_str().map_err(|e| {
                     ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                 })?;
-                let member = validator.visit(filename)?;
-
-                if member.section() == Some(target_section) {
+                if validator.visit(filename)? == Some(target_section) {
                     // Bridge the entry reader back from futures → tokio
                     let compat_entry = entry.reader_mut().compat();
                     let buf_entry = tokio::io::BufReader::new(compat_entry);
