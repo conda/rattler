@@ -186,7 +186,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/win-64/llvm-openmp-23.1.7-ha52be66_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/nodejs-26.13.1-h80d1838_2.conda
       - conda: https://prefix.dev/conda-forge/win-64/rust-1.100.1-h72017ee_0.conda
-      - conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.26100.0-h57928b3_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.28000.0-h57928b3_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/vc-14.5-h17caf24_46.conda
       - conda: https://prefix.dev/conda-forge/win-64/vc14_runtime-14.52.37029-h0e191be_46.conda
       - conda: https://prefix.dev/conda-forge/win-64/vcomp14-14.52.37029-h54d7a3b_46.conda
@@ -562,6 +562,7 @@ packages:
   - libzlib >=1.3.2,<2.0a0
   - libev >=4.33,<4.34.0a0
   license: MIT
+  license_family: MIT
   run_exports:
     weak:
     - libnghttp2 >=1.71.0,<2.0a0
@@ -1117,6 +1118,7 @@ packages:
   - openssl >=3.5.10,<4.0a0
   - libzlib >=1.3.2,<2.0a0
   license: MIT
+  license_family: MIT
   run_exports:
     weak:
     - libnghttp2 >=1.71.0,<2.0a0
@@ -1465,6 +1467,7 @@ packages:
   constrains:
   - rust >=1.100.1,<1.100.2.0a0
   license: MIT
+  license_family: MIT
   run_exports: {}
   size: 40203690
   timestamp: 1796795906524
@@ -1893,6 +1896,7 @@ packages:
   - c-ares >=1.34.9,<2.0a0
   - openssl >=3.5.10,<4.0a0
   license: MIT
+  license_family: MIT
   run_exports:
     weak:
     - libnghttp2 >=1.71.0,<2.0a0
@@ -1905,6 +1909,7 @@ packages:
   - __osx >=11.0
   - openssl >=3.5.10,<4.0a0
   license: MIT
+  license_family: MIT
   run_exports: {}
   size: 37231
   timestamp: 1796771210805
@@ -2083,6 +2088,7 @@ packages:
   depends:
   - rust-std-aarch64-apple-darwin ==1.100.1 h4899003_1
   license: MIT
+  license_family: MIT
   run_exports: {}
   size: 124390022
   timestamp: 1796795906524
@@ -2094,6 +2100,7 @@ packages:
   - libsigtool 0.1.3 hb3d1bb1_2
   - openssl >=3.5.10,<4.0a0
   license: MIT
+  license_family: MIT
   run_exports: {}
   size: 112895
   timestamp: 1796771217106
@@ -2310,22 +2317,23 @@ packages:
   run_exports: {}
   size: 232783371
   timestamp: 1796262341353
-- conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.26100.0-h57928b3_0.conda
-  sha256: 3005729dce6f3d3f5ec91dfc49fc75a0095f9cd23bab49efb899657297ac91a5
-  md5: 71b24316859acd00bdb8b38f5e2ce328
+- conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.28000.0-h57928b3_0.conda
+  sha256: 46c94185993682f9173d51757b10e4d1856b5c32bc9e4fc77f6be5bba9a14e77
+  md5: f7eae9950f06afeeb0c2429efd1722f1
   constrains:
   - vc14_runtime >=14.29.30037
   - vs2015_runtime >=14.29.30037
   license: LicenseRef-MicrosoftWindowsSDK10
   run_exports: {}
-  size: 694692
-  timestamp: 1756385147981
+  size: 682593
+  timestamp: 1796887487019
 - conda: https://prefix.dev/conda-forge/win-64/vc-14.5-h17caf24_46.conda
   sha256: 791a1c2304b9bf130e83e9a2bf623271453d4d1ad3add64aeef573cca9664245
   md5: 27d9610abc5e8d10949e49a1bf44aaaf
   depends:
   - vc14_runtime >=14.52.37029
   license: BSD-3-Clause
+  license_family: BSD
   run_exports: {}
   size: 18571
   timestamp: 1796652449493
