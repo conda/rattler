@@ -7,6 +7,170 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/conda/rattler/compare/rattler-bin-v0.7.0...rattler-bin-v0.7.1) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_cache, rattler_package_streaming, rattler, rattler_repodata_gateway, rattler_upload, rattler_vfs, rattler_virtual_package_detectors
+
+## [0.7.0](https://github.com/conda/rattler/compare/rattler-bin-v0.6.1...rattler-bin-v0.7.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+## [0.6.1](https://github.com/conda/rattler/compare/rattler-bin-v0.6.0...rattler-bin-v0.6.1) - 2026-12-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.6.0](https://github.com/conda/rattler/compare/rattler-bin-v0.5.19...rattler-bin-v0.6.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.5.19](https://github.com/conda/rattler/compare/rattler-bin-v0.5.18...rattler-bin-v0.5.19) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.5.18](https://github.com/conda/rattler/compare/rattler-bin-v0.5.17...rattler-bin-v0.5.18) - 2026-11-16
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.17](https://github.com/conda/rattler/compare/rattler-bin-v0.5.16...rattler-bin-v0.5.17) - 2026-11-12
+
+### Other
+
+- *(exec)* faster `--dematerialized` environments with a writable overlay ([#3139](https://github.com/conda/rattler/pull/3139))
+
+## [0.5.16](https://github.com/conda/rattler/compare/rattler-bin-v0.5.15...rattler-bin-v0.5.16) - 2026-11-06
+
+### Added
+
+- *(rattler_solve)* add version-first channel priority, matching conda's disabled sort order ([#2974](https://github.com/conda/rattler/pull/2974))
+- *(exec)* mount temporary environments via rattler_vfs ([#2618](https://github.com/conda/rattler/pull/2618))
+
+## [0.5.15](https://github.com/conda/rattler/compare/rattler-bin-v0.5.14...rattler-bin-v0.5.15) - 2026-11-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.14](https://github.com/conda/rattler/compare/rattler-bin-v0.5.13...rattler-bin-v0.5.14) - 2026-11-02
+
+### Other
+
+- *(rattler_vfs)* ergonomics, typed errors & perf ([#2808](https://github.com/conda/rattler/pull/2808))
+
+## [0.5.13](https://github.com/conda/rattler/compare/rattler-bin-v0.5.12...rattler-bin-v0.5.13) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.12](https://github.com/conda/rattler/compare/rattler-bin-v0.5.11...rattler-bin-v0.5.12) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.11](https://github.com/conda/rattler/compare/rattler-bin-v0.5.10...rattler-bin-v0.5.11) - 2026-10-28
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.10](https://github.com/conda/rattler/compare/rattler-bin-v0.5.9...rattler-bin-v0.5.10) - 2026-10-27
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.5.9](https://github.com/conda/rattler/compare/rattler-bin-v0.5.8...rattler-bin-v0.5.9) - 2026-10-23
+
+### Added
+
+- add rattler_vfs crate ([#2566](https://github.com/conda/rattler/pull/2566))
+
+## [0.5.8](https://github.com/conda/rattler/compare/rattler-bin-v0.5.7...rattler-bin-v0.5.8) - 2026-10-16
+
+### Added
+
+- *(rattler-bin)* Add OSC8 terminal links ([#2845](https://github.com/conda/rattler/pull/2845))
+
+## [0.5.7](https://github.com/conda/rattler/compare/rattler-bin-v0.5.6...rattler-bin-v0.5.7) - 2026-10-13
+
+### Other
+
+- Add `BuildString` to rattler_conda_types ([#2430](https://github.com/conda/rattler/pull/2430))
+
+## [0.5.6](https://github.com/conda/rattler/compare/rattler-bin-v0.5.5...rattler-bin-v0.5.6) - 2026-10-09
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler, rattler_package_streaming, rattler_cache, rattler_solve, rattler_repodata_gateway, rattler_index, rattler_upload, rattler_virtual_package_detectors
+
+## [0.5.5](https://github.com/conda/rattler/compare/rattler-bin-v0.5.4...rattler-bin-v0.5.5) - 2026-10-07
+
+### Added
+
+- *(solve)* Add exemptions to exclude-newer, deprecate package_cutoffs ([#2910](https://github.com/conda/rattler/pull/2910))
+
+## [0.5.4](https://github.com/conda/rattler/compare/rattler-bin-v0.5.3...rattler-bin-v0.5.4) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_cache, rattler_shell, rattler, rattler_solve, rattler_repodata_gateway, rattler_config, rattler_package_streaming, rattler_menuinst, rattler_sigstore, rattler_index, rattler_upload, rattler_virtual_package_detectors, rattler_virtual_packages
+
+## [0.5.3](https://github.com/conda/rattler/compare/rattler-bin-v0.5.2...rattler-bin-v0.5.3) - 2026-10-06
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler, rattler_upload, rattler_package_streaming, rattler_cache, rattler_solve, rattler_repodata_gateway, rattler_index, rattler_virtual_package_detectors
+
+## [0.5.2](https://github.com/conda/rattler/compare/rattler-bin-v0.5.1...rattler-bin-v0.5.2) - 2026-10-05
+
+### Added
+
+- *(cli)* Run channel virtual package detectors in solve and create ([#2886](https://github.com/conda/rattler/pull/2886))
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
+### Added
+
+- Run trusted channel virtual package detectors in `rattler solve` and `rattler create`, including offline operation and explicit overrides.
+
+## [0.5.1](https://github.com/conda/rattler/compare/rattler-bin-v0.5.0...rattler-bin-v0.5.1) - 2026-10-05
+
+### Added
+
+- *(rattler-bin)* accept multichannels in -c of solve and create ([#2883](https://github.com/conda/rattler/pull/2883))
+
+### Fixed
+
+- use CMake for aws-lc-sys in Conda builds to preserve jitterentropy's required optimization flags
+
+## [0.5.0](https://github.com/conda/rattler/compare/rattler-bin-v0.4.1...rattler-bin-v0.5.0) - 2026-09-29
+
+### Added
+
+- *(rattler-bin)* support matchspecs in `rattler inspect` ([#2867](https://github.com/conda/rattler/pull/2867))
+- *(sigstore)* add FulcioCiClaims from `1.3.6.1.4.1.57264.1` ([#2844](https://github.com/conda/rattler/pull/2844))
+
+### Fixed
+
+- *(rattler-bin)* ignore broken pipe in fetch-file and download ([#2874](https://github.com/conda/rattler/pull/2874))
+
+### Other
+
+- [**breaking**] rename Platform to Subdir and validate names against CEP 26 ([#2787](https://github.com/conda/rattler/pull/2787))
+
 ## [0.4.1](https://github.com/conda/rattler/compare/rattler-bin-v0.4.0...rattler-bin-v0.4.1) - 2026-09-23
 
 ### Added

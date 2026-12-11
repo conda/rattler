@@ -1,18 +1,18 @@
-# type: ignore
 from __future__ import annotations
 
 import os.path
+from collections.abc import Iterator
 
 import pytest
 from xprocess import ProcessStarter
 
 from rattler import Channel, ChannelConfig, fetch_repo_data
 from rattler.networking import AddHeadersMiddleware, Client
-from rattler.platform import Platform
+from rattler.platform import Subdir
 
 
 @pytest.fixture(scope="module")
-def serve_bearer_repo(xprocess) -> None:
+def serve_bearer_repo(xprocess) -> Iterator[tuple[int, str, str]]:
     """Start a test server that requires bearer authentication."""
     port = 8913
     repo_name = "bearer-repo"
@@ -62,7 +62,7 @@ async def test_add_headers_middleware_with_bearer_auth(
 
     client = Client([AddHeadersMiddleware(header_callback)])
     chan = Channel(repo, ChannelConfig(f"http://localhost:{port}/"))
-    plat = Platform("noarch")
+    plat = Subdir("noarch")
 
     result = await fetch_repo_data(
         channels=[chan],
@@ -97,7 +97,7 @@ async def test_add_headers_middleware_wrong_token_fails(
 
     client = Client([AddHeadersMiddleware(header_callback)])
     chan = Channel(repo, ChannelConfig(f"http://localhost:{port}/"))
-    plat = Platform("noarch")
+    plat = Subdir("noarch")
 
     # This should fail because the token is wrong
     with pytest.raises(Exception):

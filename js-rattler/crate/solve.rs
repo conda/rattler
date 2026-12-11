@@ -5,7 +5,9 @@ use crate::{error::JsError, platform::JsPlatform};
 use rattler_conda_types::{
     Channel, ChannelConfig, Flag, MatchSpec, NoArchType, PackageName, PackageRecord,
     ParseChannelError, ParseMatchSpecOptions, RepoDataRecord, RepodataRevision, Version,
-    package::{ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType},
+    package::{
+        ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
+    },
 };
 use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 use rattler_repodata_gateway::{Gateway, SourceConfig};
@@ -18,26 +20,35 @@ use std::collections::HashMap;
 use url::Url;
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(getter_with_clone)]
+#[wasm_bindgen]
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SolvedPackage {
+    #[wasm_bindgen(getter_with_clone)]
     pub url: String,
-    #[wasm_bindgen(js_name = "packageName")]
+    #[wasm_bindgen(getter_with_clone, js_name = "packageName")]
     pub package_name: String,
+    #[wasm_bindgen(getter_with_clone)]
     pub build: String,
     #[wasm_bindgen(js_name = "buildNumber")]
     pub build_number: Option<u64>,
-    #[wasm_bindgen(js_name = "repoName")]
+    #[wasm_bindgen(getter_with_clone, js_name = "repoName")]
     pub repo_name: Option<String>,
     pub size: Option<u64>,
+    #[wasm_bindgen(getter_with_clone)]
     pub filename: String,
+    #[wasm_bindgen(getter_with_clone)]
     pub md5: Option<String>,
+    #[wasm_bindgen(getter_with_clone)]
     pub sha256: Option<String>,
+    #[wasm_bindgen(getter_with_clone)]
     pub version: String,
+    #[wasm_bindgen(getter_with_clone)]
     pub depends: Option<Vec<String>>,
     extra_depends: Option<BTreeMap<String, Vec<String>>>,
+    #[wasm_bindgen(getter_with_clone)]
     pub subdir: Option<String>,
+    #[wasm_bindgen(getter_with_clone)]
     pub flags: Option<Vec<String>>,
 }
 
@@ -107,7 +118,7 @@ pub async fn simple_solve(
             let rec = PackageRecord {
                 name: PackageName::try_from(pkg.package_name.clone())?,
                 version: Version::from_str(&pkg.version)?.into(),
-                build: pkg.build.clone(),
+                build: BuildString::new_unchecked(pkg.build.clone()),
                 build_number: pkg.build_number.unwrap_or_default(),
                 md5: pkg
                     .md5
@@ -154,7 +165,7 @@ pub async fn simple_solve(
                         identifier: ArchiveIdentifier {
                             name: rec.name.as_source().to_string(),
                             version: rec.version.to_string(),
-                            build_string: rec.build.clone(),
+                            build_string: rec.build.to_string(),
                         },
                         archive_type,
                     }
@@ -222,7 +233,7 @@ pub async fn simple_solve(
         .map(|r| SolvedPackage {
             url: r.url.to_string(),
             package_name: r.package_record.name.as_source().to_string(),
-            build: r.package_record.build.clone(),
+            build: r.package_record.build.to_string(),
             build_number: Some(r.package_record.build_number),
             repo_name: r.channel,
             filename: r.identifier.to_file_name(),

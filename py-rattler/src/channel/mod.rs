@@ -3,7 +3,7 @@ use rattler_conda_types::{Channel, ChannelConfig};
 use rattler_solve::ChannelPriority;
 use url::Url;
 
-use crate::{error::PyRattlerError, platform::PyPlatform};
+use crate::{error::PyRattlerError, subdir::PySubdir};
 
 #[pyclass(from_py_object)]
 #[repr(transparent)]
@@ -18,7 +18,9 @@ impl PyChannelConfig {
     pub fn __init__(channel_alias: &str, root_dir: &str) -> pyo3::PyResult<Self> {
         Ok(Self {
             inner: ChannelConfig {
-                channel_alias: Url::parse(channel_alias).map_err(PyRattlerError::from)?,
+                channel_alias: Url::parse(channel_alias)
+                    .map_err(PyRattlerError::from)?
+                    .into(),
                 root_dir: root_dir.into(),
             },
         })
@@ -78,7 +80,7 @@ impl PyChannel {
     }
 
     /// Returns the Urls for the given platform.
-    pub fn platform_url(&self, platform: &PyPlatform) -> String {
+    pub fn platform_url(&self, platform: &PySubdir) -> String {
         self.inner.platform_url((*platform).into()).into()
     }
 }
@@ -96,6 +98,11 @@ pub enum PyChannelPriority {
 
     /// Packages can be retrieved from any channel as package version takes precedence.
     Disabled,
+
+    /// Packages can be retrieved from any channel and the package version takes
+    /// precedence, but the channel order still breaks ties between candidates
+    /// with the same version, matching conda's disabled channel priority.
+    VersionFirst,
 }
 
 impl From<ChannelPriority> for PyChannelPriority {
@@ -104,6 +111,7 @@ impl From<ChannelPriority> for PyChannelPriority {
             ChannelPriority::Strict => PyChannelPriority::Strict,
             ChannelPriority::Flexible => PyChannelPriority::Flexible,
             ChannelPriority::Disabled => PyChannelPriority::Disabled,
+            ChannelPriority::VersionFirst => PyChannelPriority::VersionFirst,
         }
     }
 }
@@ -114,6 +122,7 @@ impl From<PyChannelPriority> for ChannelPriority {
             PyChannelPriority::Strict => ChannelPriority::Strict,
             PyChannelPriority::Flexible => ChannelPriority::Flexible,
             PyChannelPriority::Disabled => ChannelPriority::Disabled,
+            PyChannelPriority::VersionFirst => ChannelPriority::VersionFirst,
         }
     }
 }

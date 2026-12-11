@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/conda/rattler/compare/rattler_redaction-v0.2.7...rattler_redaction-v0.2.8) - 2026-12-02
+
+### Fixed
+
+- *(sigstore)* strip URL from sidecar fetch error sources ([#3255](https://github.com/conda/rattler/pull/3255))
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.2.7](https://github.com/conda/rattler/compare/rattler_redaction-v0.2.6...rattler_redaction-v0.2.7) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
 ## [0.2.6](https://github.com/conda/rattler/compare/rattler_redaction-v0.2.5...rattler_redaction-v0.2.6) - 2026-09-23
 
 ### Added

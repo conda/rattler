@@ -1,9 +1,9 @@
 use std::{
     borrow::Cow,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
-use rattler_conda_types::{PackageRecord, Platform, Version};
+use rattler_conda_types::{PackageRecord, Subdir, Version};
 
 /// Information required for linking no-arch python packages. The struct
 /// contains information about a specific Python version that is installed in an
@@ -11,7 +11,7 @@ use rattler_conda_types::{PackageRecord, Platform, Version};
 #[derive(Debug, Clone)]
 pub struct PythonInfo {
     /// The platform that the python package is installed for
-    pub platform: Platform,
+    pub platform: Subdir,
 
     /// The major and minor version
     pub short_version: (u64, u64),
@@ -30,6 +30,11 @@ pub struct PythonInfo {
 pub enum PythonInfoError {
     #[error("invalid python version '{0}'")]
     InvalidVersion(String),
+
+    #[error(
+        "invalid python_site_packages_path '{0}': must be a relative path inside the prefix without '..'"
+    )]
+    InvalidSitePackagesPath(String),
 }
 
 impl PythonInfo {
@@ -37,7 +42,7 @@ impl PythonInfo {
     /// python interpreter.
     pub fn from_python_record(
         record: &PackageRecord,
-        platform: Platform,
+        platform: Subdir,
     ) -> Result<Self, PythonInfoError> {
         Self::from_version(
             record.version.version(),
@@ -51,7 +56,7 @@ impl PythonInfo {
     pub fn from_version(
         version: &Version,
         site_packages_path: Option<&str>,
-        platform: Platform,
+        platform: Subdir,
     ) -> Result<Self, PythonInfoError> {
         // Determine the major, and minor versions of the version
         let (major, minor) = version
@@ -65,17 +70,23 @@ impl PythonInfo {
             PathBuf::from(format!("bin/python{major}.{minor}"))
         };
 
-        // Find the location of the site packages
-        let site_packages_path = site_packages_path.map_or_else(
-            || {
-                if platform.is_windows() {
-                    PathBuf::from("Lib/site-packages")
-                } else {
-                    PathBuf::from(format!("lib/python{major}.{minor}/site-packages"))
+        // Find the location of the site packages. A custom path comes from
+        // unsigned repodata and every noarch python file is linked below it,
+        // so it must stay inside the prefix.
+        let site_packages_path = match site_packages_path {
+            Some(path) => {
+                let path_buf = PathBuf::from(path);
+                let mut components = path_buf.components().peekable();
+                if components.peek().is_none()
+                    || !components.all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return Err(PythonInfoError::InvalidSitePackagesPath(path.to_string()));
                 }
-            },
-            PathBuf::from,
-        );
+                path_buf
+            }
+            None if platform.is_windows() => PathBuf::from("Lib/site-packages"),
+            None => PathBuf::from(format!("lib/python{major}.{minor}/site-packages")),
+        };
 
         // Binary directory
         let bin_dir = if platform.is_windows() {
@@ -106,12 +117,9 @@ impl PythonInfo {
         // Shebangs cannot be larger than 127 characters and executables with spaces are
         // problematic.
         if target_path.len() > 127 - 2 || target_path.contains(' ') {
-            format!(
-                "#!/bin/sh\n'''exec' \"{}\" \"$0\" \"$@\" #'''",
-                &target_path
-            )
+            format!("#!/bin/sh\n'''exec' \"{target_path}\" \"$0\" \"$@\" #'''")
         } else {
-            format!("#!{}", &target_path)
+            format!("#!{target_path}")
         }
     }
 
@@ -132,5 +140,37 @@ impl PythonInfo {
     pub fn is_relink_required(&self, previous: &PythonInfo) -> bool {
         self.short_version.0 != previous.short_version.0
             || self.short_version.1 != previous.short_version.1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::*;
+
+    #[test]
+    fn site_packages_path_must_stay_inside_prefix() {
+        let version = Version::from_str("3.13.0").unwrap();
+        let info = |path| PythonInfo::from_version(&version, Some(path), Subdir::Linux64);
+
+        assert_eq!(
+            info("lib/python3.13t/site-packages")
+                .unwrap()
+                .site_packages_path,
+            PathBuf::from("lib/python3.13t/site-packages")
+        );
+        for bad in [
+            "",
+            "/tmp/site-packages",
+            "../site-packages",
+            "lib/../../site-packages",
+            "./lib/site-packages",
+        ] {
+            assert!(
+                matches!(info(bad), Err(PythonInfoError::InvalidSitePackagesPath(_))),
+                "{bad:?} should be rejected"
+            );
+        }
     }
 }

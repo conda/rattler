@@ -1,20 +1,20 @@
 use std::borrow::Cow;
+use std::io;
 use std::sync::Arc;
 
 use cfg_if::cfg_if;
 use http::StatusCode;
 use rattler_conda_types::{
-    ChannelUrl, RepoDataRecord, Shard, UrlOrPath, WhlPackageRecord,
-    package::{CondaArchiveType, DistArchiveIdentifier, WheelArchiveType},
+    ChannelUrl, PackageName, PackageRecord, RepoDataRecord, Shard, UrlOrPath, WhlPackageRecord,
+    package::{CondaArchiveType, DistArchiveIdentifier, DistArchiveType, WheelArchiveType},
 };
+use rattler_digest::{HashingReader, Sha256, Sha256Hash};
 use rattler_redaction::Redact;
 use url::Url;
 
 use crate::{
-    GatewayError,
-    fetch::FetchRepoDataError,
-    gateway::subdir::{PackageRecords, extract_unique_deps_split},
-    sparse::RemovedPackage,
+    GatewayError, ShardHashMismatchError, fetch::FetchRepoDataError,
+    gateway::subdir::FetchedPackage, sparse::RemovedPackage,
 };
 
 /// Returns `true` if the HTTP status indicates that the server does not expose
@@ -49,37 +49,43 @@ fn add_trailing_slash(url: &Url) -> Cow<'_, Url> {
     }
 }
 
+/// Decompresses the `len` zstd bytes `reader` yields, downloaded from `url`.
+fn decode_zst_reader(
+    reader: impl io::Read,
+    len: usize,
+    url: &Url,
+) -> Result<Vec<u8>, GatewayError> {
+    // Check for empty response which indicates a misconfigured server
+    if len == 0 {
+        return Err(GatewayError::IoError(
+            format!(
+                "failed to decode zstd shard from '{}': received empty response (0 bytes). \
+                This usually indicates a misconfigured server.",
+                url.clone().redact()
+            ),
+            io::Error::new(io::ErrorKind::UnexpectedEof, "empty response"),
+        ));
+    }
+
+    zstd::decode_all(reader).map_err(|err| {
+        GatewayError::IoError(
+            format!(
+                "failed to decode zstd shard from '{}' ({len} bytes received). \
+                The server may have returned invalid or truncated data.",
+                url.clone().redact(),
+            ),
+            err,
+        )
+    })
+}
+
 async fn decode_zst_bytes_async<R: AsRef<[u8]> + Send + 'static>(
     bytes: R,
     url: Url,
 ) -> Result<Vec<u8>, GatewayError> {
     let decode = move || {
-        let bytes_ref = bytes.as_ref();
-
-        // Check for empty response which indicates a misconfigured server
-        if bytes_ref.is_empty() {
-            return Err(GatewayError::IoError(
-                format!(
-                    "failed to decode zstd shard from '{}': received empty response (0 bytes). \
-                    This usually indicates a misconfigured server.",
-                    url.redact()
-                ),
-                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "empty response"),
-            ));
-        }
-
-        match zstd::decode_all(bytes_ref) {
-            Ok(decoded) => Ok(decoded),
-            Err(err) => Err(GatewayError::IoError(
-                format!(
-                    "failed to decode zstd shard from '{}' ({} bytes received). \
-                    The server may have returned invalid or truncated data.",
-                    url.redact(),
-                    bytes_ref.len()
-                ),
-                err,
-            )),
-        }
+        let bytes = bytes.as_ref();
+        decode_zst_reader(bytes, bytes.len(), &url)
     };
 
     #[cfg(target_arch = "wasm32")]
@@ -89,97 +95,197 @@ async fn decode_zst_bytes_async<R: AsRef<[u8]> + Send + 'static>(
     simple_spawn_blocking::tokio::run_blocking_task(decode).await
 }
 
+/// Decompresses a shard downloaded from `url` and checks that its compressed
+/// bytes hash to `expected_sha256`, the hash the shard index lists for it. The
+/// hash is computed while decoding.
+///
+/// Shards are cached by that hash in a cache shared by all channels, so a
+/// shard whose bytes do not match is rejected, whether or not it decodes,
+/// before it can be parsed or cached.
+async fn decode_verified_shard_async<R: AsRef<[u8]> + Send + 'static>(
+    bytes: R,
+    expected_sha256: Sha256Hash,
+    url: Url,
+) -> Result<Vec<u8>, GatewayError> {
+    let decode = move || {
+        let bytes = bytes.as_ref();
+        let mut reader = HashingReader::<_, Sha256>::new(bytes);
+        let decoded = decode_zst_reader(&mut reader, bytes.len(), &url);
+
+        // The decoder may stop before the end of the input, after a failure or
+        // a final frame; the hash covers every byte.
+        io::copy(&mut reader, &mut io::sink()).map_err(|err| {
+            GatewayError::IoError(
+                format!("failed to hash shard from '{}'", url.clone().redact()),
+                err,
+            )
+        })?;
+        let (_, actual_sha256) = reader.finalize();
+        if actual_sha256 != expected_sha256 {
+            return Err(Box::new(ShardHashMismatchError {
+                url: url.redact(),
+                expected: expected_sha256,
+                actual: actual_sha256,
+            })
+            .into());
+        }
+
+        decoded
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    return decode();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    simple_spawn_blocking::tokio::run_blocking_task(decode).await
+}
+
+/// Parses the records of `package_name` from a shard. Removed packages are
+/// dropped, and a file that is listed both in a legacy map and in `v3` is
+/// described by its `v3` entry. The records of every bucket are returned.
+///
+/// A shard may list other packages than the one it is looked up by: the
+/// `conda-pypi` shard for `tzdata` holds `python-tzdata` records. Only the
+/// records of the requested package are returned, like a `repodata.json`
+/// lookup does, so such records cannot duplicate those of their own shard.
 async fn parse_records<R: AsRef<[u8]> + Send + 'static>(
     bytes: R,
+    package_name: PackageName,
     channel_base_url: ChannelUrl,
     base_url: Url,
-) -> Result<PackageRecords, GatewayError> {
-    let parse =
-        move || {
-            let shard = rmp_serde::from_slice::<Shard>(bytes.as_ref())
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
-                .map_err(FetchRepoDataError::IoError)?;
+) -> Result<FetchedPackage, GatewayError> {
+    let parse = move || {
+        let Shard {
+            packages,
+            conda_packages,
+            v3,
+            removed,
+        } = rmp_serde::from_slice::<Shard>(bytes.as_ref())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+            .map_err(FetchRepoDataError::IoError)?;
 
-            // Chain v3 tar.bz2/conda packages into the main iteration
-            let v3_tar_bz2 = shard.v3.tar_bz2.into_iter().map(|(id, rec)| {
-                (
-                    DistArchiveIdentifier::new(id, CondaArchiveType::TarBz2),
-                    rec,
+        let channel = channel_base_url.url().clone().redact().to_string();
+        let base_url = base_url.as_str();
+        let package_url = |path: &str| {
+            Url::parse(&format!("{base_url}{path}")).map_err(|err| {
+                GatewayError::IoError(
+                    format!("invalid package url for '{path}' in shard"),
+                    io::Error::new(io::ErrorKind::InvalidData, err),
                 )
-            });
-            let v3_conda =
-                shard.v3.conda.into_iter().map(|(id, rec)| {
-                    (DistArchiveIdentifier::new(id, CondaArchiveType::Conda), rec)
-                });
-
-            let packages = itertools::chain(shard.packages, shard.conda_packages)
-                .chain(v3_tar_bz2)
-                .chain(v3_conda)
-                .filter(|(name, _record)| !shard.removed.contains(name));
-
-            let channel_str = channel_base_url.url().clone().redact().to_string();
-            let base_url_str = base_url.as_str();
-            let mut records: Vec<Arc<RepoDataRecord>> = packages
-                .map(|(file_name, package_record)| {
-                    let file_name_str = file_name.to_file_name();
-                    Arc::new(RepoDataRecord {
-                        url: Url::parse(&format!("{base_url_str}{file_name_str}"))
-                            .expect("filename is not a valid url"),
-                        channel: Some(channel_str.clone()),
-                        package_record,
-                        identifier: file_name,
-                    })
-                })
-                .collect();
-
-            // Handle v3 whl packages separately (different URL resolution)
-            for (
-                id,
-                WhlPackageRecord {
-                    url,
-                    package_record,
-                },
-            ) in shard.v3.whl
-            {
-                let dist_id = DistArchiveIdentifier::new(id, WheelArchiveType::Whl);
-                let url = match url {
-                    UrlOrPath::Path(path) => Url::parse(&format!("{base_url_str}{path}"))
-                        .expect("path is not a valid url"),
-                    UrlOrPath::Url(url) => url,
-                };
-                records.push(Arc::new(RepoDataRecord {
-                    url,
-                    channel: Some(channel_str.clone()),
-                    package_record,
-                    identifier: dist_id,
-                }));
-            }
-
-            // Sort the removed set so the result does not depend on hash order.
-            let mut removed: Vec<RemovedPackage> = shard
-                .removed
-                .into_iter()
-                .map(|identifier| {
-                    let file_name = identifier.to_file_name();
-                    RemovedPackage {
-                        url: Url::parse(&format!("{base_url_str}{file_name}"))
-                            .expect("filename is not a valid url"),
-                        identifier,
-                        channel: Some(channel_str.clone()),
-                    }
-                })
-                .collect();
-            removed.sort_by(|a, b| a.identifier.cmp(&b.identifier));
-
-            let (unique_base_deps, unique_extra_deps) =
-                extract_unique_deps_split(records.iter().map(|r| &**r));
-            Ok(PackageRecords {
-                records,
-                removed,
-                unique_base_deps,
-                unique_extra_deps,
             })
         };
+        let record = |identifier: DistArchiveIdentifier, package_record: PackageRecord| {
+            Ok::<_, GatewayError>(Arc::new(RepoDataRecord {
+                url: package_url(&identifier.to_file_name())?,
+                channel: Some(channel.clone()),
+                package_record,
+                identifier,
+            }))
+        };
+
+        let mut records = Vec::with_capacity(
+            packages.len()
+                + conda_packages.len()
+                + v3.tar_bz2.len()
+                + v3.conda.len()
+                + v3.whl.len(),
+        );
+
+        // A file listed both in a legacy map and in `v3` is described by its
+        // `v3` entry.
+        let is_listed_in_v3 = |identifier: &DistArchiveIdentifier| match identifier.archive_type {
+            DistArchiveType::Conda(CondaArchiveType::Conda) => {
+                v3.conda.contains_key(&identifier.identifier)
+            }
+            DistArchiveType::Conda(CondaArchiveType::TarBz2) => {
+                v3.tar_bz2.contains_key(&identifier.identifier)
+            }
+            DistArchiveType::Wheel(WheelArchiveType::Whl) => {
+                v3.whl.contains_key(&identifier.identifier)
+            }
+        };
+        for (identifier, package_record) in packages.into_iter().chain(conda_packages) {
+            if !is_listed_in_v3(&identifier) && !removed.contains(&identifier) {
+                records.push(record(identifier, package_record)?);
+            }
+        }
+
+        let v3_conda = v3
+            .tar_bz2
+            .into_iter()
+            .map(|(identifier, package_record)| {
+                (
+                    DistArchiveIdentifier::new(identifier, CondaArchiveType::TarBz2),
+                    package_record,
+                )
+            })
+            .chain(v3.conda.into_iter().map(|(identifier, package_record)| {
+                (
+                    DistArchiveIdentifier::new(identifier, CondaArchiveType::Conda),
+                    package_record,
+                )
+            }));
+        for (identifier, package_record) in v3_conda {
+            if !removed.contains(&identifier) {
+                records.push(record(identifier, package_record)?);
+            }
+        }
+
+        // Wheels may point to an absolute URL instead of a file next to the
+        // shard.
+        for (
+            identifier,
+            WhlPackageRecord {
+                url,
+                package_record,
+            },
+        ) in v3.whl
+        {
+            let identifier = DistArchiveIdentifier::new(identifier, WheelArchiveType::Whl);
+            if removed.contains(&identifier) {
+                continue;
+            }
+            records.push(Arc::new(RepoDataRecord {
+                url: match url {
+                    UrlOrPath::Path(path) => package_url(path.as_str())?,
+                    UrlOrPath::Url(url) => url,
+                },
+                channel: Some(channel.clone()),
+                package_record,
+                identifier,
+            }));
+        }
+
+        let requested = package_name.as_normalized();
+        let foreign_records = records
+            .iter()
+            .filter(|record| record.package_record.name.as_normalized() != requested)
+            .count();
+        if foreign_records > 0 {
+            tracing::debug!(
+                package_name = requested,
+                foreign_records,
+                "ignoring records of other packages in the shard"
+            );
+        }
+        records.retain(|record| record.package_record.name.as_normalized() == requested);
+
+        // Sort the removed set so the result does not depend on hash order.
+        let mut removed = removed
+            .into_iter()
+            .filter(|identifier| identifier.identifier.name.eq_ignore_ascii_case(requested))
+            .map(|identifier| {
+                Ok(RemovedPackage {
+                    url: package_url(&identifier.to_file_name())?,
+                    identifier,
+                    channel: Some(channel.clone()),
+                })
+            })
+            .collect::<Result<Vec<_>, GatewayError>>()?;
+        removed.sort_by(|a, b| a.identifier.cmp(&b.identifier));
+
+        Ok(FetchedPackage::from_records(records, removed))
+    };
 
     #[cfg(target_arch = "wasm32")]
     return parse();
@@ -194,49 +300,66 @@ mod tests {
     use crate::fetch::CacheAction;
     use crate::gateway::error::GatewayError;
     use crate::gateway::subdir::SubdirClient;
+    use crate::sparse::FormatBucketSet;
+    use crate::utils::url_to_cache_filename;
+    use crate::{DownloadReporter, Reporter};
     use axum::{
         Router,
         body::Body,
-        http::{Response, StatusCode},
+        http::{HeaderMap, Response, StatusCode},
         routing::get,
     };
     use itertools::Itertools;
     use rattler_conda_types::{
         Channel, PackageName, PackageRecord, RepodataRevisions, Shard, ShardedRepodata,
-        ShardedSubdirInfo, Version, package::DistArchiveIdentifier,
+        ShardedSubdirInfo, UrlOrPath, Version, WhlPackageRecord,
+        package::{BuildString, DistArchiveIdentifier},
     };
-    use rattler_digest::{Sha256, parse_digest_from_hex};
+    use rattler_digest::{Sha256, Sha256Hash, compute_bytes_digest};
     use std::future::IntoFuture;
     use std::net::SocketAddr;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::str::FromStr;
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
     use tokio::sync::oneshot;
     use url::Url;
 
-    use super::{ShardCachePolicy, ShardedSubdir};
+    use super::{REPODATA_SHARDS_FILENAME, SHARDS_CACHE_SUFFIX, ShardCachePolicy, ShardedSubdir};
 
     /// A mock server that serves a sharded repodata index but returns
-    /// configurable responses for shard requests.
+    /// configurable responses for shard requests. A revalidation of the index
+    /// (`If-None-Match`) is answered with a `304` that keeps it fresh for an
+    /// hour.
     struct MockShardedServer {
         local_addr: SocketAddr,
+        index_requests: Arc<AtomicUsize>,
         shard_requests: Arc<AtomicUsize>,
         _shutdown_sender: oneshot::Sender<()>,
     }
 
     impl MockShardedServer {
+        /// Serves an index that stays fresh for an hour, so `UseCacheOnly`
+        /// accepts the cached copy in the cold-shard tests.
         async fn new(shard_response: MockShardResponse) -> Self {
+            Self::start(shard_response, "max-age=3600").await
+        }
+
+        /// Serves an index that is stale as soon as it is cached, so the next
+        /// load revalidates it.
+        async fn with_stale_index(shard_response: MockShardResponse) -> Self {
+            Self::start(shard_response, "max-age=0").await
+        }
+
+        async fn start(
+            shard_response: MockShardResponse,
+            index_cache_control: &'static str,
+        ) -> Self {
             // Create a minimal sharded index with one package
             let mut shards = ahash::HashMap::default();
-            // Use a known hash for the "test-package" shard (SHA256 of empty string)
-            let shard_hash = parse_digest_from_hex::<Sha256>(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            )
-            .unwrap();
-            shards.insert("test-package".to_string(), shard_hash);
+            shards.insert("test-package".to_string(), shard_response.advertised_hash());
 
             let sharded_index = ShardedRepodata {
                 info: ShardedSubdirInfo {
@@ -246,6 +369,7 @@ mod tests {
                     created_at: Some(jiff::Timestamp::now()),
                     repodata_revisions: RepodataRevisions::default(),
                     channel_relations: None,
+                    virtual_package_detectors: None,
                 },
                 shards,
             };
@@ -254,19 +378,33 @@ mod tests {
             let index_bytes = rmp_serde::to_vec_named(&sharded_index).unwrap();
             let compressed_index = zstd::encode_all(index_bytes.as_slice(), 3).unwrap();
 
+            let index_requests = Arc::new(AtomicUsize::new(0));
             let shard_requests = Arc::new(AtomicUsize::new(0));
             let app = Router::new()
                 .route(
                     "/linux-64/repodata_shards.msgpack.zst",
-                    get(move || async move {
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header("Content-Type", "application/octet-stream")
-                            // Keep the cached copy fresh, so `UseCacheOnly`
-                            // accepts it in the cold-shard tests.
-                            .header("Cache-Control", "max-age=3600")
-                            .body(Body::from(compressed_index.clone()))
-                            .unwrap()
+                    get({
+                        let index_requests = Arc::clone(&index_requests);
+                        move |headers: HeaderMap| {
+                            index_requests.fetch_add(1, Ordering::SeqCst);
+                            let response = if headers.contains_key("if-none-match") {
+                                Response::builder()
+                                    .status(StatusCode::NOT_MODIFIED)
+                                    .header("Cache-Control", "max-age=3600")
+                                    .header("ETag", "\"test-index\"")
+                                    .body(Body::empty())
+                                    .unwrap()
+                            } else {
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("Content-Type", "application/octet-stream")
+                                    .header("Cache-Control", index_cache_control)
+                                    .header("ETag", "\"test-index\"")
+                                    .body(Body::from(compressed_index.clone()))
+                                    .unwrap()
+                            };
+                            std::future::ready(response)
+                        }
                     }),
                 )
                 .route(
@@ -276,17 +414,17 @@ mod tests {
                         move || async move {
                             shard_requests.fetch_add(1, Ordering::SeqCst);
                             match shard_response {
-                                MockShardResponse::Empty => Response::builder()
+                                MockShardResponse::Empty
+                                | MockShardResponse::Truncated
+                                | MockShardResponse::Forged => Response::builder()
                                     .status(StatusCode::OK)
+                                    .body(Body::from(shard_response.body()))
+                                    .unwrap(),
+                                MockShardResponse::Status(status) => Response::builder()
+                                    .status(status)
                                     .body(Body::empty())
                                     .unwrap(),
-                                MockShardResponse::Truncated => {
-                                    // Return some bytes that look like zstd but are truncated
-                                    Response::builder()
-                                        .status(StatusCode::OK)
-                                        .body(Body::from(vec![0x28, 0xb5, 0x2f, 0xfd]))
-                                        .unwrap()
-                                }
+                                MockShardResponse::Hang => std::future::pending().await,
                             }
                         }
                     }),
@@ -307,6 +445,7 @@ mod tests {
 
             Self {
                 local_addr,
+                index_requests,
                 shard_requests,
                 _shutdown_sender: tx,
             }
@@ -320,6 +459,28 @@ mod tests {
             Channel::from_url(self.url())
         }
 
+        /// How many index requests the server has answered so far, including
+        /// revalidations.
+        fn index_request_count(&self) -> usize {
+            self.index_requests.load(Ordering::SeqCst)
+        }
+
+        /// Where the index served by this server is cached inside
+        /// `cache_dir`.
+        fn index_cache_path(&self, cache_dir: &Path) -> PathBuf {
+            let index_url = self
+                .url()
+                .join("linux-64/")
+                .unwrap()
+                .join(REPODATA_SHARDS_FILENAME)
+                .unwrap();
+            cache_dir.join(format!(
+                "{}{}",
+                url_to_cache_filename(&index_url),
+                SHARDS_CACHE_SUFFIX
+            ))
+        }
+
         /// How many shard downloads the server has answered so far. The index
         /// request is not counted.
         fn shard_request_count(&self) -> usize {
@@ -330,7 +491,42 @@ mod tests {
     #[derive(Clone, Copy)]
     enum MockShardResponse {
         Empty,
+        /// Bytes that look like zstd but are truncated.
         Truncated,
+        /// A valid shard that does not match the hash the index lists for it.
+        Forged,
+        /// Answer with this status and an empty body.
+        Status(StatusCode),
+        /// Never answer.
+        Hang,
+    }
+
+    impl MockShardResponse {
+        /// The body of a successful shard response.
+        fn body(self) -> Vec<u8> {
+            match self {
+                MockShardResponse::Truncated => vec![0x28, 0xb5, 0x2f, 0xfd],
+                MockShardResponse::Forged => {
+                    let shard = rmp_serde::to_vec_named(&Shard::default()).unwrap();
+                    zstd::encode_all(shard.as_slice(), 3).unwrap()
+                }
+                MockShardResponse::Empty
+                | MockShardResponse::Status(_)
+                | MockShardResponse::Hang => Vec::new(),
+            }
+        }
+
+        /// The hash the index lists for the shard: the hash of the served
+        /// body, except for a forged shard.
+        fn advertised_hash(self) -> Sha256Hash {
+            match self {
+                MockShardResponse::Forged => compute_bytes_digest::<Sha256>(b"the genuine shard"),
+                MockShardResponse::Empty
+                | MockShardResponse::Truncated
+                | MockShardResponse::Status(_)
+                | MockShardResponse::Hang => compute_bytes_digest::<Sha256>(self.body()),
+            }
+        }
     }
 
     #[tokio::test]
@@ -358,7 +554,9 @@ mod tests {
         .unwrap();
 
         let package_name = "test-package".parse().unwrap();
-        let result = subdir.fetch_package_records(&package_name, None).await;
+        let result = subdir
+            .fetch_package_records(&package_name, FormatBucketSet::ALL, None)
+            .await;
 
         let err = result.expect_err("should fail with empty response");
         let err_string = err.to_string();
@@ -469,7 +667,9 @@ mod tests {
         .unwrap();
 
         let package_name = "test-package".parse().unwrap();
-        let result = subdir.fetch_package_records(&package_name, None).await;
+        let result = subdir
+            .fetch_package_records(&package_name, FormatBucketSet::ALL, None)
+            .await;
 
         let err = result.expect_err("should fail with truncated response");
         let err_string = err.to_string();
@@ -481,6 +681,45 @@ mod tests {
             .to_string();
 
         insta::assert_snapshot!("truncated_shard_response_error", err_string);
+    }
+
+    /// The shard cache is keyed by the hash the index lists and is shared by
+    /// all channels, so a shard whose bytes do not match that hash must be
+    /// rejected instead of being cached for another channel to read.
+    #[tokio::test]
+    async fn shard_with_wrong_hash_is_rejected_and_not_cached() {
+        let server = MockShardedServer::new(MockShardResponse::Forged).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let subdir = load_index(&server, cache_dir.path()).await.unwrap();
+
+        let package_name = "test-package".parse().unwrap();
+        let err = subdir
+            .fetch_package_records(&package_name, FormatBucketSet::ALL, None)
+            .await
+            .expect_err("the shard does not match its hash");
+        let err_string = regex::Regex::new(r"localhost:\d+")
+            .unwrap()
+            .replace_all(&err.to_string(), "localhost:[PORT]")
+            .to_string();
+        // The served bytes come from the zstd encoder, whose output (and so
+        // its hash) can change between zstd versions.
+        let err_string = regex::Regex::new(r"has SHA-256 [0-9a-f]{64}")
+            .unwrap()
+            .replace_all(&err_string, "has SHA-256 [HASH]")
+            .to_string();
+        insta::assert_snapshot!(err_string, @"the shard downloaded from 'http://localhost:[PORT]/linux-64/shards/bf9312d9d5c4103571172767a45b860bd979716392c234c5b2557d774b153df6.msgpack.zst' has SHA-256 [HASH], but the shard index lists bf9312d9d5c4103571172767a45b860bd979716392c234c5b2557d774b153df6");
+
+        let err = subdir
+            .fetch_package_records(&package_name, FormatBucketSet::ALL, None)
+            .await
+            .expect_err("the rejected shard was not cached");
+        assert!(
+            matches!(err, GatewayError::ShardHashMismatch(_)),
+            "expected ShardHashMismatch, got: {err}"
+        );
+
+        // The rejected shard was not cached, so it was downloaded twice.
+        assert_eq!(server.shard_request_count(), 2);
     }
 
     /// Warms the shard *index* cache without ever fetching a shard, then hands
@@ -526,6 +765,66 @@ mod tests {
         )
         .await
         .expect("the index comes from the cache")
+    }
+
+    /// Loads the index the way a new process would: the cache may be used,
+    /// and revalidated against the server once it is stale.
+    async fn load_index(
+        server: &MockShardedServer,
+        cache_dir: &Path,
+    ) -> Result<ShardedSubdir, GatewayError> {
+        ShardedSubdir::new(
+            server.channel(),
+            "linux-64".to_string(),
+            rattler_networking::LazyClient::default(),
+            cache_dir.to_path_buf(),
+            ShardCachePolicy {
+                action: CacheAction::CacheOrFetch,
+                missing_shards_are_empty: false,
+            },
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// A `304` refreshes the policy of the cached index, so the next load
+    /// uses the cache without asking the server again.
+    #[tokio::test]
+    async fn not_modified_index_refreshes_its_cache_policy() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        for _ in 0..3 {
+            load_index(&server, cache_dir.path()).await.unwrap();
+        }
+
+        // A 200 that is stale on arrival, a 304 that refreshes it, then a
+        // cache hit.
+        assert_eq!(server.index_request_count(), 2);
+    }
+
+    /// When the server confirms the index is unchanged but the cached body
+    /// can no longer be parsed, the index is downloaded again.
+    #[tokio::test]
+    async fn not_modified_index_with_corrupt_cache_is_downloaded_again() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        load_index(&server, cache_dir.path()).await.unwrap();
+
+        // Cut off the end of the cached index body; the header stays intact.
+        let cache_file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(server.index_cache_path(cache_dir.path()))
+            .unwrap();
+        let cache_len = cache_file.metadata().unwrap().len();
+        cache_file.set_len(cache_len - 1).unwrap();
+
+        load_index(&server, cache_dir.path()).await.unwrap();
+
+        // The initial 200, a 304 for the corrupt cache, then a fresh 200.
+        assert_eq!(server.index_request_count(), 3);
     }
 
     /// The cache-only modes a cold shard behaves the same under.
@@ -578,7 +877,7 @@ mod tests {
                 cache_only_subdir_with_cold_shard(cache_dir.path(), &server, action, false).await;
 
             let err = subdir
-                .fetch_package_records(&"test-package".parse().unwrap(), None)
+                .fetch_package_records(&"test-package".parse().unwrap(), FormatBucketSet::ALL, None)
                 .await
                 .expect_err("a cold shard fails a cache-only query");
 
@@ -608,11 +907,11 @@ mod tests {
                 cache_only_subdir_with_cold_shard(cache_dir.path(), &server, action, true).await;
 
             let records = subdir
-                .fetch_package_records(&"test-package".parse().unwrap(), None)
+                .fetch_package_records(&"test-package".parse().unwrap(), FormatBucketSet::ALL, None)
                 .await
                 .expect("a cold shard is not an error when opted in");
 
-            assert!(records.records.is_empty());
+            assert_eq!(records.records().count(), 0);
             assert_eq!(
                 server.shard_request_count(),
                 0,
@@ -630,7 +929,7 @@ mod tests {
             PackageRecord::new(
                 PackageName::new_unchecked("foo"),
                 Version::from_str(version).unwrap(),
-                "0".to_string(),
+                "0".parse::<BuildString>().unwrap(),
             )
         };
         let identifier =
@@ -650,17 +949,18 @@ mod tests {
         let base_url = Url::parse("https://example.com/channel/linux-64/").unwrap();
         let records = super::parse_records(
             rmp_serde::to_vec_named(&shard).unwrap(),
+            PackageName::new_unchecked("foo"),
             channel.base_url.clone(),
             base_url,
         )
         .await
         .unwrap();
 
-        let urls = records.records.iter().map(|record| &record.url).join("\n");
+        let urls = records.records().map(|(_, record)| &record.url).join("\n");
         insta::assert_snapshot!(urls, @"https://example.com/channel/linux-64/foo-1.0-0.conda");
 
         let removed = records
-            .removed
+            .removed()
             .iter()
             .map(|removed| {
                 format!(
@@ -675,5 +975,191 @@ mod tests {
         https://example.com/channel/linux-64/foo-0.1-0.tar.bz2 foo-0.1-0.tar.bz2 https://example.com/channel/
         https://example.com/channel/linux-64/foo-2.0-0.conda foo-2.0-0.conda https://example.com/channel/
         ");
+    }
+
+    /// A shard may list packages other than the one it is looked up by, as
+    /// the alias shards of conda-pypi do. Only the records and removed entries
+    /// of the requested package are returned.
+    #[tokio::test]
+    async fn parse_records_keeps_only_the_requested_package() {
+        let record = |name: &str, version: &str| {
+            PackageRecord::new(
+                PackageName::new_unchecked(name),
+                Version::from_str(version).unwrap(),
+                "0".parse::<BuildString>().unwrap(),
+            )
+        };
+        let identifier =
+            |file_name: &str| DistArchiveIdentifier::try_from_filename(file_name).unwrap();
+
+        let mut shard = Shard::default();
+        shard
+            .conda_packages
+            .insert(identifier("foo-1.0-0.conda"), record("foo", "1.0"));
+        shard.conda_packages.insert(
+            identifier("python-foo-1.0-0.conda"),
+            record("python-foo", "1.0"),
+        );
+        shard.v3.whl.insert(
+            identifier("python-foo-2.0-py3_none_any_0.whl").identifier,
+            WhlPackageRecord {
+                url: UrlOrPath::Path("foo-2.0-py3-none-any.whl".into()),
+                package_record: record("python-foo", "2.0"),
+            },
+        );
+        shard.removed.insert(identifier("foo-0.1-0.tar.bz2"));
+        shard.removed.insert(identifier("python-foo-0.1-0.tar.bz2"));
+
+        let channel = Channel::from_url(Url::parse("https://example.com/channel/").unwrap());
+        let base_url = Url::parse("https://example.com/channel/noarch/").unwrap();
+        let records = super::parse_records(
+            rmp_serde::to_vec_named(&shard).unwrap(),
+            PackageName::new_unchecked("foo"),
+            channel.base_url.clone(),
+            base_url,
+        )
+        .await
+        .unwrap();
+
+        let urls = records.records().map(|(_, record)| &record.url).join("\n");
+        insta::assert_snapshot!(urls, @"https://example.com/channel/noarch/foo-1.0-0.conda");
+
+        let removed = records
+            .removed()
+            .iter()
+            .map(|removed| removed.identifier.to_string())
+            .join("\n");
+        insta::assert_snapshot!(removed, @"foo-0.1-0.tar.bz2");
+    }
+
+    /// Records which downloads were started and which of those were reported
+    /// complete, so a test can find a download that was left dangling.
+    #[derive(Default)]
+    struct DownloadTracker {
+        next_index: AtomicUsize,
+        started: Mutex<Vec<(usize, Url)>>,
+        completed: Mutex<Vec<usize>>,
+    }
+
+    impl DownloadTracker {
+        /// The downloads that were started but never completed.
+        fn unfinished(&self) -> Vec<Url> {
+            let completed = self.completed.lock().unwrap();
+            self.started
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(index, _)| !completed.contains(index))
+                .map(|(_, url)| url.clone())
+                .collect()
+        }
+    }
+
+    impl DownloadReporter for DownloadTracker {
+        fn on_download_start(&self, url: &Url) -> usize {
+            let index = self.next_index.fetch_add(1, Ordering::SeqCst);
+            self.started.lock().unwrap().push((index, url.clone()));
+            index
+        }
+
+        fn on_download_complete(&self, _url: &Url, index: usize) {
+            self.completed.lock().unwrap().push(index);
+        }
+    }
+
+    impl Reporter for DownloadTracker {
+        fn download_reporter(&self) -> Option<&dyn DownloadReporter> {
+            Some(self)
+        }
+    }
+
+    async fn subdir_for(server: &MockShardedServer, cache_dir: &Path) -> ShardedSubdir {
+        ShardedSubdir::new(
+            server.channel(),
+            "linux-64".to_string(),
+            rattler_networking::LazyClient::default(),
+            cache_dir.to_path_buf(),
+            ShardCachePolicy {
+                action: CacheAction::NoCache,
+                missing_shards_are_empty: false,
+            },
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn failed_shard_download_is_reported_complete() {
+        let server =
+            MockShardedServer::new(MockShardResponse::Status(StatusCode::INTERNAL_SERVER_ERROR))
+                .await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let subdir = subdir_for(&server, cache_dir.path()).await;
+
+        let tracker = DownloadTracker::default();
+        let package_name = "test-package".parse().unwrap();
+        subdir
+            .fetch_package_records(&package_name, FormatBucketSet::ALL, Some(&tracker))
+            .await
+            .expect_err("the shard request fails");
+
+        assert_eq!(server.shard_request_count(), 1);
+        assert_eq!(tracker.unfinished(), Vec::<Url>::new());
+    }
+
+    #[tokio::test]
+    async fn cancelled_shard_download_is_reported_complete() {
+        let server = MockShardedServer::new(MockShardResponse::Hang).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let subdir = subdir_for(&server, cache_dir.path()).await;
+
+        let tracker = DownloadTracker::default();
+        let package_name = "test-package".parse().unwrap();
+        let fetch =
+            subdir.fetch_package_records(&package_name, FormatBucketSet::ALL, Some(&tracker));
+        let request_arrived = async {
+            while server.shard_request_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            _ = fetch => panic!("the shard request never gets an answer"),
+            () = request_arrived => {}
+        }
+        // Leaving the select dropped the fetch mid-request.
+
+        assert_eq!(tracker.unfinished(), Vec::<Url>::new());
+    }
+
+    #[tokio::test]
+    async fn failed_index_download_is_reported_complete() {
+        let (local_addr, _shutdown) =
+            start_index_status_server(StatusCode::INTERNAL_SERVER_ERROR).await;
+        let channel = Channel::from_url(
+            Url::parse(&format!("http://localhost:{}", local_addr.port())).unwrap(),
+        );
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        let tracker = DownloadTracker::default();
+        let result = ShardedSubdir::new(
+            channel,
+            "linux-64".to_string(),
+            rattler_networking::LazyClient::default(),
+            cache_dir.path().to_path_buf(),
+            ShardCachePolicy {
+                action: CacheAction::NoCache,
+                missing_shards_are_empty: false,
+            },
+            None,
+            None,
+            Some(&tracker),
+        )
+        .await;
+
+        assert!(result.is_err(), "the index request fails");
+        assert_eq!(tracker.unfinished(), Vec::<Url>::new());
     }
 }

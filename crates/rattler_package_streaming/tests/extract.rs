@@ -153,7 +153,7 @@ fn test_stream_info(#[case] input: Url, #[case] sha256: &str, #[case] _md5: &str
 
     let target_dir = temp_dir.join(format!(
         "{}-info",
-        &file_path.file_stem().unwrap().to_string_lossy()
+        file_path.file_stem().unwrap().to_string_lossy()
     ));
 
     info_stream.unpack(target_dir).unwrap();
@@ -341,8 +341,7 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
     // fits the 100-byte tar name field.
     let victim = Path::new("/tmp/rattler_extract_traversal_victim.txt").to_path_buf();
     std::fs::write(&victim, b"data outside the extraction directory").unwrap();
-    let untouched = filetime::FileTime::from_unix_time(1_700_000_000, 0);
-    filetime::set_file_mtime(&victim, untouched).unwrap();
+    set_mtime_secs(&victim, 1_700_000_000);
 
     // Craft an archive with a regular file whose header path is the victim's
     // absolute path, and a pre-1980 mtime to take the clamping branch.
@@ -369,11 +368,9 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
     extract_tar_bz2(Cursor::new(bz2_data), &target_dir).unwrap();
 
     // The victim outside the destination must be completely untouched.
-    let after =
-        filetime::FileTime::from_last_modification_time(&std::fs::metadata(&victim).unwrap());
+    let after = mtime_secs(&std::fs::metadata(&victim).unwrap());
     assert_eq!(
-        after.unix_seconds(),
-        1_700_000_000,
+        after, 1_700_000_000,
         "mtime of a file outside the extraction directory was modified"
     );
 
@@ -385,9 +382,8 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
         inside.exists(),
         "entry should be extracted inside destination"
     );
-    let inside_mtime =
-        filetime::FileTime::from_last_modification_time(&std::fs::metadata(&inside).unwrap());
-    assert_eq!(inside_mtime.unix_seconds(), 315_532_800);
+    let inside_mtime = mtime_secs(&std::fs::metadata(&inside).unwrap());
+    assert_eq!(inside_mtime, 315_532_800);
 }
 
 /// Test that extracting a tar archive containing entries with mtime=1
@@ -726,11 +722,7 @@ fn file_under_symlink_pointing_outside_is_not_written_outside() {
 fn directory_entry_over_escaping_symlink_does_not_touch_outside_mtime() {
     let outside = fresh_dir("dir_over_symlink_outside");
     std::fs::create_dir_all(&outside).unwrap();
-    filetime::set_file_mtime(
-        &outside,
-        filetime::FileTime::from_unix_time(1_500_000_000, 0),
-    )
-    .unwrap();
+    set_mtime_secs(&outside, 1_500_000_000);
     let outside_abs = outside.canonicalize().unwrap();
     if outside_abs.to_string_lossy().len() >= 100 {
         eprintln!("skipping: target too long for a raw header");
@@ -744,12 +736,9 @@ fn directory_entry_over_escaping_symlink_does_not_touch_outside_mtime() {
     let dest = fresh_dir("dir_over_symlink");
     let result = extract_tar_bz2(Cursor::new(tar_bz2), &dest);
 
-    let mtime = filetime::FileTime::from_last_modification_time(
-        &std::fs::symlink_metadata(&outside).unwrap(),
-    );
+    let mtime = mtime_secs(&std::fs::symlink_metadata(&outside).unwrap());
     assert_eq!(
-        mtime.unix_seconds(),
-        1_500_000_000,
+        mtime, 1_500_000_000,
         "directory entry over a symlink changed the mtime outside the destination (result: {result:?})"
     );
 }
@@ -901,6 +890,23 @@ fn empty_files_directories_and_long_names() {
     );
     assert_eq!(std::fs::read(dest.join(&long_name)).unwrap(), b"long");
     assert_eq!(std::fs::read(dest.join("last.txt")).unwrap(), b"last");
+}
+
+/// On Windows, canonical paths past `MAX_PATH` keep the `\\?\` prefix. The
+/// second file makes the containment check canonicalize the existing long
+/// directory, which must still count as inside the destination.
+#[test]
+fn directories_longer_than_max_path() {
+    let deep_dir = vec!["d".repeat(50); 6].join("/");
+    let tar_bz2 = RawTar::default()
+        .long_file(&format!("{deep_dir}/a.txt"), b"a")
+        .long_file(&format!("{deep_dir}/sub/b.txt"), b"b")
+        .finish_bz2();
+    let dest = fresh_dir("longer_than_max_path");
+    extract_tar_bz2(Cursor::new(tar_bz2), &dest).unwrap();
+
+    let sub_file = dest.join(&deep_dir).join("sub/b.txt");
+    assert_eq!(std::fs::read(sub_file).unwrap(), b"b");
 }
 
 #[test]
@@ -1384,6 +1390,21 @@ enum Node {
     Symlink(PathBuf),
 }
 
+/// Modification time of `meta` in whole seconds since the Unix epoch.
+fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+    let since_epoch = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH);
+    since_epoch.unwrap().as_secs() as i64
+}
+
+#[cfg(unix)]
+fn set_mtime_secs(path: &Path, secs: u64) {
+    let mtime = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+    std::fs::set_times(path, std::fs::FileTimes::new().set_modified(mtime)).unwrap();
+}
+
 /// Every entry below `root` keyed by its relative path. Symlinks are not
 /// followed.
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Node> {
@@ -1399,7 +1420,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Node> {
         } else {
             Node::File {
                 sha256: sha256_hex(&std::fs::read(entry.path()).unwrap()),
-                mtime: filetime::FileTime::from_last_modification_time(&meta).unix_seconds(),
+                mtime: mtime_secs(&meta),
                 #[cfg(unix)]
                 mode: {
                     use std::os::unix::fs::PermissionsExt;

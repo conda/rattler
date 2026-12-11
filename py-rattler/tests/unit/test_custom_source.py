@@ -5,13 +5,14 @@ from typing import Any
 import pytest
 
 from rattler import (
+    BuildString,
     Channel,
     Gateway,
     PackageName,
     PackageRecord,
-    Platform,
     RepoDataRecord,
     RepoDataSource,
+    Subdir,
     solve,
 )
 
@@ -23,7 +24,7 @@ class MockRepoDataSource(RepoDataSource):
         """Initialize with a mapping of platform -> package_name -> records."""
         self._records = records_by_platform
 
-    async def fetch_package_records(self, platform: Platform, name: PackageName) -> list[RepoDataRecord]:
+    async def fetch_package_records(self, platform: Subdir, name: PackageName) -> list[RepoDataRecord]:
         """Fetch records for a specific package name and platform."""
         platform_str = str(platform)
         name_str = name.normalized
@@ -31,7 +32,7 @@ class MockRepoDataSource(RepoDataSource):
             return self._records[platform_str][name_str]
         return []
 
-    def package_names(self, platform: Platform) -> list[str]:
+    def package_names(self, platform: Subdir) -> list[str]:
         """Return all available package names for the given platform."""
         platform_str = str(platform)
         if platform_str in self._records:
@@ -44,7 +45,7 @@ def create_test_record(name: str, version: str, platform: str) -> RepoDataRecord
     pkg_record = PackageRecord(
         name=name,
         version=version,
-        build="test_0",
+        build=BuildString("test_0"),
         build_number=0,
         subdir=platform,
     )
@@ -201,7 +202,7 @@ def test_invalid_source_type() -> None:
 
         asyncio.run(
             gateway.query(
-                sources=[NotASource()],  # type: ignore[list-item]
+                sources=[NotASource()],  # ty: ignore[invalid-argument-type]
                 platforms=["linux-64"],
                 specs=["test"],
                 recursive=False,
@@ -254,13 +255,13 @@ async def test_custom_source_backed_by_sparse_repodata() -> None:
         def __init__(self, repodata_by_platform: dict[str, SparseRepoData]):
             self._repodata = repodata_by_platform
 
-        async def fetch_package_records(self, platform: Platform, name: PackageName) -> list[RepoDataRecord]:
+        async def fetch_package_records(self, platform: Subdir, name: PackageName) -> list[RepoDataRecord]:
             platform_str = str(platform)
             if platform_str in self._repodata:
                 return self._repodata[platform_str].load_records(name)
             return []
 
-        def package_names(self, platform: Platform) -> list[str]:
+        def package_names(self, platform: Subdir) -> list[str]:
             platform_str = str(platform)
             if platform_str in self._repodata:
                 return self._repodata[platform_str].package_names()

@@ -7,6 +7,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0](https://github.com/conda/rattler/compare/rattler_config-v0.15.0...rattler_config-v0.16.0) - 2026-12-10
+
+### Added
+
+- *(config)* configure package cache layers ([#3219](https://github.com/conda/rattler/pull/3219))
+
+## [0.15.0](https://github.com/conda/rattler/compare/rattler_config-v0.14.0...rattler_config-v0.15.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+## [0.14.0](https://github.com/conda/rattler/compare/rattler_config-v0.13.0...rattler_config-v0.14.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.13.0](https://github.com/conda/rattler/compare/rattler_config-v0.12.3...rattler_config-v0.13.0) - 2026-12-02
+
+### Added
+
+- *(rattler_config)* only read system config files owned by an administrator on Windows ([#3283](https://github.com/conda/rattler/pull/3283))
+
+### Fixed
+
+- *(conda_types)* [**breaking**] always resolve channel names under the full channel alias path ([#3284](https://github.com/conda/rattler/pull/3284))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.12.3](https://github.com/conda/rattler/compare/rattler_config-v0.12.2...rattler_config-v0.12.3) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.12.2](https://github.com/conda/rattler/compare/rattler_config-v0.12.1...rattler_config-v0.12.2) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.12.1](https://github.com/conda/rattler/compare/rattler_config-v0.12.0...rattler_config-v0.12.1) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_solve
+
+## [0.12.0](https://github.com/conda/rattler/compare/rattler_config-v0.11.0...rattler_config-v0.12.0) - 2026-11-02
+
+### Fixed
+
+- *(config)* reject exclude-newer url exemptions with other fields and keep layout when editing exclude-newer ([#3082](https://github.com/conda/rattler/pull/3082))
+
+### Other
+
+- *(config)* simplify the exclude-newer document edit ([#3085](https://github.com/conda/rattler/pull/3085))
+
+## [0.11.0](https://github.com/conda/rattler/compare/rattler_config-v0.10.0...rattler_config-v0.11.0) - 2026-10-30
+
+### Fixed
+
+- *(config)* validate exclude-newer and edit its keys by package name ([#3024](https://github.com/conda/rattler/pull/3024))
+
+## [0.10.0](https://github.com/conda/rattler/compare/rattler_config-v0.9.5...rattler_config-v0.10.0) - 2026-10-28
+
+### Added
+
+- *(config)* add exclude-newer to the shared configuration ([#3020](https://github.com/conda/rattler/pull/3020))
+
+## [0.9.5](https://github.com/conda/rattler/compare/rattler_config-v0.9.4...rattler_config-v0.9.5) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.9.4](https://github.com/conda/rattler/compare/rattler_config-v0.9.3...rattler_config-v0.9.4) - 2026-10-16
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.9.3](https://github.com/conda/rattler/compare/rattler_config-v0.9.2...rattler_config-v0.9.3) - 2026-10-13
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.9.2](https://github.com/conda/rattler/compare/rattler_config-v0.9.1...rattler_config-v0.9.2) - 2026-10-07
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
+## [0.9.1](https://github.com/conda/rattler/compare/rattler_config-v0.9.0...rattler_config-v0.9.1) - 2026-10-06
+
+### Added
+
+- *(js)* add Gateway.whoNeeds, clearRepodataCache, Config ([#2895](https://github.com/conda/rattler/pull/2895))
+
+## [0.9.0](https://github.com/conda/rattler/compare/rattler_config-v0.8.1...rattler_config-v0.9.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+- *(config)* configure virtual package detectors ([#2862](https://github.com/conda/rattler/pull/2862))
+
+## [0.8.1](https://github.com/conda/rattler/compare/rattler_config-v0.8.0...rattler_config-v0.8.1) - 2026-10-05
+
+### Added
+
+- emit consistent v3 repodata ([#2668](https://github.com/conda/rattler/pull/2668))
+
+## [0.8.0](https://github.com/conda/rattler/compare/rattler_config-v0.7.6...rattler_config-v0.8.0) - 2026-09-29
+
+### Other
+
+- *(s3)* [**breaking**] replace force_path_style with addressing_style ([#2843](https://github.com/conda/rattler/pull/2843))
+
 ## [0.7.6](https://github.com/conda/rattler/compare/rattler_config-v0.7.5...rattler_config-v0.7.6) - 2026-09-23
 
 ### Added

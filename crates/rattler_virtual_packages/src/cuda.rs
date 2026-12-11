@@ -1238,6 +1238,7 @@ fn parse_nvidia_smi_compute_capabilities(output: &str) -> Option<CudaArchInfo> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use rattler_boot_id::BootId;
 
     /// Times loading the NVML library only, as the first NVML use in this process.
     ///
@@ -1490,7 +1491,7 @@ mod test {
         now: u64,
     ) -> cache::CacheEnv {
         cache::CacheEnv {
-            boot_id: Some(cache::BootId::Uuid(boot.to_owned())),
+            boot_id: Some(BootId::Uuid(boot.to_owned())),
             driver_fingerprint: driver.map(|version| cache::DriverFingerprint::Module {
                 version: version.to_owned(),
             }),
@@ -1541,6 +1542,22 @@ mod test {
         assert_eq!(cached.info.version, info.version);
         assert_eq!(cached.info.arch_info, info.arch_info);
         assert_eq!(cached.sources, sources);
+
+        // The cache may be shared, so it must respect the umask like
+        // `File::create`.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &std::path::Path| {
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+            };
+            let reference = dir.path().join("reference");
+            std::fs::File::create(&reference).unwrap();
+            assert_eq!(
+                mode(&dir.path().join(cache::CACHE_FILE_NAME)),
+                mode(&reference)
+            );
+        }
 
         // Updating the cache should atomically replace the previous file.
         let updated_info = CudaInfo {
@@ -1679,28 +1696,6 @@ mod test {
         // The same boot session still reads.
         let same_boot = fake_env("boot-A", Some("driver-1"), None, 1_000);
         assert!(cache::read_with_env(&same_boot, dir.path()).is_some());
-    }
-
-    #[test]
-    fn test_boot_time_tolerance() {
-        // The extracted numeric comparison, testable on every platform.
-        assert!(cache::boot_times_within_tolerance(1_000, 1_000));
-        assert!(cache::boot_times_within_tolerance(1_000, 1_120));
-        assert!(cache::boot_times_within_tolerance(1_120, 1_000));
-        assert!(!cache::boot_times_within_tolerance(1_000, 1_121));
-
-        // Two derived boot times match within tolerance.
-        let a = cache::BootId::BootTime(1000);
-        let b = cache::BootId::BootTime(1050);
-        assert!(a.matches(&b));
-        let c = cache::BootId::BootTime(2000);
-        assert!(!a.matches(&c));
-
-        // Boot counters must match exactly, and a boot counter never matches a boot time.
-        let count = cache::BootId::BootCount(5);
-        assert!(count.matches(&cache::BootId::BootCount(5)));
-        assert!(!count.matches(&cache::BootId::BootCount(6)));
-        assert!(!count.matches(&a));
     }
 
     #[test]

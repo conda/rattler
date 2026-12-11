@@ -290,7 +290,7 @@ impl Version {
     /// ```
     /// # use rattler_conda_version::Version;
     /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.3a.4-alpha3+build").unwrap();
+    /// let version = Version::from_str("1.3a.4_alpha3+build").unwrap();
     /// let selected = version.with_segments(1..3).unwrap();
     ///
     /// assert_eq!(selected.to_string(), "3a.4+build");
@@ -529,10 +529,14 @@ fn segments_starts_with<
                         return false;
                     }
                 }
-                // Extra components in version segment. Only OK if this is the last
-                // prefix segment (checked on next outer iteration).
+                // Extra components in version segment. Zero components are OK (implicit zeros).
+                // E.g., "1.1c0.1" starts with "1.1c.1"
+                // Non-zero extra components are only OK if this is the last prefix segment.
                 // E.g., "1.0.1c" starts with "1.0.1"
-                EitherOrBoth::Left(_) => {
+                EitherOrBoth::Left(component) => {
+                    if component.is_zero() {
+                        continue;
+                    }
                     had_extra_left = true;
                     break;
                 }
@@ -630,16 +634,27 @@ impl Hash for Version {
             segments: I,
         ) {
             let default = Component::default();
+            // The versions `1.0` and `1` are considered equal because a version has an
+            // infinite number of default components in each segment. To get an
+            // equivalent hash we skip trailing default components and trailing
+            // default segments. Non-trailing default segments still hash a single
+            // default component so that e.g. `1.0.1` and `1.1.0` don't collide.
+            let mut pending_default_segments = 0;
             for segment in segments {
-                // The versions `1.0` and `1` are considered equal because a version has an
-                // infinite number of default components in each segment. The
-                // get an equivalent hash we skip trailing default components
-                // when computing the hash
-                segment
+                let mut components = segment
                     .components()
                     .rev()
                     .skip_while(|c| **c == default)
-                    .for_each(|c| c.hash(state));
+                    .peekable();
+                if components.peek().is_none() {
+                    pending_default_segments += 1;
+                    continue;
+                }
+                for _ in 0..pending_default_segments {
+                    default.hash(state);
+                }
+                pending_default_segments = 0;
+                components.for_each(|c| c.hash(state));
             }
         }
 
@@ -1211,10 +1226,7 @@ mod test {
                     assert!(
                         Some(Ordering::Less) == comparison,
                         "{} is not less than {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );
@@ -1224,10 +1236,7 @@ mod test {
                     assert!(
                         Some(Ordering::Equal) == comparison,
                         "{} is not equal to {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );
@@ -1541,12 +1550,27 @@ mod test {
                 .starts_with(&Version::from_str("1.1c.1").unwrap())
         );
 
-        // BUT zero components in prefix are treated as "no component" (implicit zeros)
-        // So "1.1c.1" starts with "1.1c0.1" because c0 == c (trailing zero)
+        // Zero components in prefix or version are treated as "no component" (implicit zeros)
+        // So "1.1c.1" starts with "1.1c0.1" and "1.1c0.1" starts with "1.1c.1" because c0 == c
         assert!(
             Version::from_str("1.1c.1")
                 .unwrap()
                 .starts_with(&Version::from_str("1.1c0.1").unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c0.1")
+                .unwrap()
+                .starts_with(&Version::from_str("1.1c.1").unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c00.1")
+                .unwrap()
+                .starts_with(&Version::from_str("1.1c.1").unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c0.1.2")
+                .unwrap()
+                .compatible_with(&Version::from_str("1.1c.1.1").unwrap())
         );
     }
 
@@ -1598,6 +1622,24 @@ mod test {
 
         let v2 = Version::from_str("1.2.3").unwrap();
         assert_ne!(get_hash(&v1), get_hash(&v2));
+
+        // https://github.com/conda/rattler/issues/2899
+        for (a, b, equal) in [
+            ("0.1", "1", false),
+            ("1.0.1", "1.1.0", false),
+            ("1.0.0", "1.0", true),
+            ("1.0.0", "1", true),
+            ("1.0a", "1.0a.0", true),
+        ] {
+            let a = Version::from_str(a).unwrap();
+            let b = Version::from_str(b).unwrap();
+            assert_eq!(a == b, equal, "{a} == {b}");
+            assert_eq!(
+                get_hash(&a) == get_hash(&b),
+                equal,
+                "hash({a}) == hash({b})"
+            );
+        }
     }
 
     #[test]
@@ -1637,14 +1679,14 @@ mod test {
         assert_eq!(Version::from_str("1.2.3").unwrap().to_string(), "1.2.3");
         assert_eq!(Version::from_str("1!1.2.3").unwrap().to_string(), "1!1.2.3");
         assert_eq!(
-            Version::from_str("1.2.3-alpha.2").unwrap().to_string(),
-            "1.2.3-alpha.2"
+            Version::from_str("1.2.3_alpha.2").unwrap().to_string(),
+            "1.2.3_alpha.2"
         );
         assert_eq!(
-            Version::from_str("1!1.2.3-alpha.2+3beta5rc")
+            Version::from_str("1!1.2.3_alpha.2+3beta5rc")
                 .unwrap()
                 .to_string(),
-            "1!1.2.3-alpha.2+3beta5rc"
+            "1!1.2.3_alpha.2+3beta5rc"
         );
     }
 

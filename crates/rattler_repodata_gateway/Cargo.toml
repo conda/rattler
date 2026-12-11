@@ -1,12 +1,11 @@
 [package]
 exclude = ["benches/**", "**/snapshots/**"]
 name = "rattler_repodata_gateway"
-version = "0.33.6"
+version = "0.39.1"
 edition.workspace = true
 authors = ["Bas Zalmstra <zalmstra.bas@gmail.com>"]
 description = "A crate to interact with Conda repodata"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -35,11 +34,10 @@ humansize = { workspace = true }
 humantime = { workspace = true }
 indicatif = { workspace = true, optional = true }
 itertools = { workspace = true, optional = true }
-json-patch = { workspace = true }
 self_cell = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
 pin-project-lite = { workspace = true }
-rattler_conda_types = { workspace = true, default-features = false, optional = true }
+rattler_conda_types = { workspace = true, default-features = false }
 rattler_digest = { workspace = true, default-features = false, features = ["tokio", "serde"] }
 rattler_networking = { workspace = true, default-features = false }
 reqwest = { workspace = true, features = ["stream", "http2"] }
@@ -47,13 +45,12 @@ reqwest-middleware = { workspace = true }
 rmp-serde = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-serde_with = { workspace = true }
 strum = { workspace = true }
 superslice = { workspace = true, optional = true }
 
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, features = ["codec", "io"] }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
@@ -113,7 +110,9 @@ url = { workspace = true }
 default = ['rustls']
 native-tls = ['reqwest/native-tls', 'rattler_networking/native-tls', 'rattler_cache/native-tls', 'rattler_redaction/native-tls']
 rustls = ['reqwest/rustls', 'rattler_networking/rustls', 'rattler_cache/rustls', 'rattler_redaction/rustls']
-sparse = ["rattler_conda_types", "memmap2", "self_cell", "superslice", "itertools", "serde_json/raw_value"]
+# No-op kept for backward compatibility, `rattler_conda_types` is always a dependency.
+rattler_conda_types = []
+sparse = ["memmap2", "self_cell", "superslice", "itertools", "serde_json/raw_value"]
 gateway = ["sparse", "http", "http-cache-semantics", "parking_lot", "async-trait", "rattler_package_streaming"]
 
 [package.metadata.docs.rs]

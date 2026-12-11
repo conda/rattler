@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from rattler import (
+    BuildString,
     FileMode,
     PackageRecord,
     PrefixPaths,
@@ -19,7 +20,7 @@ def test_load_prefix_record() -> None:
         Path(__file__).parent / ".." / ".." / ".." / "test-data" / "conda-meta" / "tk-8.6.12-h8ffe710_0.json"
     )
     assert r.arch == "x86_64"
-    assert r.build == "h8ffe710_0"
+    assert str(r.build) == "h8ffe710_0"
     assert r.build_number == 0
     assert r.channel == "https://conda.anaconda.org/conda-forge/win-64"
     assert len(r.constrains) == 0
@@ -69,13 +70,14 @@ def test_create_prefix_record() -> None:
     sha256 = "c505c9636f910d737b3a304ca2daff88fef1a92450d4dcd2f1a9d735eb1fa4d6"
 
     r.sha256 = bytes.fromhex(sha256)
+    assert r.sha256 is not None
     assert r.sha256.hex() == sha256
 
     package_record = PackageRecord(
         name="foobar",
         version="1.0",
         build_number=1,
-        build="foo_1",
+        build=BuildString("foo_1"),
         platform="win-64",
         subdir="win",
         arch="x86_64",
@@ -133,7 +135,7 @@ def test_repodata_record_setters_update_backend() -> None:
         name="foobar",
         version="1.0",
         build_number=1,
-        build="foo_1",
+        build=BuildString("foo_1"),
         platform="win-64",
         subdir="win",
         arch="x86_64",

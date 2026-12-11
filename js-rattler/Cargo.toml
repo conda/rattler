@@ -15,6 +15,8 @@ default = ["console_error_panic_hook"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
+serde_ignored = "0.1"
+serde_json = "1"
 
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -25,34 +27,23 @@ wasm-bindgen-futures = "0.4"
 # code size when deploying.
 console_error_panic_hook = { version = "0.1", optional = true }
 
-# `wee_alloc` is a tiny allocator for wasm that is only ~1K in code size
-# compared to the default allocator's ~10K. It is slower than the default
-# allocator, however.
-#
-# Unfortunately, `wee_alloc` requires nightly Rust when targeting wasm for now.
-wee_alloc = { version = "0.4", optional = true }
-
 thiserror = "2"
 
 hex = "0.4"
 rattler_conda_types = { path = "../crates/rattler_conda_types" }
+rattler_config = { path = "../crates/rattler_config", default-features = false }
 rattler_digest = { path = "../crates/rattler_digest" }
-rattler_repodata_gateway = { path = "../crates/rattler_repodata_gateway", features = ["gateway"] }
+rattler_repodata_gateway = { path = "../crates/rattler_repodata_gateway", features = ["gateway", "rattler_config"] }
 rattler_solve = { path = "../crates/rattler_solve", default-features = false, features = ["resolvo"] }
 
 url = "2"
 
-jiff = { version = "0.2", features = ["js"] }
+jiff = { version = "1.0", features = ["js"] }
 js-sys = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["default-tls"] }
 reqwest-middleware = { package = "astral-reqwest-middleware", version = "0.5", default-features = false }
 
-# We have transient dependencies on getrandom 0.2 and 0.3 which need WASM features enabled.
-[dependencies.getrandom_v02]
-package = "getrandom"
-version = "0.2"
-features = ["js"]
-
+# We have transient dependencies on getrandom 0.3 and 0.4 which need WASM features enabled.
 [dependencies.getrandom_v03]
 package = "getrandom"
 version = "0.3"
@@ -64,7 +55,7 @@ version = "0.4"
 features = ["wasm_js"]
 
 [dev-dependencies]
-wasm-bindgen-test = "=0.3.76"
+wasm-bindgen-test = "=0.3.80"
 
 [profile.release]
 ## Tell `rustc` to optimize for small code size.
