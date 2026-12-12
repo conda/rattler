@@ -219,6 +219,42 @@ impl AuthenticationStorage {
         Ok(None)
     }
 
+    /// Retrieve the authentication information for the given host, bypassing
+    /// the in-process cache and refreshing it from the backing store.
+    pub(crate) fn get_fresh(
+        &self,
+        host: &str,
+    ) -> Result<Option<Authentication>, AuthenticationStorageError> {
+        for backend in &self.backends {
+            match backend.get_fresh(host) {
+                Ok(Some(auth)) => {
+                    let mut cache = self.cache.lock().unwrap();
+                    cache.insert(host.to_string(), Some(auth.clone()));
+                    return Ok(Some(auth));
+                }
+                Ok(None) => {}
+                Err(_e) => {
+                    tracing::warn!("Error retrieving fresh credentials from backend: {}", _e);
+                }
+            }
+        }
+
+        let mut cache = self.cache.lock().unwrap();
+        cache.insert(host.to_string(), None);
+
+        Ok(None)
+    }
+
+    /// Return a filesystem path suitable for a cross-process lock file
+    /// serializing OAuth token refreshes, if any configured backend is
+    /// file-backed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn oauth_refresh_lock_path(&self) -> Option<std::path::PathBuf> {
+        self.backends
+            .iter()
+            .find_map(|backend| backend.oauth_refresh_lock_path())
+    }
+
     /// List authentication entries known to the configured backends.
     ///
     /// Entries are deduplicated by host using backend priority, matching the

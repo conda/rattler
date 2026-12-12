@@ -131,8 +131,34 @@ pub(crate) async fn maybe_refresh_oauth(
     let refresh_lock = storage.oauth_refresh_lock(matched_key);
     let _refresh_guard = refresh_lock.lock().await;
 
-    // Another request may have refreshed the token while we waited.
-    let auth = match storage.get(matched_key) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _file_lock_guard = if let Some(lock_path) = storage.oauth_refresh_lock_path() {
+        match tokio::task::spawn_blocking(move || -> std::io::Result<fslock::LockFile> {
+            if let Some(parent) = lock_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut lock = fslock::LockFile::open(&lock_path)?;
+            lock.lock()?;
+            Ok(lock)
+        })
+        .await
+        {
+            Ok(Ok(lock)) => Some(lock),
+            Ok(Err(e)) => {
+                tracing::warn!("Failed to acquire cross-process OAuth refresh lock: {e}");
+                None
+            }
+            Err(e) => {
+                tracing::warn!("Failed to join cross-process OAuth refresh lock task: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    // Another request or process may have refreshed the token while we waited.
+    let auth = match storage.get_fresh(matched_key) {
         Ok(Some(current_auth)) => {
             if !matches!(current_auth, Authentication::OAuth { .. })
                 || !needs_refresh(&current_auth)
@@ -846,5 +872,65 @@ mod tests {
             assert_eq!(backend.get(&key).unwrap(), Some(old));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_independent_storages_share_refreshed_file_token() {
+        use crate::authentication_storage::backends::file::FileStorage;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let endpoint = spawn_token_endpoint(move || {
+            let call = count.fetch_add(1, Ordering::SeqCst);
+            if call == 0 {
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "access_token": "at-1",
+                        "refresh_token": "rt-1",
+                        "expires_in": 3600,
+                        "token_type": "Bearer"
+                    })),
+                )
+            } else {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_grant" })),
+                )
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = dir.path().join("auth.json");
+        let (initial_auth, key) = grant_for(None, endpoint);
+
+        let seed_backend = FileStorage::from_path(auth_path.clone()).unwrap();
+        seed_backend.store(&key, &initial_auth).unwrap();
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let path = auth_path.clone();
+            let key = key.clone();
+            handles.push(tokio::spawn(async move {
+                let mut store = AuthenticationStorage::empty();
+                let backend = Arc::new(FileStorage::from_path(path).unwrap());
+                store.add_backend(backend);
+                // Populate the per-process cache before racing.
+                let cached = store.get(&key).unwrap().unwrap();
+                maybe_refresh_oauth(&store, cached, &key).await
+            }));
+        }
+
+        for handle in handles {
+            let outcome = handle.await.unwrap();
+            assert!(outcome.failure().is_none());
+            let refreshed = outcome.into_authentication().unwrap();
+            assert!(matches!(
+                refreshed,
+                Authentication::OAuth { access_token, .. } if access_token == "at-1"
+            ));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
