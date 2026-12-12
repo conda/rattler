@@ -4354,6 +4354,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "google-cloud-auth",
+ "fslock",
  "http",
  "http-auth",
  "itertools 0.15.0",
