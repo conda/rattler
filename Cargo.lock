@@ -5234,7 +5234,7 @@ dependencies = [
 
 [[package]]
 name = "rattler-bin"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -5533,7 +5533,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.14"
+version = "0.34.15"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5885,7 +5885,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_sandbox"
-version = "0.2.40"
+version = "0.2.41"
 dependencies = [
  "birdcage",
  "clap",
