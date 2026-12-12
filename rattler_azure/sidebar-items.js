@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["AzureUrlError"],"mod":["options"],"struct":["AzureChannelUrl","AzureHost","ContainerName"]};
+window.SIDEBAR_ITEMS = {"enum":["AzureLocation","AzureUrlError","KeySource","UnkeyedReason"],"fn":["locate"],"mod":["options"],"struct":["AccountName","AzureChannelUrl","AzureEndpointKey","AzureHost","ContainerName","KeyedLocation"]};
