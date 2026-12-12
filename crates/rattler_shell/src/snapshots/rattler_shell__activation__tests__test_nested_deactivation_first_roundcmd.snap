@@ -2,9 +2,12 @@
 source: crates/rattler_shell/src/activation.rs
 expression: script_contents
 ---
+@FOR /F "tokens=2 delims=:." %%A in ('chcp') do @for %%B in (%%A) do @set "_RATTLER_OLD_CHCP=%%B"
 @chcp 65001 > nul
 @SET "PATH=__PREFIX__/bin:%PATH%"
 @SET "CONDA_SHLVL=2"
 @SET "CONDA_PREFIX=__PREFIX__"
 @SET "CONDA_ENV_SHLVL_2_TEST_VAR1=first_value"
 @SET "TEST_VAR1=second_value"
+@if defined _RATTLER_OLD_CHCP (@if not "%_RATTLER_OLD_CHCP%"=="65001" @chcp %_RATTLER_OLD_CHCP% > nul)
+@set "_RATTLER_OLD_CHCP="

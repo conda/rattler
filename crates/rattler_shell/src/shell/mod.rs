@@ -43,6 +43,12 @@ pub trait Shell {
         Ok(())
     }
 
+    /// Write a command to the script that restores the previous encoding after
+    /// the script has finished running.
+    fn restore_utf8(&self, _f: &mut impl Write) -> ShellResult {
+        Ok(())
+    }
+
     /// Set an env var by `export`-ing it.
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult;
 
@@ -641,7 +647,19 @@ pub struct CmdExe;
 
 impl Shell for CmdExe {
     fn force_utf8(&self, f: &mut impl Write) -> ShellResult {
+        writeln!(
+            f,
+            "@FOR /F \"tokens=2 delims=:.\" %%A in ('chcp') do @for %%B in (%%A) do @set \"_RATTLER_OLD_CHCP=%%B\""
+        )?;
         Ok(writeln!(f, "@chcp 65001 > nul")?)
+    }
+
+    fn restore_utf8(&self, f: &mut impl Write) -> ShellResult {
+        writeln!(
+            f,
+            "@if defined _RATTLER_OLD_CHCP (@if not \"%_RATTLER_OLD_CHCP%\"==\"65001\" @chcp %_RATTLER_OLD_CHCP% > nul)"
+        )?;
+        Ok(writeln!(f, "@set \"_RATTLER_OLD_CHCP=\"")?)
     }
 
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
@@ -1329,6 +1347,10 @@ impl<T: Shell + 'static> ShellScript<T> {
         let mut final_contents = String::new();
         self.shell.force_utf8(&mut final_contents)?;
         final_contents.push_str(&self.contents);
+        if !final_contents.is_empty() && !final_contents.ends_with('\n') {
+            final_contents.push('\n');
+        }
+        self.shell.restore_utf8(&mut final_contents)?;
 
         if self.shell.line_ending() == "\n" {
             Ok(final_contents)
@@ -1667,5 +1689,71 @@ mod tests {
             parsed_env,
             HashMap::from([("VAR1", "value1"), ("VAR2", "value2")])
         );
+    }
+
+    #[test]
+    fn test_cmd_exe_saves_and_restores_code_page() {
+        let mut script = ShellScript::new(CmdExe, Subdir::Win64);
+        script.set_env_var("FOO", "bar").unwrap();
+        let contents = script.contents().unwrap();
+
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(
+            lines.first().copied(),
+            Some(
+                "@FOR /F \"tokens=2 delims=:.\" %%A in ('chcp') do @for %%B in (%%A) do @set \"_RATTLER_OLD_CHCP=%%B\""
+            )
+        );
+        assert_eq!(lines.get(1).copied(), Some("@chcp 65001 > nul"));
+        assert_eq!(
+            lines.get(lines.len() - 2).copied(),
+            Some(
+                "@if defined _RATTLER_OLD_CHCP (@if not \"%_RATTLER_OLD_CHCP%\"==\"65001\" @chcp %_RATTLER_OLD_CHCP% > nul)"
+            )
+        );
+        assert_eq!(lines.last().copied(), Some("@set \"_RATTLER_OLD_CHCP=\""));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn test_cmd_exe_executes_and_resets_code_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut script = ShellScript::new(CmdExe, Subdir::Win64);
+        script.set_env_var("FOO", "bar").unwrap();
+        let activate_bat = dir.path().join("activate.bat");
+        std::fs::write(&activate_bat, script.contents().unwrap()).unwrap();
+
+        for initial_cp in ["437", "65001"] {
+            let runner_bat = dir.path().join(format!("runner_{initial_cp}.bat"));
+            std::fs::write(
+                &runner_bat,
+                format!(
+                    "@echo off\r\n\
+                     chcp {initial_cp} > nul\r\n\
+                     call \"{}\"\r\n\
+                     chcp\r\n\
+                     if defined _RATTLER_OLD_CHCP (echo LEAKED) else (echo CLEAN)\r\n",
+                    activate_bat.display()
+                ),
+            )
+            .unwrap();
+
+            let output = Command::new("cmd.exe")
+                .arg("/D")
+                .arg("/C")
+                .arg(&runner_bat)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(initial_cp),
+                "expected code page {initial_cp} after script, got:\n{stdout}"
+            );
+            assert!(
+                stdout.contains("CLEAN"),
+                "_RATTLER_OLD_CHCP leaked into environment:\n{stdout}"
+            );
+        }
     }
 }
