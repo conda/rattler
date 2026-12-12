@@ -227,14 +227,14 @@ impl WindowsMenu {
                 command.push(format!("\"{}\"", script_path.to_string_lossy()));
 
                 if with_arg1 {
-                    command.push("%1".to_string());
+                    command.push("\"%1\"".to_string());
                 }
                 Ok(command)
             } else {
                 let script_path = self.path_for_script();
                 self.write_script(&script_path)?;
 
-                let arg1 = if with_arg1 { "%1 " } else { "" };
+                let arg1 = if with_arg1 { "\\\"%1\\\" " } else { "" };
                 let powershell = system32
                     .join("WindowsPowerShell")
                     .join("v1.0")
@@ -277,7 +277,7 @@ impl WindowsMenu {
             }
 
             if with_arg1 && !command.iter().any(|s| s.contains("%1")) {
-                command.push("%1".to_string());
+                command.push("\"%1\"".to_string());
             }
 
             Ok(command)
@@ -696,5 +696,53 @@ mod tests {
     fn test_rejects_traversing_menu_name() {
         let result = new_menu(r"..\escape", "Item");
         assert!(matches!(result, Err(MenuInstError::InvalidMenuName(_))));
+    }
+
+    #[test]
+    fn test_build_command_quotes_arg1() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let prefix = tmp_dir.path().join("prefix");
+        let placeholders =
+            BaseMenuItemPlaceholders::new(&prefix, &prefix, Subdir::current().unwrap());
+
+        let make_menu = |activate: bool, terminal: bool| {
+            let json = serde_json::json!({
+                "$schema": "https://schemas.conda.org/menuinst-1.json",
+                "menu_name": "TestMenu",
+                "menu_items": [{
+                    "name": "TestItem",
+                    "description": "Test",
+                    "command": ["app.exe"],
+                    "activate": activate,
+                    "terminal": terminal,
+                    "platforms": { "win": {} }
+                }]
+            });
+            let schema: MenuInstSchema = serde_json::from_value(json).unwrap();
+            let item = schema.menu_items.into_iter().next().unwrap();
+            let windows = item.platforms.win.unwrap();
+            WindowsMenu::new(
+                &schema.menu_name,
+                &prefix,
+                windows.specific,
+                item.command.merge(windows.base),
+                Directories::fake_folders(&tmp_dir.path().join("dirs")),
+                &placeholders,
+                MenuMode::User,
+            )
+            .unwrap()
+        };
+
+        // activate: true, terminal: true
+        let cmd = make_menu(true, true).build_command(true).unwrap();
+        assert_eq!(cmd.last().map(String::as_str), Some("\"%1\""));
+
+        // activate: true, terminal: false (PowerShell)
+        let cmd = make_menu(true, false).build_command(true).unwrap();
+        assert!(cmd.last().unwrap().contains("\\\"%1\\\""));
+
+        // activate: false
+        let cmd = make_menu(false, false).build_command(true).unwrap();
+        assert_eq!(cmd.last().map(String::as_str), Some("\"%1\""));
     }
 }
