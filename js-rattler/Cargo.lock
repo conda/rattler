@@ -2254,6 +2254,7 @@ dependencies = [
  "fs-err",
  "futures",
  "getrandom 0.4.4",
+ "fslock",
  "http",
  "http-auth",
  "itertools 0.15.0",

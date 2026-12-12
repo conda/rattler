@@ -71,6 +71,18 @@ pub trait StorageBackend: std::fmt::Debug {
     /// Retrieve the authentication information for the given host
     fn get(&self, host: &str) -> Result<Option<Authentication>, AuthenticationStorageError>;
 
+    /// Retrieve the authentication information for the given host, bypassing
+    /// any in-memory cache when supported by the backend.
+    fn get_fresh(&self, host: &str) -> Result<Option<Authentication>, AuthenticationStorageError> {
+        self.get(host)
+    }
+
+    /// Return a filesystem path suitable for a cross-process lock file
+    /// serializing OAuth token refreshes, if this backend is file-backed.
+    fn oauth_refresh_lock_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// List all authentication entries known to this backend.
     ///
     /// Some backends, such as platform keyrings, cannot enumerate arbitrary

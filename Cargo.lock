@@ -5679,6 +5679,7 @@ dependencies = [
  "getrandom 0.4.4",
  "google-cloud-auth",
  "hex",
+ "fslock",
  "http",
  "http-auth",
  "insta",
