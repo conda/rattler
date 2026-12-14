@@ -52,8 +52,8 @@ mod test {
             dependencies: Vec<String>,
         }
 
-        let data_with_map: Data = serde_yaml::from_str("dependencies:\n  foo: \">3.12\"").unwrap();
-        let data_with_vec: Data = serde_yaml::from_str("dependencies:\n- \"foo >3.12\"").unwrap();
+        let data_with_map: Data = yaml_serde::from_str("dependencies:\n  foo: \">3.12\"").unwrap();
+        let data_with_vec: Data = yaml_serde::from_str("dependencies:\n- \"foo >3.12\"").unwrap();
         assert_eq!(data_with_map, data_with_vec);
     }
 }

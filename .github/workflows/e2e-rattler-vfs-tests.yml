@@ -1,17 +1,14 @@
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - crates/rattler_vfs/**
-      - scripts/e2e/rattler-vfs-mount.nu
-      - test-data/rattler-vfs/**
-      - .github/workflows/e2e-rattler-vfs-tests.yml
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 name: E2E rattler-vfs Mount Tests
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: e2e-rattler-vfs-tests-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -37,7 +34,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           environments: rattler-vfs
 

@@ -617,8 +617,17 @@ where
             });
         }
 
-        new_config.loaded_from = std::mem::take(&mut self.loaded_from);
         new_config.common.channel_config = self.common.channel_config.clone();
+        // Refuse edits that leave the configuration invalid (e.g. an empty
+        // multichannel): loading it again would fail.
+        new_config
+            .validate()
+            .map_err(|e| ConfigEditError::InvalidValue {
+                key: key.to_string(),
+                source: Box::new(e),
+            })?;
+
+        new_config.loaded_from = std::mem::take(&mut self.loaded_from);
         *self = new_config;
         Ok(())
     }

@@ -233,7 +233,7 @@ impl PyPackageCache {
         cache_origin: bool,
         validation_mode: Option<PyValidationMode>,
     ) -> Self {
-        let val_mode = validation_mode.map(Into::into).unwrap_or_default();
+        let val_mode = validation_mode.map_or_default(Into::into);
         PackageCache::new_layered(paths, cache_origin, val_mode).into()
     }
 

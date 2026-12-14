@@ -606,10 +606,7 @@ impl<'a> CondaDependencyProvider<'a> {
                         // requested channel.
                         let message = format!(
                             "candidate not in requested channel: '{}'",
-                            spec_channel
-                                .name
-                                .clone()
-                                .unwrap_or(spec_channel.base_url.to_string())
+                            spec_channel.canonical_name()
                         );
                         candidates
                             .excluded
@@ -799,7 +796,8 @@ impl<'a> CondaDependencyProvider<'a> {
 /// Returns true if `record`, which was requested through `multi_channel`,
 /// comes from the channel that a match spec asked for. A channel named after
 /// one of the multichannels of the solve refers to every channel of that
-/// multichannel.
+/// multichannel. Only top-level specs use this; dependencies use
+/// [`dependency_channel_matches`].
 fn is_in_requested_channel(
     spec_channel: &Channel,
     record: &RepoDataRecord,
@@ -814,6 +812,58 @@ fn is_in_requested_channel(
         Some(requested) => multi_channel == Some(requested),
         None => record.channel.as_ref() == Some(&spec_channel.canonical_name()),
     }
+}
+
+/// Returns true if `record` satisfies the channel of a dependency spec.
+///
+/// The spec channel is resolved with the default channel alias, while records
+/// carry the channel they were fetched from. Match the record's canonical
+/// channel URL or the channel name at the end of that URL, which covers
+/// mirrors.
+///
+/// A record without a channel matches any channel. Caller-supplied records such
+/// as `additional_packages` may not carry their origin, and refusing them would
+/// force a reinstall; this is intentionally looser than
+/// [`is_in_requested_channel`].
+fn dependency_channel_matches(spec_channel: &Channel, record: &RepoDataRecord) -> bool {
+    record.channel.as_deref().is_none_or(|record_channel| {
+        record_channel == spec_channel.canonical_name().as_str()
+            || spec_channel
+                .name
+                .as_deref()
+                .is_some_and(|name| channel_url_ends_with_name(record_channel, name))
+    })
+}
+
+/// True when the URL path ends with `name` on a segment boundary, so
+/// `chan-low` matches `.../chan-low/` but not `.../other-chan-low/`.
+fn channel_url_ends_with_name(url: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('/');
+    let url = url.trim_end_matches('/');
+    !name.is_empty()
+        && (url == name
+            || url
+                .strip_suffix(name)
+                .is_some_and(|rest| rest.ends_with('/')))
+}
+
+/// Splits the sorted `versions` into runs that are consecutive in the sorted
+/// `all_versions`. A version missing from `all_versions` forms its own run.
+fn version_runs<'v>(
+    all_versions: &[&rattler_conda_types::Version],
+    versions: &[&'v rattler_conda_types::Version],
+) -> Vec<Vec<&'v rattler_conda_types::Version>> {
+    let mut runs: Vec<Vec<&rattler_conda_types::Version>> = Vec::new();
+    let mut previous_index = None;
+    for &version in versions {
+        let index = all_versions.binary_search(&version).ok();
+        match (runs.last_mut(), previous_index, index) {
+            (Some(run), Some(previous), Some(index)) if index == previous + 1 => run.push(version),
+            _ => runs.push(vec![version]),
+        }
+        previous_index = index;
+    }
+    runs
 }
 
 /// The reason why the solver was cancelled
@@ -864,26 +914,96 @@ impl Interner for CondaDependencyProvider<'_> {
             .dedup()
             .collect::<Vec<_>>();
 
+        // Collapse runs of consecutive versions into ranges, `2.1 | 2.2 | 2.3`
+        // into `>=2.1,<=2.3`. A run only spans versions that are all in the
+        // set, so the range never covers a candidate that is not meant.
+        let all_versions = self
+            .records
+            .get(&self.solvable_name(solvables[0]))
+            .into_iter()
+            .flat_map(|candidates| candidates.candidates.iter())
+            .filter_map(|&id| self.pool.resolve_solvable(id).record.version())
+            .sorted()
+            .dedup()
+            .collect::<Vec<_>>();
+        let segments = version_runs(&all_versions, &versions)
+            .into_iter()
+            .flat_map(|run| match run.as_slice() {
+                [first, _, .., last] => vec![format!(">={first},<={last}")],
+                run => run.iter().map(ToString::to_string).collect(),
+            })
+            .collect::<Vec<_>>();
+
         // Abbreviate long lists with an ellipsis so a package with many versions
         // does not flood the error message, similar to micromamba.
-        let versions = if versions.len() > HEAD + TAIL + 1 {
-            versions[..HEAD]
+        let versions = if segments.len() > HEAD + TAIL + 1 {
+            segments[..HEAD]
                 .iter()
-                .map(ToString::to_string)
-                .chain(std::iter::once("...".to_string()))
-                .chain(
-                    versions[versions.len() - TAIL..]
-                        .iter()
-                        .map(ToString::to_string),
-                )
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(segments[segments.len() - TAIL..].iter().map(String::as_str))
                 .join(" | ")
         } else {
-            versions.iter().map(ToString::to_string).join(" | ")
+            segments.join(" | ")
         };
 
         let name = self.display_solvable_name(solvables[0]);
         let result = format!("{name} {versions}");
         result.trim_end().to_string()
+    }
+
+    fn display_merged_solvables_detailed(&self, solvables: &[SolvableId]) -> impl Display + '_ {
+        // Used when two candidate groups would otherwise print the same, such
+        // as `mpi 1.0` built for mpich and for openmpi: add the build strings.
+        const HEAD: usize = 2;
+        const TAIL: usize = 1;
+
+        if solvables.is_empty() {
+            return String::new();
+        }
+
+        let records = solvables
+            .iter()
+            .filter_map(|&id| match self.pool.resolve_solvable(id).record {
+                SolverPackageRecord::Record(rec) => Some(&rec.package_record),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if records.len() != solvables.len() {
+            return self.display_merged_solvables(solvables).to_string();
+        }
+
+        let single_version = records.iter().map(|r| &r.version).all_equal();
+        let entries = records
+            .iter()
+            .map(|r| (r.version.version(), r.build.as_str()))
+            .sorted()
+            .dedup()
+            .map(|(version, build)| {
+                if single_version {
+                    build.to_string()
+                } else {
+                    format!("{version} {build}")
+                }
+            })
+            .collect::<Vec<_>>();
+        let entries = if entries.len() > HEAD + TAIL + 1 {
+            entries[..HEAD]
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once("..."))
+                .chain(entries[entries.len() - TAIL..].iter().map(String::as_str))
+                .join(" | ")
+        } else {
+            entries.join(" | ")
+        };
+
+        let name = self.display_solvable_name(solvables[0]);
+        if single_version {
+            format!("{name} {} {entries}", records[0].version)
+        } else {
+            format!("{name} {entries}")
+        }
     }
 
     fn display_name(&self, name: NameId) -> impl Display + '_ {
@@ -1209,13 +1329,12 @@ impl super::SolverImpl for Solver {
 
         let root_requirements = task.specs.into_iter().flat_map(|spec| {
             let condition_id = if let Some(condition) = spec.condition.as_ref() {
-                let mut cache = provider.parse_match_spec_cache.borrow_mut();
-                Some(parse_condition(condition, &provider.pool, &mut cache))
+                Some(parse_condition(condition, &provider.pool))
             } else {
                 None
             };
 
-            version_sets_for_match_spec(&provider.pool, spec)
+            version_sets_for_match_spec(&provider.pool, spec, false)
                 .into_iter()
                 .map(move |version_set_id| ConditionalRequirement {
                     requirement: version_set_id.into(),
@@ -1232,9 +1351,11 @@ impl super::SolverImpl for Solver {
             .constraints
             .iter()
             .map(|spec| {
-                let (PackageNameMatcher::Exact(name), spec) = spec.clone().into_nameless() else {
+                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
+                else {
                     unimplemented!("only exact package names are supported");
                 };
+                spec.channel = None;
                 let name_id = provider.pool.intern_package_name(NameType::from(&name));
                 provider.pool.intern_version_set(name_id, spec.into())
             })
@@ -1296,14 +1417,14 @@ fn parse_match_spec(
         ParseMatchSpecOptions::lenient().with_repodata_revision(RepodataRevision::V3),
     )?;
     let condition_id = if let Some(condition) = match_spec.condition.as_ref() {
-        let condition_id = parse_condition(condition, pool, parse_match_spec_cache);
+        let condition_id = parse_condition(condition, pool);
         Some(condition_id)
     } else {
         None
     };
 
     // Get the version sets for the match spec.
-    let version_set_ids = version_sets_for_match_spec(pool, match_spec);
+    let version_set_ids = version_sets_for_match_spec(pool, match_spec, true);
 
     // Store in the match spec cache
     parse_match_spec_cache.insert(
@@ -1317,10 +1438,15 @@ fn parse_match_spec(
 fn version_sets_for_match_spec(
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
     spec: MatchSpec,
+    filter_by_channel: bool,
 ) -> Vec<VersionSetId> {
-    let (PackageNameMatcher::Exact(name), spec) = spec.into_nameless() else {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.into_nameless() else {
         unimplemented!("only exact package names are supported");
     };
+
+    if !filter_by_channel {
+        spec.channel = None;
+    }
 
     // Add a dependency on each extra.
     let mut version_set_ids = vec![];
@@ -1376,16 +1502,17 @@ pub fn extra_version_set(
 fn parse_condition(
     condition: &MatchSpecCondition,
     pool: &Pool<SolverMatchSpec<'_>, NameType>,
-    parse_match_spec_cache: &mut MatchSpecParseCache,
 ) -> ConditionId {
     match condition {
         MatchSpecCondition::MatchSpec(match_spec) => {
-            // Parse the match spec and intern it
-            let (spec, condition) =
-                parse_match_spec(pool, &match_spec.to_string(), parse_match_spec_cache).unwrap();
-            if let Some(_condition) = condition {
-                panic!("conditions cannot be nested");
-            }
+            // Intern the spec itself rather than reparsing its rendering,
+            // which drops credentials from `url` and `channel` and would no
+            // longer match the records fetched with them.
+            assert!(
+                match_spec.condition.is_none(),
+                "conditions cannot be nested"
+            );
+            let spec = version_sets_for_match_spec(pool, (**match_spec).clone(), true);
             let conditions = spec.into_iter().map(resolvo::Condition::Requirement);
             // Intern the conditions
             let condition_ids = conditions
@@ -1412,8 +1539,8 @@ fn parse_condition(
             }
         }
         MatchSpecCondition::And(left, right) => {
-            let condition_id_lhs = parse_condition(left, pool, parse_match_spec_cache);
-            let condition_id_rhs = parse_condition(right, pool, parse_match_spec_cache);
+            let condition_id_lhs = parse_condition(left, pool);
+            let condition_id_rhs = parse_condition(right, pool);
             // Intern the AND condition
             let condition = resolvo::Condition::Binary(
                 resolvo::LogicalOperator::And,
@@ -1423,8 +1550,8 @@ fn parse_condition(
             pool.intern_condition(condition)
         }
         MatchSpecCondition::Or(left, right) => {
-            let condition_id_lhs = parse_condition(left, pool, parse_match_spec_cache);
-            let condition_id_rhs = parse_condition(right, pool, parse_match_spec_cache);
+            let condition_id_lhs = parse_condition(left, pool);
+            let condition_id_rhs = parse_condition(right, pool);
             // Intern the OR condition
             let condition = resolvo::Condition::Binary(
                 resolvo::LogicalOperator::Or,
@@ -1433,5 +1560,74 @@ fn parse_condition(
             );
             pool.intern_condition(condition)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use rattler_conda_types::Version;
+
+    use super::channel_url_ends_with_name;
+    use super::version_runs;
+
+    fn versions(versions: &[&str]) -> Vec<Version> {
+        versions
+            .iter()
+            .map(|v| Version::from_str(v).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn channel_url_ends_with_name_matches_on_segment_boundary() {
+        let matches = [
+            ("https://mirror.example.com/chan-low/", "chan-low"),
+            ("https://prefix.dev/t/<token>/chan-low", "chan-low"),
+            ("https://conda.anaconda.org/myorg/mychannel", "mychannel"),
+            ("file:///opt/channels/chan-low", "chan-low"),
+            ("chan-low", "chan-low"),
+            ("chan-low/", "chan-low"),
+        ];
+        for (url, name) in matches {
+            assert!(
+                channel_url_ends_with_name(url, name),
+                "{url} should match {name}"
+            );
+        }
+
+        let rejects = [
+            ("https://conda.anaconda.org/other-chan-low/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low2/", "chan-low"),
+            ("https://conda.anaconda.org/chan-low/", ""),
+        ];
+        for (url, name) in rejects {
+            assert!(
+                !channel_url_ends_with_name(url, name),
+                "{url} should not match {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_runs_stop_at_gaps() {
+        let all = versions(&["1.0", "1.1", "1.2", "2.0", "2.1", "3.0"]);
+        // 2.0 is a candidate that is not in the set, so it splits the run.
+        let set = versions(&["1.0", "1.1", "1.2", "2.1", "3.0", "4.0"]);
+        let all = all.iter().collect::<Vec<_>>();
+        let set = set.iter().collect::<Vec<_>>();
+        let runs = version_runs(&all, &set)
+            .into_iter()
+            .map(|run| run.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            runs,
+            vec![
+                vec!["1.0", "1.1", "1.2"],
+                vec!["2.1", "3.0"],
+                // Not a known candidate, so it is never merged into a range.
+                vec!["4.0"],
+            ]
+        );
     }
 }

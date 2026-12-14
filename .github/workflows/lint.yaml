@@ -2,14 +2,12 @@ name: lint
 on:
   push:
     branches: ["main"]
-  pull_request:
-    types:
-      - labeled
-      - synchronize
-      - opened
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: lint-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,7 +19,7 @@ jobs:
           lfs: false
           submodules: recursive
       - name: Set up pixi
-        uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           environments: lint
       - name: lint (if this step fails, please 'pixi run lint' locally and push the changes)

@@ -6,8 +6,8 @@ mod v3;
 use std::path::Path;
 
 use serde::de::Error;
-use serde_yaml::Value;
 use v3::parse_v3_or_lower;
+use yaml_serde::Value;
 
 use super::{LockFile, UrlOrPath};
 use crate::{file_format_version::FileFormatVersion, parse::deserialize::parse_from_document_v5};
@@ -19,7 +19,7 @@ pub enum ParseCondaLockError {
     IoError(#[from] std::io::Error),
 
     #[error(transparent)]
-    ParseError(#[from] serde_yaml::Error),
+    ParseError(#[from] yaml_serde::Error),
 
     #[error(
         "found newer lockfile format version {lock_file_version}, but only up to including version {max_supported_version} is supported"
@@ -85,20 +85,20 @@ pub(crate) fn from_str_with_base_directory(
     s: &str,
     base_dir: Option<&Path>,
 ) -> Result<LockFile, ParseCondaLockError> {
-    // First parse the document to a `serde_yaml::Value`.
-    let document: Value = serde_yaml::from_str(s).map_err(ParseCondaLockError::ParseError)?;
+    // First parse the document to a `yaml_serde::Value`.
+    let document: Value = yaml_serde::from_str(s).map_err(ParseCondaLockError::ParseError)?;
 
     // Read the version number from the document
     let version: FileFormatVersion = document
         .get("version")
         .ok_or_else(|| {
-            ParseCondaLockError::ParseError(serde_yaml::Error::custom(
+            ParseCondaLockError::ParseError(yaml_serde::Error::custom(
                 "missing `version` field in lock file",
             ))
         })
         .and_then(|v| {
             let v = v.as_u64().ok_or_else(|| {
-                ParseCondaLockError::ParseError(serde_yaml::Error::custom(
+                ParseCondaLockError::ParseError(yaml_serde::Error::custom(
                     "`version` field in lock file is not an integer",
                 ))
             })?;
@@ -159,9 +159,9 @@ mod test {
         .unwrap();
 
         let output_original =
-            serde_yaml::to_string(&lock_file_original).expect("could not deserialize");
+            yaml_serde::to_string(&lock_file_original).expect("could not deserialize");
         let output_shuffled =
-            serde_yaml::to_string(&lock_file_shuffled).expect("could not deserialize");
+            yaml_serde::to_string(&lock_file_shuffled).expect("could not deserialize");
 
         assert_eq!(output_original, output_shuffled);
     }

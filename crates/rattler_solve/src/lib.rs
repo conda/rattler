@@ -173,7 +173,7 @@ pub enum TimestampExclusionReason {
     #[error("the package has no timestamp")]
     MissingTimestamp,
     /// The selected timestamp is strictly later than the effective cutoff.
-    #[error("the package is uploaded after the cutoff date of {}", cutoff.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S"))]
+    #[error("the package is uploaded after the cutoff date of {}", cutoff.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S"))]
     NewerThanCutoff {
         /// The effective package/channel cutoff.
         cutoff: Timestamp,
@@ -808,9 +808,19 @@ impl<'a, T: IntoIterator<Item = &'a RepoDataRecord>, S: SolverRepoData<'a>> Into
 /// the members share a rank, while a tie with a channel outside the
 /// multichannel goes to the earlier tier.
 ///
-/// For backends that support channel-specific match specs, a spec whose
-/// channel name equals the name of the multichannel (e.g. `defaults::python`)
-/// accepts records from every member.
+/// For backends that support channel-specific match specs, a top-level spec
+/// whose channel name equals the multichannel name (e.g. `defaults::python`)
+/// accepts records from every member. Dependency specs and conditions keep
+/// their channel, matched by the record's canonical channel URL or the channel
+/// name at the end of that URL, and do not expand a multichannel. A record
+/// without a channel matches any channel because its origin cannot be verified.
+/// Virtual packages have no channel, so a channel qualifier on a dependency that
+/// names one does not constrain it.
+///
+/// The binding does not override [`ChannelPriority::Strict`]: strict priority
+/// excludes the named channel's records before dependency matching, so the
+/// solve is unsatisfiable. A top-level channel-specific spec keeps its named
+/// channel's records even when strict priority would exclude them.
 pub struct ChannelRepoData<'a, T> {
     /// The records of the channel subdirectory.
     pub records: T,

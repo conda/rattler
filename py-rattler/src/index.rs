@@ -51,8 +51,7 @@ pub fn py_index_fs<'py>(
         .into_owned();
     let resolved = config
         .as_ref()
-        .map(|config| config.inner.index_config.resolve(&target))
-        .unwrap_or_default();
+        .map_or_default(|config| config.inner.index_config.resolve(&target));
     let package_revision_assignment = match package_revision_assignment {
         Some(value) => parse_package_revision_assignment(&value)?,
         None => resolved.package_revision_assignment.unwrap_or_default(),
@@ -114,8 +113,7 @@ pub fn py_index_s3<'py>(
     let channel_url = Url::parse(&channel_url).map_err(PyRattlerError::from)?;
     let resolved = config
         .as_ref()
-        .map(|config| config.inner.index_config.resolve(channel_url.as_str()))
-        .unwrap_or_default();
+        .map_or_default(|config| config.inner.index_config.resolve(channel_url.as_str()));
     let package_revision_assignment = match package_revision_assignment {
         Some(value) => parse_package_revision_assignment(&value)?,
         None => resolved.package_revision_assignment.unwrap_or_default(),

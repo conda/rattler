@@ -1,0 +1,168 @@
+# Single entry point for pull request checks.
+#
+# Each area of the repository has its own reusable workflow. This workflow
+# detects which areas a pull request touches, calls only the matching
+# workflows, and reports one `status` check. Branch protection requires only
+# that check, so pull requests that skip unrelated workflows can still be
+# merged (and auto-merged) as soon as everything that ran has passed.
+#
+# To gate a new workflow on pull requests: give it a `workflow_call` trigger,
+# call it from a job below, and add that job to the `needs` of `status`.
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      python: ${{ steps.filter.outputs.python }}
+      js: ${{ steps.filter.outputs.js }}
+      docs: ${{ steps.filter.outputs.docs }}
+      e2e-s3: ${{ steps.filter.outputs.e2e-s3 }}
+      e2e-vfs: ${{ steps.filter.outputs.e2e-vfs }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - test-data/**
+              - crates/**
+              - Cargo.*
+              - .github/workflows/rust-compile.yml
+              - .github/workflows/ci.yml
+            python:
+              - test-data/**
+              - crates/**
+              - Cargo.*
+              - py-rattler/**
+              - .github/workflows/python-bindings.yml
+              - .github/workflows/ci.yml
+            js:
+              - test-data/**
+              - crates/**
+              - Cargo.*
+              - js-rattler/**
+              - .github/workflows/js-bindings.yml
+              - .github/workflows/ci.yml
+            docs:
+              - py-rattler/docs/**
+              - py-rattler/mkdocs.yml
+              - py-rattler/pixi.toml
+              - py-rattler/rattler/**
+              - .github/workflows/ci.yml
+            e2e-s3:
+              - crates/rattler-bin/**
+              - crates/rattler_index/**
+              - crates/rattler_upload/**
+              - crates/rattler_networking/**
+              - pixi.toml
+              - pixi.lock
+              - .github/workflows/e2e-s3-tests.yml
+              - .github/workflows/ci.yml
+            e2e-vfs:
+              - crates/rattler_vfs/**
+              - scripts/e2e/rattler-vfs-mount.nu
+              - test-data/rattler-vfs/**
+              - .github/workflows/e2e-rattler-vfs-tests.yml
+              - .github/workflows/ci.yml
+
+  lint:
+    name: Lint
+    uses: ./.github/workflows/lint.yaml
+
+  security:
+    name: Security
+    uses: ./.github/workflows/enforce-sha.yml
+
+  rust:
+    name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/rust-compile.yml
+    secrets: inherit
+
+  python:
+    name: Python bindings
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    uses: ./.github/workflows/python-bindings.yml
+    secrets: inherit
+
+  js:
+    name: JS bindings
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    uses: ./.github/workflows/js-bindings.yml
+
+  e2e-s3:
+    name: E2E S3
+    needs: changes
+    if: needs.changes.outputs.e2e-s3 == 'true'
+    uses: ./.github/workflows/e2e-s3-tests.yml
+    # The AWS job in this workflow only runs on `main`, but a called workflow
+    # cannot request more permissions than its caller grants.
+    permissions:
+      contents: read
+      id-token: write
+
+  e2e-vfs:
+    name: E2E rattler-vfs
+    needs: changes
+    if: needs.changes.outputs.e2e-vfs == 'true'
+    uses: ./.github/workflows/e2e-rattler-vfs-tests.yml
+
+  # Deployment lives in docs.yaml; pull requests only check that the
+  # py-rattler documentation builds.
+  docs:
+    name: Build py-rattler docs
+    needs: changes
+    if: github.repository == 'conda/rattler' && needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          manifest-path: py-rattler/pixi.toml
+          environments: docs
+
+      - name: Build py-rattler documentation
+        run: pixi run --manifest-path py-rattler/pixi.toml build-docs
+
+  # The only check branch protection requires. Jobs skipped because their area
+  # did not change count as passing; failed or cancelled jobs do not.
+  status:
+    name: status
+    if: always() && !cancelled()
+    needs: [changes, lint, security, rust, python, js, e2e-s3, e2e-vfs, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results of required jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

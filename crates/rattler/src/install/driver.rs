@@ -138,8 +138,7 @@ impl InstallDriverBuilder {
             clobber_registry: self
                 .clobber_registry
                 .map(Mutex::new)
-                .map(Arc::new)
-                .unwrap_or_default(),
+                .map_or_default(Arc::new),
             execute_link_scripts: self.execute_link_scripts,
             clobber_mode: self.clobber_mode,
         }

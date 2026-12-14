@@ -335,11 +335,11 @@ mod tests {
             let input = format!(
                 "conda: https://example.com/noarch/demo-1.0-py_0.conda\nbuild: {build:?}\n"
             );
-            let model: CondaPackageDataModel<'_> = serde_yaml::from_str(&input).unwrap();
+            let model: CondaPackageDataModel<'_> = yaml_serde::from_str(&input).unwrap();
             let binary = CondaBinaryData::try_from(model).unwrap();
             assert_eq!(binary.package_record.build, build);
-            let yaml = serde_yaml::to_string(&CondaPackageDataModel::from(&binary)).unwrap();
-            let model: CondaPackageDataModel<'_> = serde_yaml::from_str(&yaml).unwrap();
+            let yaml = yaml_serde::to_string(&CondaPackageDataModel::from(&binary)).unwrap();
+            let model: CondaPackageDataModel<'_> = yaml_serde::from_str(&yaml).unwrap();
             assert_eq!(
                 CondaBinaryData::try_from(model)
                     .unwrap()
@@ -359,13 +359,13 @@ mod tests {
         let input = format!(
             "conda: https://example.com/linux-64/demo-1.0-0.conda\nindexed_timestamp: {millis}\n"
         );
-        let model: CondaPackageDataModel<'_> = serde_yaml::from_str(&input).unwrap();
+        let model: CondaPackageDataModel<'_> = yaml_serde::from_str(&input).unwrap();
         let binary = CondaBinaryData::try_from(model).unwrap();
         let indexed = binary.package_record.indexed_timestamp.unwrap();
         assert_eq!(indexed.timestamp_millis(), millis);
         let model = CondaPackageDataModel::from(&binary);
-        let yaml = serde_yaml::to_string(&model).unwrap();
-        let decoded: CondaPackageDataModel<'_> = serde_yaml::from_str(&yaml).unwrap();
+        let yaml = yaml_serde::to_string(&model).unwrap();
+        let decoded: CondaPackageDataModel<'_> = yaml_serde::from_str(&yaml).unwrap();
         assert_eq!(
             CondaBinaryData::try_from(decoded)
                 .unwrap()

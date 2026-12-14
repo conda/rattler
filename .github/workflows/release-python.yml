@@ -105,7 +105,7 @@ jobs:
           path: py-rattler/dist
 
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -127,6 +127,9 @@ jobs:
           working-directory: py-rattler
           target: ${{ matrix.target }}
           manylinux: auto
+          # Docker on ubuntu-26.04 denies `socketcall`, so the i686 manylinux container
+          # can't resolve hosts: https://github.com/actions/runner-images/issues/14790
+          docker-options: --security-opt seccomp=unconfined
           args: --release --out dist --no-default-features --features rustls,pty
       - name: "Test wheel"
         if: ${{ startsWith(matrix.target, 'x86_64') }}
@@ -614,7 +617,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           manifest-path: py-rattler/pixi.toml
           environments: docs

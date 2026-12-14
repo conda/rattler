@@ -77,7 +77,9 @@ pub mod edit;
 pub mod locations;
 
 pub use config::{CommonConfig, Config, ConfigBase, LoadError, MergeError, NoExtension};
-pub use locations::{ConfigLayer, ConfigLocation};
+pub use locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath, UntrustedReason,
+};
 
 #[cfg(test)]
 mod tests {
@@ -500,7 +502,7 @@ mod tests {
 
     #[test]
     fn test_load_from_locations_layers_shared_and_tool_files() {
-        use crate::locations::{ConfigLayer, ConfigLocation};
+        use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath};
 
         let temp_dir = TempDir::new().unwrap();
         let shared_path = temp_dir.path().join("shared.toml");
@@ -524,11 +526,11 @@ mod tests {
 
         let config = TestConfig::load_from_locations([
             ConfigLocation {
-                path: shared_path.clone(),
+                path: ConfigPath::User(shared_path.clone()),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: tool_path.clone(),
+                path: ConfigPath::User(tool_path.clone()),
                 layer: ConfigLayer::Tool,
             },
         ])
@@ -630,6 +632,121 @@ mod tests {
 
         let conda_forge_mirrors = &config.mirrors[&Url::parse("https://conda-forge.org").unwrap()];
         assert_eq!(conda_forge_mirrors.len(), 2);
+    }
+
+    #[test]
+    fn test_multichannels() {
+        let toml = r#"
+            default-channels = ["conda-forge", "defaults"]
+
+            [multichannels]
+            defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+        "#;
+        let (config, unused) = TestConfig::from_toml_str(toml).unwrap();
+        assert!(unused.is_empty());
+        config.validate().unwrap();
+        assert_eq!(config.multichannels["defaults"].len(), 2);
+
+        let resolved: Vec<_> = config
+            .default_channels
+            .clone()
+            .unwrap()
+            .into_iter()
+            .map(|channel| config.resolve_channel(channel).unwrap())
+            .collect();
+        assert_eq!(resolved[0].multi_channel_name(), None);
+        assert_eq!(resolved[1].multi_channel_name(), Some("defaults"));
+        assert_eq!(
+            resolved[1].channels()[1].base_url.as_str(),
+            "https://repo.anaconda.com/pkgs/r/"
+        );
+
+        // Serializing keeps the table.
+        let (roundtrip, _) = TestConfig::from_toml_str(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(roundtrip.multichannels, config.multichannels);
+    }
+
+    #[test]
+    fn test_multichannels_merge_replaces_per_name() {
+        let (base, _) = TestConfig::from_toml_str(
+            r#"
+            [multichannels]
+            defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+            corp = ["https://corp.example.com/main"]
+            "#,
+        )
+        .unwrap();
+        let (other, _) = TestConfig::from_toml_str(
+            r#"
+            [multichannels]
+            defaults = ["https://mirror.example.com/pkgs/main"]
+            "#,
+        )
+        .unwrap();
+        let merged = base.merge_config(&other).unwrap();
+        assert_eq!(
+            merged.multichannels["defaults"],
+            vec!["https://mirror.example.com/pkgs/main".parse().unwrap()]
+        );
+        assert_eq!(merged.multichannels["corp"].len(), 1);
+    }
+
+    #[test]
+    fn test_multichannels_validation() {
+        for toml in [
+            "[multichannels]\nempty = []",
+            "[multichannels]\ndefaults = [\"conda-forge\", \"conda-forge\"]",
+            "[multichannels]\ncorp = [\"defaults\"]\ndefaults = [\"conda-forge\"]",
+            "[multichannels]\n\"a/b\" = [\"conda-forge\"]",
+            "[multichannels]\ndefaults = [\"conda-forge\", \"\"]",
+            "[multichannels]\ndefaults = [\"conda-forge[linux-64]\"]",
+            // The same channel written differently.
+            "[multichannels]\ndefaults = [\"conda-forge\", \"https://conda.anaconda.org/conda-forge\"]",
+        ] {
+            let (config, _) = TestConfig::from_toml_str(toml).unwrap();
+            assert!(
+                matches!(
+                    config.validate(),
+                    Err(ValidationError::InvalidValue(ref key, _)) if key.starts_with("multichannels.")
+                ),
+                "{toml}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_edit_multichannels() {
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "multichannels.defaults",
+                Some(
+                    r#"["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]"#
+                        .to_string(),
+                ),
+            )
+            .unwrap();
+        assert_eq!(config.multichannels["defaults"].len(), 2);
+
+        config.set("multichannels.defaults", None).unwrap();
+        assert!(config.multichannels.is_empty());
+
+        // Invalid definitions are refused and leave the configuration as is.
+        for (key, value) in [
+            ("multichannels.empty", "[]"),
+            ("multichannels.self", r#"["self"]"#),
+            ("multichannels.dup", r#"["conda-forge", "conda-forge"]"#),
+            ("multichannels.\"a/b\"", r#"["conda-forge"]"#),
+        ] {
+            assert!(
+                matches!(
+                    config.set(key, Some(value.to_string())),
+                    Err(crate::edit::ConfigEditError::InvalidValue { .. })
+                ),
+                "{key} = {value}"
+            );
+            assert!(config.multichannels.is_empty(), "{key} = {value}");
+        }
     }
 
     #[test]
@@ -1291,6 +1408,7 @@ mod tests {
         assert!(keys.contains(&"tls-no-verify".to_string()));
         assert!(keys.contains(&"tls-root-certs".to_string()));
         assert!(keys.contains(&"mirrors".to_string()));
+        assert!(keys.contains(&"multichannels".to_string()));
     }
 
     #[test]
@@ -1404,7 +1522,7 @@ mod tests {
             PathBuf::from("/path/to/your/channels")
         );
         assert_ne!(
-            config.channel_config.channel_alias,
+            *config.channel_config.channel_alias,
             Url::parse("https://friendly.conda.server").unwrap()
         );
     }
