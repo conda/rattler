@@ -525,6 +525,20 @@ mod tests {
         assert_eq!(spec.matches(version), starts_with);
     }
 
+    #[rstest]
+    #[case(">=3.7b,<3.7c", "3.7b_", true)]
+    #[case(">=3.7b,<3.7c", "3.7c_", false)]
+    #[case("3.7b.*", "3.7b_", true)]
+    #[case("3.7b0.*", "3.7b_", false)]
+    #[case("3.7b_.*", "3.7b", false)]
+    #[case("~=3.7.0b", "3.7.0b_", true)]
+    #[case("1.0dev.*", "1.0dev_", false)]
+    fn issue_3196(#[case] spec: &str, #[case] version: &str, #[case] matches: bool) {
+        let spec = VersionSpec::from_str(spec, ParseStrictness::Strict).unwrap();
+        let version = &Version::from_str(version).unwrap();
+        assert_eq!(spec.matches(version), matches);
+    }
+
     #[test]
     fn issue_225() {
         let spec = VersionSpec::from_str("~=2.4", ParseStrictness::Strict).unwrap();

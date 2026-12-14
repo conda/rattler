@@ -18,6 +18,12 @@ expression: index_map
             local: [],
         },
     ),
+    "1!2.15.1alpha_": Version(
+        Version {
+            version: [[1], [2], [15], [1, 'alpha_']],
+            local: [],
+        },
+    ),
     "1+": Error(
         "expected a version component e.g. `2` or `rc`",
     ),
@@ -60,6 +66,24 @@ expression: index_map
     "1.0.1post.za": Version(
         Version {
             version: [[0], [1], [0], [1, inf], [0, 'za']],
+            local: [],
+        },
+    ),
+    "1.0a_": Version(
+        Version {
+            version: [[0], [1], [0, 'a_']],
+            local: [],
+        },
+    ),
+    "1.0dev_": Version(
+        Version {
+            version: [[0], [1], [0, 'dev_']],
+            local: [],
+        },
+    ),
+    "1.0post_": Version(
+        Version {
+            version: [[0], [1], [0, 'post_']],
             local: [],
         },
     ),
