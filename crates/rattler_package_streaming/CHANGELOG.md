@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.2...rattler_package_streaming-v0.30.0) - 2026-12-14
+
+### Fixed
+
+- *(package-streaming)* strictly validate .conda ZIP members and inner sections ([#3298](https://github.com/conda/rattler/pull/3298))
+
 ## [0.29.2](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.1...rattler_package_streaming-v0.29.2) - 2026-12-10
 
 ### Other

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.4...rattler_menuinst-v0.5.5) - 2026-12-14
+
+### Fixed
+
+- *(menuinst)* quote %1 argument in Windows registry commands ([#3325](https://github.com/conda/rattler/pull/3325)) ([#3351](https://github.com/conda/rattler/pull/3351))
+
 ## [0.5.4](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.3...rattler_menuinst-v0.5.4) - 2026-12-10
 
 ### Other

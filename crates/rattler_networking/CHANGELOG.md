@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.14](https://github.com/conda/rattler/compare/rattler_networking-v0.34.13...rattler_networking-v0.34.14) - 2026-12-14
+
+### Fixed
+
+- *(networking)* read each host's credentials once for concurrent lookups ([#3361](https://github.com/conda/rattler/pull/3361))
+- *(networking)* detect Cloudflare R2 endpoint URLs for force_path_style ([#3345](https://github.com/conda/rattler/pull/3345))
+
 ## [0.34.13](https://github.com/conda/rattler/compare/rattler_networking-v0.34.12...rattler_networking-v0.34.13) - 2026-12-10
 
 ### Fixed

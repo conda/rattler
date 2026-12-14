@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.15](https://github.com/conda/rattler/compare/rattler_index-v0.34.14...rattler_index-v0.34.15) - 2026-12-14
+
+### Fixed
+
+- *(index)* reindex packages that were replaced under the same name ([#2963](https://github.com/conda/rattler/pull/2963))
+
 ## [0.34.14](https://github.com/conda/rattler/compare/rattler_index-v0.34.13...rattler_index-v0.34.14) - 2026-12-10
 
 ### Other
