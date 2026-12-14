@@ -206,3 +206,16 @@ jobs:
         run: |
           export PATH="$PWD/target/${{ matrix.target }}/debug:$PATH"
           pixi exec -s 'nushell>=0.117,<0.118' -s 'fish>=4,<5' -s 'zsh>=5.9,<6' -- nu scripts/e2e/rattler-shell-activation.nu
+
+      # The activation tests for shells the runners lack are ignored by
+      # default; run them here with those shells installed.
+      - name: Run activation tests in real shells
+        if: ${{ !matrix.skip-tests && runner.os != 'Windows' }}
+        timeout-minutes: 10
+        run: >
+          pixi exec -s 'nushell>=0.117,<0.118' -s 'fish>=4,<5' -s 'zsh>=5.9,<6' -s 'xonsh>=0.23,<0.24' --
+          cargo nextest run
+          -p rattler_shell
+          --target ${{ matrix.target }}
+          --run-ignored only
+          -E 'test(test_run_nested_deactivation_)'
