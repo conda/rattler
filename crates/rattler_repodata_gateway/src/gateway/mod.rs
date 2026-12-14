@@ -2737,6 +2737,55 @@ mod test {
         );
     }
 
+    /// When several pattern specs match the same package name, a record that
+    /// satisfies any one of them must be returned, not only records that
+    /// satisfy the first matching pattern.
+    #[tokio::test]
+    async fn test_multiple_patterns_matching_same_name() {
+        use rattler_conda_types::ParseStrictnessWithNameMatcher;
+
+        let gateway = Gateway::new();
+
+        let mut source = MockRepoDataSource::new();
+        for version in ["2.7.18", "3.8.20", "3.10.14"] {
+            source.add_record(
+                Subdir::Linux64,
+                make_test_record("python", version, "linux-64"),
+            );
+        }
+        let source: Arc<dyn super::RepoDataSource> = Arc::new(source);
+
+        let specs = ["py* >=3.9", "python* <3", "pyth* 3.8.*"].map(|spec| {
+            MatchSpec::from_str(
+                spec,
+                ParseStrictnessWithNameMatcher {
+                    parse_strictness: Strict,
+                    exact_names_only: false,
+                },
+            )
+            .unwrap()
+        });
+
+        let records = gateway
+            .query(
+                vec![super::Source::Custom(source)],
+                vec![Subdir::Linux64],
+                specs,
+            )
+            .recursive(false)
+            .await
+            .unwrap();
+
+        let mut versions: Vec<_> = records
+            .iter()
+            .flat_map(RepoData::iter)
+            .map(|record| record.package_record.version.to_string())
+            .collect();
+        versions.sort();
+
+        assert_eq!(versions, ["2.7.18", "3.10.14", "3.8.20"]);
+    }
+
     /// Mock source that records every name it has been asked to fetch.
     struct RecordingSource {
         inner: MockRepoDataSource,

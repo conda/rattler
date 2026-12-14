@@ -522,12 +522,28 @@ fn segments_starts_with<
             }
         };
         had_extra_left = false;
-        for values in left.components().zip_longest(right.components()) {
+        for (position, values) in left
+            .components()
+            .zip_longest(right.components())
+            .with_position()
+        {
             match values {
                 EitherOrBoth::Both(a, b) => {
-                    if a != b {
-                        return false;
+                    if a == b {
+                        continue;
                     }
+                    // A trailing underscore is part of the preceding identifier, so `1.0a_`
+                    // holds `a_`. Like the extra `_` of `1.0.1_` after `1.0.1`, it counts as an
+                    // extra component after the prefix's last identifier: "1.0a_" starts with
+                    // "1.0a".
+                    if let (Component::Iden(a), Component::Iden(b)) = (a, b)
+                        && a.strip_suffix('_') == Some(&**b)
+                        && position.is_last()
+                    {
+                        had_extra_left = true;
+                        break;
+                    }
+                    return false;
                 }
                 // Extra components in version segment. Zero components are OK (implicit zeros).
                 // E.g., "1.1c0.1" starts with "1.1c.1"
@@ -1253,9 +1269,12 @@ mod test {
             "1.0.1dev",
             "1.0.1_", // <- this
             "1.0.1a",
+            "1.0.1a_",
             "1.0.1b",
             "1.0.1c",
             "1.0.1d",
+            "1.0.1dev_",
+            "1.0.1post_",
             "1.0.1r",
             "1.0.1rc",
             "1.0.1rc1",

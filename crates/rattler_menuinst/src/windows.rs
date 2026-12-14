@@ -105,6 +105,30 @@ impl Directories {
     }
 }
 
+/// How a menu item starts.
+enum Launcher {
+    /// Runs the activation script in a console window that stays open.
+    Terminal { script: PathBuf },
+    /// Runs the activation script without a visible window.
+    Hidden { script: PathBuf },
+    /// Runs the item's command, without activating the prefix.
+    Direct { command: Vec<String> },
+}
+
+fn system32() -> PathBuf {
+    let system_root = std::env::var("SystemRoot").unwrap_or("C:\\Windows".to_string());
+    Path::new(&system_root).join("system32")
+}
+
+fn powershell_exe() -> String {
+    system32()
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
+        .to_string_lossy()
+        .into_owned()
+}
+
 pub struct WindowsMenu {
     menu_name: String,
     prefix: PathBuf,
@@ -208,80 +232,101 @@ impl WindowsMenu {
         self.prefix.join("Menu").join(format!("{}.bat", &self.name))
     }
 
-    fn build_command(&self, with_arg1: bool) -> Result<Vec<String>, MenuInstError> {
-        if self.command.activate.unwrap_or(false) {
-            let script_path = self.path_for_script();
-            self.write_script(&script_path)?;
-
-            let system_root = std::env::var("SystemRoot").unwrap_or("C:\\Windows".to_string());
-            let system32 = Path::new(&system_root).join("system32");
-            let cmd_exe = system32.join("cmd.exe").to_string_lossy().to_string();
-
-            if self.command.terminal.unwrap_or(false) {
-                let mut command = [&cmd_exe, "/D", "/K"]
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect::<Vec<String>>();
-
-                // add script path with quotes
-                command.push(format!("\"{}\"", script_path.to_string_lossy()));
-
-                if with_arg1 {
-                    command.push("%1".to_string());
-                }
-                Ok(command)
-            } else {
-                let script_path = self.path_for_script();
-                self.write_script(&script_path)?;
-
-                let arg1 = if with_arg1 { "%1 " } else { "" };
-                let powershell = system32
-                    .join("WindowsPowerShell")
-                    .join("v1.0")
-                    .join("powershell.exe")
-                    .to_string_lossy()
-                    .to_string();
-
-                let mut command = [
-                    &cmd_exe,
-                    "/D",
-                    "/C",
-                    "START",
-                    "/MIN",
-                    "\"\"",
-                    &powershell,
-                    "-WindowStyle",
-                    "hidden",
-                ]
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<String>>();
-
-                command.push(format!(
-                    "\"start '{}' {}-WindowStyle hidden\"",
-                    script_path.to_string_lossy(),
-                    arg1
-                ));
-
-                Ok(command)
-            }
-        } else {
-            // activate: false
+    /// Decides how the menu item starts, and writes the activation script when
+    /// the item activates its prefix.
+    fn launcher(&self) -> Result<Launcher, MenuInstError> {
+        if !self.command.activate.unwrap_or(false) {
             // Run the command directly. Note: if the target exe is a console-subsystem
             // application, Windows will show a console window. Properly suppressing it
             // would require a GUI-subsystem proxy binary (similar to conda's cwp.py
             // launched via pythonw.exe).
-            let mut command = Vec::new();
-            for elem in self.command.command.iter() {
-                command.push(elem.resolve(&self.placeholders));
-            }
-
-            if with_arg1 && !command.iter().any(|s| s.contains("%1")) {
-                command.push("%1".to_string());
-            }
-
-            Ok(command)
+            let command = self
+                .command
+                .command
+                .iter()
+                .map(|elem| elem.resolve(&self.placeholders))
+                .collect();
+            return Ok(Launcher::Direct { command });
         }
+
+        let script = self.path_for_script();
+        self.write_script(&script)?;
+        if self.command.terminal.unwrap_or(false) {
+            Ok(Launcher::Terminal { script })
+        } else {
+            Ok(Launcher::Hidden { script })
+        }
+    }
+
+    /// The program followed by its arguments, which start the menu item from a
+    /// shortcut or a Windows Terminal profile.
+    fn launch_command(&self) -> Result<Vec<String>, MenuInstError> {
+        let cmd_exe = system32().join("cmd.exe").to_string_lossy().into_owned();
+        let command = match self.launcher()? {
+            Launcher::Terminal { script } => vec![
+                cmd_exe,
+                "/D".to_string(),
+                "/K".to_string(),
+                format!("\"{}\"", script.to_string_lossy()),
+            ],
+            Launcher::Hidden { script } => [
+                cmd_exe.as_str(),
+                "/D",
+                "/C",
+                "START",
+                "/MIN",
+                "\"\"",
+                &powershell_exe(),
+                "-WindowStyle",
+                "hidden",
+                &format!(
+                    "\"start '{}' -WindowStyle hidden\"",
+                    script.to_string_lossy()
+                ),
+            ]
+            .map(ToString::to_string)
+            .to_vec(),
+            Launcher::Direct { command } => command,
+        };
+        Ok(command)
+    }
+
+    /// The command line that file associations and URL protocols run. Windows
+    /// replaces its `%1` with the opened file or URL, which reaches the menu
+    /// item's command as one argument.
+    fn registry_command(&self) -> Result<String, MenuInstError> {
+        let cmd_exe = system32().join("cmd.exe");
+        let cmd_exe = cmd_exe.to_string_lossy();
+        let command = match self.launcher()? {
+            Launcher::Terminal { script } => {
+                // When the text after `/K` starts with a quote and holds more than two
+                // quotes, cmd strips the first and the last one. The outer pair is
+                // there for cmd to strip, so the script path and `%1` keep their quotes.
+                format!(
+                    "{cmd_exe} /D /K \"\"{}\" \"%1\"\"",
+                    script.to_string_lossy()
+                )
+            }
+            Launcher::Hidden { script } => {
+                // Inside the PowerShell command string, `%1` would be parsed as PowerShell
+                // code, so a `'` or `$` in the path changes it, and `Start-Process` drops
+                // the quotes of a quoted string. Instead cmd stores the quoted argument in
+                // a variable, which PowerShell passes on unchanged, quotes included. No
+                // space before `&&`, which would otherwise end up in the value.
+                format!(
+                    "{cmd_exe} /D /C set MENUINST_ARG1=\"%1\"&& START /MIN \"\" {} -WindowStyle hidden \"start '{}' $env:MENUINST_ARG1 -WindowStyle hidden\"",
+                    powershell_exe(),
+                    script.to_string_lossy()
+                )
+            }
+            Launcher::Direct { mut command } => {
+                if !command.iter().any(|s| s.contains("%1")) {
+                    command.push("%1".to_string());
+                }
+                lex::quote_command_line(&command)
+            }
+        };
+        Ok(command)
     }
 
     fn precreate(&self) -> Result<(), MenuInstError> {
@@ -427,7 +472,7 @@ impl WindowsMenu {
         };
 
         let icon = self.icon();
-        let command = self.build_command(true)?.join(" ");
+        let command = self.registry_command()?;
         let name = &self.name;
         let app_user_model_id = self.app_id();
 
@@ -470,7 +515,7 @@ impl WindowsMenu {
             _ => return Ok(false),
         };
 
-        let command = self.build_command(true)?.join(" ");
+        let command = self.registry_command()?;
         let icon = self.icon();
         let name = &self.name;
         let app_user_model_id = format!("{name}.Protocol");
@@ -505,10 +550,14 @@ impl WindowsMenu {
 
         let terminal_profile = terminal_profile.resolve(&self.placeholders);
 
+        // Windows Terminal passes `%1` on as is, so the item would receive it literally.
+        let mut command = self.launch_command()?;
+        command.retain(|arg| !lex::is_positional(arg));
+
         let profile = TerminalProfile {
             name: terminal_profile,
             icon: self.icon(),
-            commandline: self.build_command(true)?.join(" "),
+            commandline: lex::quote_command_line(&command),
             starting_directory: self
                 .command
                 .working_dir
@@ -528,7 +577,7 @@ impl WindowsMenu {
     }
 
     pub fn install(&self, tracker: &mut WindowsTracker) -> Result<(), MenuInstError> {
-        let args = self.build_command(false)?;
+        let args = self.launch_command()?;
         self.precreate()?;
         self.create_shortcut(&args, tracker)?;
         self.register_file_extensions(tracker)?;
@@ -643,7 +692,19 @@ pub(crate) fn remove_menu_item(tracker: &WindowsTracker) -> Result<(), MenuInstE
 
 #[cfg(test)]
 mod tests {
-    use rattler_conda_types::{Subdir, menuinst::MenuMode};
+    use std::{
+        fs,
+        os::windows::process::CommandExt,
+        path::PathBuf,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use rattler_conda_types::{
+        Subdir,
+        menuinst::{MenuMode, WindowsTracker},
+    };
 
     use super::{Directories, WindowsMenu};
     use crate::{MenuInstError, render::BaseMenuItemPlaceholders, schema::MenuInstSchema};
@@ -696,5 +757,262 @@ mod tests {
     fn test_rejects_traversing_menu_name() {
         let result = new_menu(r"..\escape", "Item");
         assert!(matches!(result, Err(MenuInstError::InvalidMenuName(_))));
+    }
+
+    /// Writes the arguments after `--` to the file in `MENUINST_RECORD_OUTPUT`,
+    /// one per line. Other tests run the test binary with only this test selected,
+    /// as a program that records how Windows split its command line.
+    #[test]
+    #[ignore = "run by other tests to record its arguments"]
+    fn record_arguments() {
+        let Some(output) = std::env::var_os("MENUINST_RECORD_OUTPUT") else {
+            return;
+        };
+        let arguments: String = std::env::args()
+            .skip_while(|argument| argument != "--")
+            .skip(1)
+            .map(|argument| argument + "\r\n")
+            .collect();
+        let output = PathBuf::from(output);
+        let partial = output.with_extension("tmp");
+        fs::write(&partial, arguments).unwrap();
+        fs::rename(&partial, &output).unwrap();
+    }
+
+    /// A program and arguments that run [`record_arguments`], to which a menu item
+    /// adds the arguments to record.
+    fn record_arguments_command() -> Vec<String> {
+        let test_name = module_path!()
+            .split_once("::")
+            .map_or("", |(_, module)| module);
+        vec![
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--exact".to_string(),
+            format!("{test_name}::record_arguments"),
+            "--ignored".to_string(),
+            "--".to_string(),
+        ]
+    }
+
+    /// A menu item in a prefix whose path holds a space, which also ends up in the
+    /// path of the script that activates the prefix. Its command runs a script that
+    /// records the arguments it receives, which [`Recorder::run`] returns.
+    struct Recorder {
+        tmp_dir: tempfile::TempDir,
+        script: String,
+        tools: PathBuf,
+        output: PathBuf,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            fs::create_dir_all(tmp_dir.path().join("my prefix")).unwrap();
+            let tools = tmp_dir.path().join("my tools");
+            fs::create_dir_all(&tools).unwrap();
+            // Writes its first two arguments, and moves the file into place only once
+            // both are written because the hidden PowerShell command returns before
+            // the script runs.
+            let output = tmp_dir.path().join("arguments.txt");
+            let script = tools.join("record.bat");
+            fs::write(
+                &script,
+                format!(
+                    "@echo off\r\n>\"{0}.tmp\" echo(%~1\r\n>>\"{0}.tmp\" echo(%~2\r\nmove /y \"{0}.tmp\" \"{0}\" >nul\r\n",
+                    output.display()
+                ),
+            )
+            .unwrap();
+            let script = script.to_string_lossy().into_owned();
+            Self {
+                tmp_dir,
+                script,
+                tools,
+                output,
+            }
+        }
+
+        fn menu(&self, item: serde_json::Value) -> WindowsMenu {
+            let prefix = self.tmp_dir.path().join("my prefix");
+            let placeholders =
+                BaseMenuItemPlaceholders::new(&prefix, &prefix, Subdir::current().unwrap());
+            let schema: MenuInstSchema = serde_json::from_value(serde_json::json!({
+                "$id": "https://schemas.conda.io/menuinst-1.schema.json",
+                "$schema": "https://json-schema.org/draft-07/schema",
+                "menu_name": "Menu",
+                "menu_items": [item]
+            }))
+            .unwrap();
+            let item = schema.menu_items[0].clone();
+            let windows = item.platforms.win.unwrap();
+            WindowsMenu::new(
+                &schema.menu_name,
+                &prefix,
+                windows.specific,
+                item.command.merge(windows.base),
+                Directories::fake_folders(&self.tmp_dir.path().join("dirs")),
+                &placeholders,
+                MenuMode::User,
+            )
+            .unwrap()
+        }
+
+        /// Hands the command line to `CreateProcess` unchanged, as Explorer and
+        /// Windows Terminal do, and returns what the script or
+        /// [`record_arguments`] recorded. `MENUINST_TOOLS` holds the directory of
+        /// the script.
+        fn run(&self, command_line: &str) -> String {
+            let (program, arguments) = match command_line.strip_prefix('"') {
+                Some(rest) => rest.split_once("\" ").unwrap(),
+                None => command_line.split_once(' ').unwrap(),
+            };
+            let mut child = Command::new(program)
+                .raw_arg(arguments)
+                .env("MENUINST_TOOLS", &self.tools)
+                .env("MENUINST_RECORD_OUTPUT", &self.output)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !self.output.exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(100));
+            }
+            // `cmd /K` keeps running after the script.
+            let _ = child.kill();
+            child.wait().unwrap();
+
+            let recorded = fs::read_to_string(&self.output)
+                .unwrap_or_else(|_| panic!("nothing was recorded for {command_line}"));
+            fs::remove_file(&self.output).unwrap();
+            recorded
+        }
+    }
+
+    /// Runs the command registered for file associations and URL protocols with
+    /// `%1` replaced by the opened path. The menu item's command must receive that
+    /// path as one argument.
+    #[test]
+    fn test_registry_command_passes_arg1_as_one_argument() {
+        let recorder = Recorder::new();
+        let script = recorder.script.as_str();
+        let opened = recorder
+            .tmp_dir
+            .path()
+            .join("my files")
+            .join("it's $HOME.txt");
+        let opened = opened.to_string_lossy();
+
+        let one_argument = format!("{opened}\r\n\r\n");
+        let program = record_arguments_command();
+        let with_program = |arguments: &[&str]| {
+            let mut command = program.clone();
+            command.extend(arguments.iter().map(ToString::to_string));
+            serde_json::json!(command)
+        };
+
+        for (activate, terminal, command, expected) in [
+            (
+                true,
+                true,
+                serde_json::json!([script, "%1"]),
+                one_argument.clone(),
+            ),
+            (
+                true,
+                false,
+                serde_json::json!([script, "%1"]),
+                one_argument.clone(),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", script]),
+                one_argument.clone(),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", script, "%1"]),
+                one_argument.clone(),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", script, "\"%1\""]),
+                one_argument.clone(),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", "%MENUINST_TOOLS%\\record.bat", "%1"]),
+                one_argument.clone(),
+            ),
+            (false, false, with_program(&[]), format!("{opened}\r\n")),
+            (
+                false,
+                false,
+                with_program(&["--title=\"My App\"", "--file=%1"]),
+                format!("--title=My App\r\n--file={opened}\r\n"),
+            ),
+        ] {
+            let menu = recorder.menu(serde_json::json!({
+                "name": "Item",
+                "description": "test",
+                "command": command,
+                "activate": activate,
+                "terminal": terminal,
+                "platforms": { "win": {} }
+            }));
+
+            let registry_command = menu.registry_command().unwrap();
+            assert_eq!(
+                recorder.run(&registry_command.replace("%1", &opened)),
+                expected,
+                "activate: {activate}, terminal: {terminal}, command: {registry_command}"
+            );
+        }
+    }
+
+    /// Windows Terminal runs a profile's command line without replacing `%1`, so
+    /// the menu item's command must start without arguments.
+    #[test]
+    fn test_terminal_profile_starts_without_arguments() {
+        let recorder = Recorder::new();
+        let mut program_with_arg1 = record_arguments_command();
+        program_with_arg1.push("%1".to_string());
+
+        for (activate, terminal, command, expected) in [
+            (
+                true,
+                true,
+                serde_json::json!([recorder.script, "%*"]),
+                "\r\n\r\n",
+            ),
+            (false, false, serde_json::json!(program_with_arg1), ""),
+        ] {
+            let menu = recorder.menu(serde_json::json!({
+                "name": "Item",
+                "description": "test",
+                "command": command,
+                "activate": activate,
+                "terminal": terminal,
+                "platforms": { "win": { "terminal_profile": "Profile" } }
+            }));
+
+            menu.register_windows_terminal(&mut WindowsTracker::default())
+                .unwrap();
+
+            let settings_file = &menu.directories.windows_terminal_settings_files[0];
+            let settings: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(settings_file).unwrap()).unwrap();
+            let command_line = settings["profiles"]["list"][0]["commandline"]
+                .as_str()
+                .unwrap();
+            assert_eq!(recorder.run(command_line), expected, "{command_line}");
+        }
     }
 }

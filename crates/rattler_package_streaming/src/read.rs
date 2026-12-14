@@ -2,16 +2,16 @@
 //! [`std::io::Read`] trait.
 
 use super::{ExtractError, ExtractResult};
-use std::io::{Seek, SeekFrom, copy};
+use crate::conda::{CondaMemberSelector, CondaZipArchive, CondaZipSection};
+use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     io::Read,
     path::{Component, Path, PathBuf},
 };
 use tempfile::SpooledTempFile;
-use zip::read::{ZipArchive, ZipFile, read_zipfile_from_stream};
+use zip::read::{ZipFile, read_zipfile_from_stream};
 
 /// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
 /// that do not support timestamps before 1980.
@@ -78,9 +78,11 @@ pub(crate) fn extract_conda_via_streaming_without_hashing(
     destination: &Path,
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
+    let mut selector = CondaMemberSelector::default();
     while let Some(file) = read_zipfile_from_stream(&mut reader)? {
-        extract_zipfile(file, destination)?;
+        extract_zipfile(file, destination, &mut selector)?;
     }
+    selector.finish()?;
     copy(&mut reader, &mut std::io::sink())?;
     Ok(())
 }
@@ -109,43 +111,39 @@ pub(crate) fn extract_conda_via_buffering_without_hashing(
     // Create a SpooledTempFile with a 5MB limit
     let mut temp_file = SpooledTempFile::new(5 * 1024 * 1024);
     copy(&mut reader, &mut temp_file)?;
-    temp_file.seek(SeekFrom::Start(0))?;
-    let mut archive = ZipArchive::new(temp_file)?;
-
-    for index in 0..archive.len() {
-        let file = archive.by_index(index)?;
-        extract_zipfile(file, destination)?;
+    let mut archive = CondaZipArchive::open(temp_file)?;
+    for section in [CondaZipSection::Pkg, CondaZipSection::Info] {
+        extract_section(archive.section(section)?, destination)?;
     }
     Ok(())
 }
 
+/// Unpacks the streamed ZIP member `zip_file` if it is the `info-` or `pkg-`
+/// member, and skips over it otherwise.
 fn extract_zipfile<R: std::io::Read>(
     zip_file: ZipFile<'_, R>,
     destination: &Path,
+    selector: &mut CondaMemberSelector,
 ) -> Result<(), ExtractError> {
-    // If an error occurs while we are reading the contents of the zip we don't want to
-    // seek to the end of the file. Using [`ManuallyDrop`] we prevent `drop` to be called on
-    // the `file` in case the stack unwinds.
+    // Dropping a streamed `ZipFile` reads the rest of the member. Using
+    // [`ManuallyDrop`] prevents that when an error is returned, including the
+    // error for a member the selector rejects.
     let mut file = ManuallyDrop::new(zip_file);
-
-    if file
-        .mangled_name()?
-        .file_name()
-        .map(OsStr::to_string_lossy)
-        .is_some_and(|file_name| file_name.ends_with(".tar.zst"))
-    {
-        let mut archive = stream_tar_zst(&mut *file)?;
-        unpack_tar_archive_sync(&mut archive, destination)?;
-        drain_decoder(archive.into_inner())?;
+    if selector.visit(&file.name()?)?.is_some() {
+        extract_section(&mut *file, destination)?;
     } else {
-        // Manually read to the end of the stream if that didn't happen.
         std::io::copy(&mut *file, &mut std::io::sink())?;
     }
-
     // Take the file out of the [`ManuallyDrop`] to properly drop it.
     let _ = ManuallyDrop::into_inner(file);
-
     Ok(())
+}
+
+/// Unpacks the `info-` or `pkg-` member read from `reader` into `destination`.
+fn extract_section(reader: impl Read, destination: &Path) -> Result<(), ExtractError> {
+    let mut archive = stream_tar_zst(reader)?;
+    unpack_tar_archive_sync(&mut archive, destination)?;
+    drain_decoder(archive.into_inner())
 }
 
 /// Unpacks a tar archive into `destination`.
@@ -176,8 +174,10 @@ fn unpack_tar_archive_sync<R: Read>(
         let mtime = entry.header().mtime().unwrap_or(0);
         let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
-        let is_regular_file = entry_type.is_file()
-            && !(entry.header().as_ustar().is_none() && entry.path_bytes().ends_with(b"/"));
+        let is_old_dir = entry_type.is_file()
+            && entry.header().as_ustar().is_none()
+            && entry.path_bytes().ends_with(b"/");
+        let is_regular_file = entry_type.is_file() && !is_old_dir;
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
