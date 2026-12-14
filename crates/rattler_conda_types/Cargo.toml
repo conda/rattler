@@ -87,6 +87,7 @@ pathdiff = { workspace = true }
 dunce = { workspace = true }
 rmp-serde = { workspace = true }
 tools = { path = "../tools" }
+toml = { workspace = true }
 
 [[bench]]
 name = "parse"

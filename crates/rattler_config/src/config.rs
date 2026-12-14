@@ -25,13 +25,22 @@ use url::Url;
 
 use crate::config::s3::S3OptionsMap;
 use crate::config::{
-    build::BuildConfig, concurrency::ConcurrencyConfig, exclude_newer::ExcludeNewerConfig,
-    index::IndexConfig, package_cache::PackageCacheConfig, proxy::ProxyConfig,
-    repodata_config::RepodataConfig, run_post_link_scripts::RunPostLinkScripts,
+    attestation_verification::{
+        AttestationRules, AttestationRulesError, AttestationVerificationConfig,
+    },
+    build::BuildConfig,
+    concurrency::ConcurrencyConfig,
+    exclude_newer::ExcludeNewerConfig,
+    index::IndexConfig,
+    package_cache::PackageCacheConfig,
+    proxy::ProxyConfig,
+    repodata_config::RepodataConfig,
+    run_post_link_scripts::RunPostLinkScripts,
     virtual_package_detectors::VirtualPackageDetectorsConfig,
 };
 use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError};
 
+pub mod attestation_verification;
 pub mod build;
 pub mod channel_config;
 pub mod concurrency;
@@ -266,6 +275,15 @@ pub struct CommonConfig {
     /// Additional package cache layers, e.g. read-only shared caches.
     #[serde(default, skip_serializing_if = "PackageCacheConfig::is_default")]
     pub package_cache: PackageCacheConfig,
+
+    /// The publishers trusted to sign the packages of each channel, and what
+    /// happens to packages without a matching attestation. See
+    /// [`attestation_verification`].
+    #[serde(
+        default,
+        skip_serializing_if = "AttestationVerificationConfig::is_default"
+    )]
+    pub attestation_verification: AttestationVerificationConfig,
     // Missing in rattler but should be available in pixi:
     //   experimental
     //   shell
@@ -303,6 +321,7 @@ impl Default for CommonConfig {
             allow_ref_links: None,
             virtual_package_detectors: VirtualPackageDetectorsConfig::default(),
             package_cache: PackageCacheConfig::default(),
+            attestation_verification: AttestationVerificationConfig::default(),
         }
     }
 }
@@ -321,6 +340,15 @@ impl CommonConfig {
     ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
         channel
             .into()
+            .resolve(&self.multichannels, &self.channel_config)
+    }
+
+    /// Resolves the channels of the
+    /// [`attestation_verification`](Self::attestation_verification) section
+    /// against the [`multichannels`](Self::multichannels) and
+    /// [`channel_config`](Self::channel_config) of this configuration.
+    pub fn attestation_rules(&self) -> Result<AttestationRules, AttestationRulesError> {
+        self.attestation_verification
             .resolve(&self.multichannels, &self.channel_config)
     }
 }
@@ -413,6 +441,9 @@ impl Config for CommonConfig {
                 .virtual_package_detectors
                 .merge_config(&other.virtual_package_detectors)?,
             package_cache: self.package_cache.merge_config(&other.package_cache)?,
+            attestation_verification: self
+                .attestation_verification
+                .merge_config(&other.attestation_verification)?,
         })
     }
 
@@ -440,6 +471,13 @@ impl Config for CommonConfig {
         self.index_config.validate()?;
         self.virtual_package_detectors.validate()?;
         self.package_cache.validate()?;
+        self.attestation_verification.validate()?;
+        self.attestation_rules().map_err(|err| {
+            ValidationError::InvalidValue(
+                "attestation-verification.channels".to_string(),
+                err.to_string(),
+            )
+        })?;
         Ok(())
     }
 
@@ -472,6 +510,10 @@ impl Config for CommonConfig {
             self.virtual_package_detectors.keys(),
         ));
         keys.extend(prefixed_keys("package-cache", self.package_cache.keys()));
+        keys.extend(prefixed_keys(
+            "attestation-verification",
+            self.attestation_verification.keys(),
+        ));
         keys
     }
 }
