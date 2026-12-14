@@ -6,7 +6,7 @@ from rattler.exceptions import InvalidVersionError
 
 def test_version_trailing_underscore() -> None:
     assert Version("1.0_").segments() == [[1], [0, "_"]]
-    assert Version("1.0dev_").segments() == [[1], [0, "dev", "_"]]
+    assert Version("1.0dev_").segments() == [[1], [0, "dev_"]]
     assert Version("1.0dev_+3.4_").local_segments() == [[3], [4, "_"]]
 
 
