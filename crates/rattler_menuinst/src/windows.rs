@@ -223,18 +223,25 @@ impl WindowsMenu {
                     .map(|s| (*s).to_string())
                     .collect::<Vec<String>>();
 
-                // add script path with quotes
-                command.push(format!("\"{}\"", script_path.to_string_lossy()));
-
+                let script_path = script_path.to_string_lossy();
                 if with_arg1 {
-                    command.push("\"%1\"".to_string());
+                    // When the text after `/K` starts with a quote and holds more than two
+                    // quotes, cmd strips the first and the last one. The outer pair is
+                    // there for cmd to strip, so the script path and `%1` keep their quotes.
+                    command.push(format!("\"\"{script_path}\" \"%1\"\""));
+                } else {
+                    command.push(format!("\"{script_path}\""));
                 }
                 Ok(command)
             } else {
                 let script_path = self.path_for_script();
                 self.write_script(&script_path)?;
 
-                let arg1 = if with_arg1 { "\\\"%1\\\" " } else { "" };
+                // Inside the PowerShell command string, `%1` would be parsed as PowerShell
+                // code, so a `'` or `$` in the path changes it, and `Start-Process` drops
+                // the quotes of a quoted string. Instead cmd stores the quoted argument in
+                // a variable, which PowerShell passes on unchanged, quotes included.
+                let arg1 = if with_arg1 { "$env:MENUINST_ARG1 " } else { "" };
                 let powershell = system32
                     .join("WindowsPowerShell")
                     .join("v1.0")
@@ -242,20 +249,22 @@ impl WindowsMenu {
                     .to_string_lossy()
                     .to_string();
 
-                let mut command = [
-                    &cmd_exe,
-                    "/D",
-                    "/C",
-                    "START",
-                    "/MIN",
-                    "\"\"",
-                    &powershell,
-                    "-WindowStyle",
-                    "hidden",
-                ]
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<String>>();
+                let mut command = vec![cmd_exe, "/D".to_string(), "/C".to_string()];
+                if with_arg1 {
+                    // No space before `&&`, which would otherwise end up in the value.
+                    command.extend(["set".to_string(), "MENUINST_ARG1=\"%1\"&&".to_string()]);
+                }
+                command.extend(
+                    [
+                        "START",
+                        "/MIN",
+                        "\"\"",
+                        powershell.as_str(),
+                        "-WindowStyle",
+                        "hidden",
+                    ]
+                    .map(ToString::to_string),
+                );
 
                 command.push(format!(
                     "\"start '{}' {}-WindowStyle hidden\"",
@@ -643,6 +652,14 @@ pub(crate) fn remove_menu_item(tracker: &WindowsTracker) -> Result<(), MenuInstE
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
     use rattler_conda_types::{Subdir, menuinst::MenuMode};
 
     use super::{Directories, WindowsMenu};
@@ -698,30 +715,61 @@ mod tests {
         assert!(matches!(result, Err(MenuInstError::InvalidMenuName(_))));
     }
 
+    /// Runs the command registered for file associations and URL protocols the
+    /// way Explorer does: with `%1` replaced by the opened path and the command
+    /// line handed to `CreateProcess` unchanged. The menu item's command must
+    /// receive that path as one argument.
     #[test]
-    fn test_build_command_quotes_arg1() {
+    fn test_registry_command_passes_arg1_as_one_argument() {
         let tmp_dir = tempfile::tempdir().unwrap();
-        let prefix = tmp_dir.path().join("prefix");
+        // The space also ends up in the path of the script that activates the prefix.
+        let prefix = tmp_dir.path().join("my prefix");
+        fs::create_dir_all(&prefix).unwrap();
         let placeholders =
             BaseMenuItemPlaceholders::new(&prefix, &prefix, Subdir::current().unwrap());
 
-        let make_menu = |activate: bool, terminal: bool| {
-            let json = serde_json::json!({
-                "$schema": "https://schemas.conda.org/menuinst-1.json",
-                "menu_name": "TestMenu",
+        // Records its first two arguments, and moves the file into place only once both
+        // are written because the hidden PowerShell command returns before it runs.
+        let output = tmp_dir.path().join("arguments.txt");
+        let record = tmp_dir.path().join("record.bat");
+        fs::write(
+            &record,
+            format!(
+                "@echo off\r\n>\"{0}.tmp\" echo(%~1\r\n>>\"{0}.tmp\" echo(%~2\r\nmove /y \"{0}.tmp\" \"{0}\" >nul\r\n",
+                output.display()
+            ),
+        )
+        .unwrap();
+        let record = record.to_string_lossy();
+        let opened = tmp_dir.path().join("my files").join("it's $HOME.txt");
+        let opened = opened.to_string_lossy();
+
+        for (activate, terminal, command) in [
+            (true, true, serde_json::json!([record, "%1"])),
+            (true, false, serde_json::json!([record, "%1"])),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", record]),
+            ),
+        ] {
+            let schema: MenuInstSchema = serde_json::from_value(serde_json::json!({
+                "$id": "https://schemas.conda.io/menuinst-1.schema.json",
+                "$schema": "https://json-schema.org/draft-07/schema",
+                "menu_name": "Menu",
                 "menu_items": [{
-                    "name": "TestItem",
-                    "description": "Test",
-                    "command": ["app.exe"],
+                    "name": "Item",
+                    "description": "test",
+                    "command": command,
                     "activate": activate,
                     "terminal": terminal,
                     "platforms": { "win": {} }
                 }]
-            });
-            let schema: MenuInstSchema = serde_json::from_value(json).unwrap();
-            let item = schema.menu_items.into_iter().next().unwrap();
+            }))
+            .unwrap();
+            let item = schema.menu_items[0].clone();
             let windows = item.platforms.win.unwrap();
-            WindowsMenu::new(
+            let menu = WindowsMenu::new(
                 &schema.menu_name,
                 &prefix,
                 windows.specific,
@@ -730,19 +778,32 @@ mod tests {
                 &placeholders,
                 MenuMode::User,
             )
-            .unwrap()
-        };
+            .unwrap();
 
-        // activate: true, terminal: true
-        let cmd = make_menu(true, true).build_command(true).unwrap();
-        assert_eq!(cmd.last().map(String::as_str), Some("\"%1\""));
+            let registry_command = menu.build_command(true).unwrap().join(" ");
+            let command_line = registry_command.replace("%1", &opened);
+            let (program, arguments) = command_line.split_once(' ').unwrap();
+            let mut child = Command::new(program)
+                .raw_arg(arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !output.exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(100));
+            }
+            // `cmd /K` keeps running after the script.
+            let _ = child.kill();
+            child.wait().unwrap();
 
-        // activate: true, terminal: false (PowerShell)
-        let cmd = make_menu(true, false).build_command(true).unwrap();
-        assert!(cmd.last().unwrap().contains("\\\"%1\\\""));
-
-        // activate: false
-        let cmd = make_menu(false, false).build_command(true).unwrap();
-        assert_eq!(cmd.last().map(String::as_str), Some("\"%1\""));
+            let recorded = fs::read_to_string(&output).unwrap_or_default();
+            assert_eq!(
+                recorded,
+                format!("{opened}\r\n\r\n"),
+                "activate: {activate}, terminal: {terminal}, command: {registry_command}"
+            );
+            fs::remove_file(&output).unwrap();
+        }
     }
 }
