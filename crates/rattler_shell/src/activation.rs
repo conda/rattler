@@ -1398,6 +1398,170 @@ mod tests {
         test_run_activation(crate::shell::Xonsh.into(), false);
     }
 
+    /// Activates two nested environments and deactivates both again in a
+    /// single process of the real shell, and snapshots the conda variables
+    /// after each step.
+    ///
+    /// Deactivation exercises both outcomes of restoring a variable: one with
+    /// a backup from the level below, and one without a backup that must be
+    /// unset.
+    fn test_run_nested_deactivation(shell: ShellEnum) {
+        let platform = Subdir::current().expect("host platform");
+        let outer_prefix = TempDir::with_prefix("outer").unwrap();
+        let inner_prefix = TempDir::with_prefix("inner").unwrap();
+        let outer_prefix_str = outer_prefix.path().to_string_lossy().into_owned();
+        let inner_prefix_str = inner_prefix.path().to_string_lossy().into_owned();
+
+        let activator = |prefix: &Path, env_vars: &[(&str, &str)]| Activator {
+            target_prefix: prefix.to_path_buf(),
+            shell_type: shell.clone(),
+            paths: vec![prefix.join("bin")],
+            activation_scripts: vec![],
+            deactivation_scripts: vec![],
+            env_vars: env_vars
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+            post_activation_env_vars: IndexMap::new(),
+            platform,
+        };
+        let outer = activator(
+            outer_prefix.path(),
+            &[("TEST_VAR1", "outer"), ("TEST_VAR2", "outer")],
+        );
+        let inner = activator(inner_prefix.path(), &[("TEST_VAR1", "inner")]);
+
+        // The environment the shell starts with and has after each activation.
+        let initial_env = HashMap::from([("TEST_VAR1".to_string(), "original".to_string())]);
+        let outer_env = HashMap::from([
+            ("TEST_VAR1".to_string(), "outer".to_string()),
+            ("TEST_VAR2".to_string(), "outer".to_string()),
+            ("CONDA_SHLVL".to_string(), "1".to_string()),
+            ("CONDA_PREFIX".to_string(), outer_prefix_str.clone()),
+        ]);
+        let mut inner_env = outer_env.clone();
+        inner_env.insert("TEST_VAR1".to_string(), "inner".to_string());
+        inner_env.insert("CONDA_SHLVL".to_string(), "2".to_string());
+        inner_env.insert("CONDA_PREFIX".to_string(), inner_prefix_str.clone());
+        let base_path = std::env::var_os("PATH")
+            .map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
+        let variables = |current_env, path| ActivationVariables {
+            current_env,
+            path: Some(path),
+            ..ActivationVariables::default()
+        };
+
+        let outer_activation = outer
+            .activation(variables(initial_env.clone(), base_path))
+            .unwrap();
+        let inner_activation = inner
+            .activation(variables(outer_env.clone(), outer_activation.path.clone()))
+            .unwrap();
+        let inner_deactivation = inner
+            .deactivation(variables(inner_env, Vec::new()))
+            .unwrap();
+        let outer_deactivation = outer
+            .deactivation(variables(outer_env, Vec::new()))
+            .unwrap();
+        let fragments = [
+            &outer_activation.script,
+            &inner_activation.script,
+            &inner_deactivation.script,
+            &outer_deactivation.script,
+        ];
+
+        // Each checkpoint runs the fragments up to that point in one shell
+        // process and then prints its environment.
+        let checkpoints = [
+            ("activated twice", 2),
+            ("inner deactivated", 3),
+            ("outer deactivated", 4),
+        ];
+        let script_dir = TempDir::new().unwrap();
+        let mut report = String::new();
+        for (checkpoint, fragment_count) in checkpoints {
+            let mut script = ShellScript::new(shell.clone(), platform);
+            for fragment in &fragments[..fragment_count] {
+                script.append_script(fragment);
+            }
+            script.print_env().unwrap();
+            let contents = script.contents().unwrap();
+            let script_path = script_dir
+                .path()
+                .join(format!("nested.{}", shell.extension()));
+            fs::write(&script_path, &contents).unwrap();
+
+            // Start from a known environment so that conda variables of the
+            // process running the tests do not leak into the shell.
+            let mut command = shell.create_run_script_command(&script_path);
+            command.env_clear().envs(&initial_env);
+            for key in ["PATH", "HOME"] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success(),
+                "{checkpoint}: script failed with {}\n--- script ---\n{contents}\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+            );
+
+            let variables = shell
+                .parse_env(&stdout)
+                .into_iter()
+                .filter(|(key, _)| key.starts_with("CONDA_") || key.starts_with("TEST_VAR"))
+                .map(|(key, value)| {
+                    let value = value
+                        .replace(&inner_prefix_str, "__INNER_PREFIX__")
+                        .replace(&outer_prefix_str, "__OUTER_PREFIX__");
+                    (key, value)
+                })
+                .collect::<BTreeMap<_, _>>();
+            report.push_str(&format!("# {checkpoint}\n"));
+            for (key, value) in variables {
+                report.push_str(&format!("{key}={value}\n"));
+            }
+        }
+        insta::assert_snapshot!("nested_deactivation_in_shell", report);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_run_nested_deactivation_bash() {
+        test_run_nested_deactivation(crate::shell::Bash::default().into());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires zsh"]
+    fn test_run_nested_deactivation_zsh() {
+        test_run_nested_deactivation(crate::shell::Zsh.into());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires fish"]
+    fn test_run_nested_deactivation_fish() {
+        test_run_nested_deactivation(crate::shell::Fish.into());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires xonsh"]
+    fn test_run_nested_deactivation_xonsh() {
+        test_run_nested_deactivation(crate::shell::Xonsh.into());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires nushell"]
+    fn test_run_nested_deactivation_nushell() {
+        test_run_nested_deactivation(crate::shell::NuShell.into());
+    }
+
     #[test]
     fn test_deactivation() {
         let tmp_dir = TempDir::with_prefix("test_deactivation").unwrap();

@@ -1,0 +1,20 @@
+---
+source: crates/rattler_shell/src/activation.rs
+expression: report
+---
+# activated twice
+CONDA_ENV_SHLVL_1_TEST_VAR1=original
+CONDA_ENV_SHLVL_2_CONDA_PREFIX=__OUTER_PREFIX__
+CONDA_ENV_SHLVL_2_TEST_VAR1=outer
+CONDA_PREFIX=__INNER_PREFIX__
+CONDA_SHLVL=2
+TEST_VAR1=inner
+TEST_VAR2=outer
+# inner deactivated
+CONDA_ENV_SHLVL_1_TEST_VAR1=original
+CONDA_PREFIX=__OUTER_PREFIX__
+CONDA_SHLVL=1
+TEST_VAR1=outer
+TEST_VAR2=outer
+# outer deactivated
+TEST_VAR1=original

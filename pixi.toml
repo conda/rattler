@@ -127,6 +127,25 @@ features = ["semver-check"]
 no-default-feature = true
 
 #------------------------------
+# Activation scripts in real shells
+#------------------------------
+[feature.shells]
+platforms = ["linux-64", "osx-64", "osx-arm64"]
+
+[feature.shells.dependencies]
+fish = ">=4.9,<5"
+nushell = ">=0.117,<0.118"
+xonsh = ">=0.23,<0.24"
+zsh = ">=5.9,<6"
+
+[feature.shells.tasks]
+test-shells = "cargo nextest run -p rattler_shell --run-ignored all -E 'test(test_run_nested_deactivation_)'"
+
+[environments.shells]
+features = ["shells"]
+solve-group = "default"
+
+#------------------------------
 # RustFS E2E test
 #------------------------------
 [feature.rustfs.dependencies]
