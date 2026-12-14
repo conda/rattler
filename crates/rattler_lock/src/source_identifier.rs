@@ -496,8 +496,8 @@ mod tests {
             UrlOrPath::from_str(".").unwrap(),
         );
 
-        let serialized = serde_yaml::to_string(&id).unwrap();
-        let deserialized: SourceIdentifier = serde_yaml::from_str(&serialized).unwrap();
+        let serialized = yaml_serde::to_string(&id).unwrap();
+        let deserialized: SourceIdentifier = yaml_serde::from_str(&serialized).unwrap();
 
         assert_eq!(id, deserialized);
     }

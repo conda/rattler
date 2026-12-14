@@ -232,7 +232,7 @@ impl<'a> TryFrom<CondaPackageDataModel<'a>> for LegacyCondaPackageData {
             Ok(LegacyCondaPackageData::Source(LegacyCondaSourceData {
                 package_record,
                 location: value.location,
-                variants: value.variants.map(Cow::into_owned).unwrap_or_default(),
+                variants: value.variants.map_or_default(Cow::into_owned),
                 package_build_source: value.package_build_source,
                 sources: value.sources,
             }))

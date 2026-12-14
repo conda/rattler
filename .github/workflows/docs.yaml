@@ -12,15 +12,6 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - ".github/workflows/docs.yaml"
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "py-rattler/docs/**"
-      - "py-rattler/mkdocs.yml"
-      - "py-rattler/pixi.toml"
-      - "py-rattler/rattler/**"
-      - ".github/workflows/docs.yaml"
   workflow_dispatch:
     inputs:
       tag:
@@ -37,27 +28,6 @@ permissions:
   contents: read
 
 jobs:
-  # ── PR check: just build, don't deploy ──
-  build-docs:
-    if: github.repository == 'conda/rattler' && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          submodules: recursive
-
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
-        with:
-          manifest-path: py-rattler/pixi.toml
-          environments: docs
-
-      - name: Build Py-rattler Documentation
-        run: pixi run --manifest-path py-rattler/pixi.toml build-docs
-
   # ── Rust docs: deploy cargo doc to gh-pages on every push to main ──
   rust-docs:
     if: >-
@@ -72,11 +42,11 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
 
       - name: Pre-docs-build
         run: |
@@ -113,12 +83,12 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           submodules: recursive
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           manifest-path: py-rattler/pixi.toml
           environments: docs
@@ -145,7 +115,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           submodules: recursive
@@ -155,7 +125,7 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: git checkout "tags/$INPUT_TAG"
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           manifest-path: py-rattler/pixi.toml
           environments: docs

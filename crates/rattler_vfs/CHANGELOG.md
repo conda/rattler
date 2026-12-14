@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.7...rattler_vfs-v0.2.8) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_cache, rattler
+
+## [0.2.7](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.6...rattler_vfs-v0.2.7) - 2026-12-10
+
+### Other
+
+- *(ci)* Update Rust crate fuser to 0.19 ([#3310](https://github.com/conda/rattler/pull/3310))
+
+## [0.2.6](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.5...rattler_vfs-v0.2.6) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler, rattler_lock, rattler_networking, rattler_cache
+
+## [0.2.5](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.4...rattler_vfs-v0.2.5) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.2.4](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.3...rattler_vfs-v0.2.4) - 2026-11-16
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.2.3](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.2...rattler_vfs-v0.2.3) - 2026-11-12
+
+### Other
+
+- *(exec)* faster `--dematerialized` environments with a writable overlay ([#3139](https://github.com/conda/rattler/pull/3139))
+
+## [0.2.2](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.1...rattler_vfs-v0.2.2) - 2026-11-06
+
+### Added
+
+- *(exec)* mount temporary environments via rattler_vfs ([#2618](https://github.com/conda/rattler/pull/2618))
+
+## [0.2.1](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.0...rattler_vfs-v0.2.1) - 2026-11-04
+
+### Other
+
+- *(ci)* Update Rust crate nfs3_server to 0.11 ([#3066](https://github.com/conda/rattler/pull/3066))
+
 ## [0.2.0](https://github.com/conda/rattler/compare/rattler_vfs-v0.1.4...rattler_vfs-v0.2.0) - 2026-11-02
 
 ### Other

@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.13](https://github.com/conda/rattler/compare/rattler_networking-v0.34.12...rattler_networking-v0.34.13) - 2026-12-10
+
+### Fixed
+
+- Defer trusted publishing client creation ([#3322](https://github.com/conda/rattler/pull/3322))
+
+## [0.34.12](https://github.com/conda/rattler/compare/rattler_networking-v0.34.11...rattler_networking-v0.34.12) - 2026-12-10
+
+### Fixed
+
+- *(networking)* preserve explicit ports in OCI registry URLs ([#3337](https://github.com/conda/rattler/pull/3337))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_networking-v0.34.10...rattler_networking-v0.34.11) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_networking-v0.34.9...rattler_networking-v0.34.10) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_networking-v0.34.8...rattler_networking-v0.34.9) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_config
+
+## [0.34.8](https://github.com/conda/rattler/compare/rattler_networking-v0.34.7...rattler_networking-v0.34.8) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.7](https://github.com/conda/rattler/compare/rattler_networking-v0.34.6...rattler_networking-v0.34.7) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_config
+
 ## [0.34.6](https://github.com/conda/rattler/compare/rattler_networking-v0.34.5...rattler_networking-v0.34.6) - 2026-11-02
 
 ### Other

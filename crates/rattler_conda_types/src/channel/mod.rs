@@ -1,5 +1,4 @@
 use std::{
-    borrow::Cow,
     fmt::{Display, Formatter},
     path::{Path, PathBuf},
     str::FromStr,
@@ -13,11 +12,16 @@ use typed_path::{Utf8TypedPath, Utf8TypedPathBuf};
 use url::Url;
 
 use super::{ParseSubdirError, Subdir};
-use crate::utils::{path::is_path, url::parse_scheme};
+use crate::utils::{UrlWithTrailingSlash, path::is_path, url::parse_scheme};
 
 mod channel_url;
+mod multi_channel;
 
 pub use channel_url::ChannelUrl;
+pub use multi_channel::{
+    ChannelOrMultiChannel, ChannelSpecifier, MultiChannel, MultiChannelError, MultiChannels,
+    ParseChannelSpecifierError,
+};
 
 const DEFAULT_CHANNEL_ALIAS: &str = "https://conda.anaconda.org";
 
@@ -38,9 +42,12 @@ pub struct ChannelConfig {
     /// naming channels just by their name instead of their entire Url (e.g.
     /// "conda-forge" actually refers to `<https://conda.anaconda.org/conda-forge>`).
     ///
+    /// The url always ends with a `/`, so channel names are appended to its
+    /// full path.
+    ///
     /// The default value is: <https://conda.anaconda.org>
     #[serde(alias = "channel_alias")] // Continue supporting snake_case alias
-    pub channel_alias: Url,
+    pub channel_alias: UrlWithTrailingSlash,
 
     /// For local channels, the root directory from which to resolve relative
     /// paths. Most of the time you would initialize this with the current
@@ -54,7 +61,7 @@ impl ChannelConfig {
     pub fn default_with_root_dir(root_dir: PathBuf) -> Self {
         Self {
             root_dir,
-            channel_alias: Url::from_str(DEFAULT_CHANNEL_ALIAS)
+            channel_alias: UrlWithTrailingSlash::from_str(DEFAULT_CHANNEL_ALIAS)
                 .expect("could not parse default channel alias"),
         }
     }
@@ -68,6 +75,19 @@ impl ChannelConfig {
             .strip_prefix(self.channel_alias.as_str())
             .map(|s| s.trim_matches('/').to_string())
             .filter(|s| !s.is_empty())
+    }
+
+    /// Returns the url of the channel with the given name under the channel
+    /// alias. Each `/`- or `\`-separated part of the name becomes one path
+    /// segment, so the name can never change the host or escape the alias.
+    pub(crate) fn channel_url_for_name(&self, name: &str) -> ChannelUrl {
+        let mut url = Url::from(self.channel_alias.clone());
+        if let Ok(mut segments) = url.path_segments_mut() {
+            // The alias ends with `/`, which leaves an empty last segment.
+            segments.pop_if_empty();
+            segments.extend(name.split(['/', '\\']));
+        }
+        url.into()
     }
 
     /// Returns the canonical name of a channel with the given base url.
@@ -111,15 +131,7 @@ impl NamedChannelOrUrl {
     /// This method ensures that the base url always ends with a `/`.
     pub fn into_base_url(self, config: &ChannelConfig) -> Result<ChannelUrl, ParseChannelError> {
         let url = match self {
-            NamedChannelOrUrl::Name(name) => {
-                let mut base_url = config.channel_alias.clone();
-                if let Ok(mut segments) = base_url.path_segments_mut() {
-                    for segment in name.split(&['/', '\\']) {
-                        segments.push(segment);
-                    }
-                }
-                base_url.into()
-            }
+            NamedChannelOrUrl::Name(name) => config.channel_url_for_name(&name),
             NamedChannelOrUrl::Url(url) => url.into(),
             NamedChannelOrUrl::Path(path) => {
                 let absolute_path = absolute_path(path.as_str(), &config.root_dir)?;
@@ -243,9 +255,10 @@ impl Channel {
             if channel.contains([':', '\\', '[', ']']) {
                 return Err(ParseChannelError::InvalidName(channel.to_owned()));
             }
-            let base = Channel::try_from_name(channel, config)
-                .ok_or_else(|| ParseChannelError::InvalidName(channel.to_owned()))?;
-            Channel { platforms, ..base }
+            Channel {
+                platforms,
+                ..Channel::from_name(channel, config)
+            }
         };
 
         Ok(channel)
@@ -296,27 +309,14 @@ impl Channel {
 
     /// Construct a channel from a name, platform and configuration.
     pub fn from_name(name: &str, config: &ChannelConfig) -> Self {
-        Self::try_from_name(name, config).expect("name is not a valid Url")
-    }
-
-    /// Fallible variant of [`Channel::from_name`], used by parsing and
-    /// rendering so a name that does not resolve against the channel alias
-    /// (e.g. `//x`) becomes an error instead of a panic.
-    pub(crate) fn try_from_name(name: &str, config: &ChannelConfig) -> Option<Self> {
         // TODO: custom channels
 
-        let dir_name = if name.ends_with('/') {
-            Cow::Borrowed(name)
-        } else {
-            Cow::Owned(format!("{name}/"))
-        };
-
         let name = name.trim_end_matches('/');
-        Some(Self {
+        Self {
             platforms: None,
-            base_url: config.channel_alias.join(dir_name.as_ref()).ok()?.into(),
+            base_url: config.channel_url_for_name(name),
             name: (!name.is_empty()).then_some(name).map(str::to_owned),
-        })
+        }
     }
 
     /// Constructs a channel from a directory path.
@@ -346,11 +346,11 @@ impl Channel {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn try_from_directory(path: &Path) -> Result<Self, ParseChannelError> {
         let path = if path.is_absolute() {
-            Cow::Borrowed(path)
+            path.to_path_buf()
         } else {
-            Cow::Owned(path.canonicalize().map_err(|err| {
+            path.canonicalize().map_err(|err| {
                 ParseChannelError::InvalidPath(format!("{}: {err}", path.display()))
-            })?)
+            })?
         };
 
         let url = Url::from_directory_path(&path)
@@ -548,7 +548,7 @@ mod tests {
     fn test_issue_1953_artifactory_path_parsing() {
         let alias_str = "https://example.jfrog.io/artifactory/api/conda/";
         let config = ChannelConfig {
-            channel_alias: Url::from_str(alias_str).unwrap(),
+            channel_alias: Url::from_str(alias_str).unwrap().into(),
             root_dir: std::env::current_dir().unwrap(),
         };
 
@@ -557,6 +557,44 @@ mod tests {
 
         // Should be "conda_example", not "artifactory/api/conda/conda_example"
         assert_eq!(channel.name.as_deref(), Some("conda_example"));
+    }
+
+    #[test]
+    fn test_issue_3248_channel_alias_without_trailing_slash() {
+        for alias_str in [
+            "https://example.jfrog.io/artifactory/api/conda",
+            "https://example.jfrog.io/artifactory/api/conda/",
+        ] {
+            let config = ChannelConfig {
+                channel_alias: Url::from_str(alias_str).unwrap().into(),
+                root_dir: std::env::current_dir().unwrap(),
+            };
+
+            let expected = "https://example.jfrog.io/artifactory/api/conda/conda-forge/";
+            let from_str = Channel::from_str("conda-forge", &config).unwrap();
+            assert_eq!(from_str.base_url.as_str(), expected);
+            let from_name = Channel::from_name("conda-forge", &config);
+            assert_eq!(from_name.base_url.as_str(), expected);
+            let named = NamedChannelOrUrl::from_str("conda-forge")
+                .unwrap()
+                .into_channel(&config)
+                .unwrap();
+            assert_eq!(named.base_url.as_str(), expected);
+
+            // A name cannot replace the host of the alias.
+            let channel = Channel::from_name("//evil.example", &config);
+            assert_eq!(channel.base_url.url().host_str(), Some("example.jfrog.io"));
+
+            // Only urls below the alias' last path segment are stripped.
+            let sibling =
+                Url::from_str("https://example.jfrog.io/artifactory/api/condaxyz/conda-forge")
+                    .unwrap();
+            assert_eq!(config.strip_channel_alias(&sibling), None);
+            assert_eq!(
+                config.canonical_name(&Url::from_str(expected).unwrap()),
+                "conda-forge"
+            );
+        }
     }
 
     #[test]
@@ -818,7 +856,7 @@ mod tests {
     #[test]
     fn config_canonical_name() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
         assert_eq!(
@@ -855,7 +893,7 @@ mod tests {
     #[test]
     fn compare_channel_with_or_without_backslash() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
 
@@ -892,7 +930,7 @@ mod tests {
     #[test]
     fn test_compare_channel_and_named_channel_or_url() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: std::env::current_dir().expect("No current dir set"),
         };
         let named = NamedChannelOrUrl::Name("conda-forge".to_string());

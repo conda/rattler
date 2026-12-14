@@ -132,7 +132,7 @@ impl<'de> Deserialize<'de> for PackageHashes {
 #[cfg(test)]
 mod test {
     use super::*;
-    use serde_yaml::from_str;
+    use yaml_serde::from_str;
 
     #[test]
     fn test_package_hashes() {

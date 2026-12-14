@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [15.0.0](https://github.com/conda/rattler/compare/rattler_solve-v14.0.0...rattler_solve-v15.0.0) - 2026-12-10
+
+### Added
+
+- *(solve)* clearer conflict reports with build strings and version ranges ([#3265](https://github.com/conda/rattler/pull/3265))
+
+### Fixed
+
+- *(rattler_solve)* bind channel-qualified depends to their channel ([#3324](https://github.com/conda/rattler/pull/3324))
+- *(conda_version)* [**breaking**] disallow `-` in versions ([#3261](https://github.com/conda/rattler/pull/3261))
+
+## [14.0.0](https://github.com/conda/rattler/compare/rattler_solve-v13.0.2...rattler_solve-v14.0.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [13.0.2](https://github.com/conda/rattler/compare/rattler_solve-v13.0.1...rattler_solve-v13.0.2) - 2026-12-02
+
+### Fixed
+
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [13.0.1](https://github.com/conda/rattler/compare/rattler_solve-v13.0.0...rattler_solve-v13.0.1) - 2026-11-12
+
+### Other
+
+- *(solve)* test version specs once per version ([#2947](https://github.com/conda/rattler/pull/2947))
+
+## [13.0.0](https://github.com/conda/rattler/compare/rattler_solve-v12.0.4...rattler_solve-v13.0.0) - 2026-11-06
+
+### Added
+
+- *(rattler_solve)* add version-first channel priority, matching conda's disabled sort order ([#2974](https://github.com/conda/rattler/pull/2974))
+- add `additional_packages` option to solver ([#2968](https://github.com/conda/rattler/pull/2968))
+
+## [12.0.4](https://github.com/conda/rattler/compare/rattler_solve-v12.0.3...rattler_solve-v12.0.4) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
 ## [12.0.3](https://github.com/conda/rattler/compare/rattler_solve-v12.0.2...rattler_solve-v12.0.3) - 2026-10-30
 
 ### Fixed

@@ -154,11 +154,11 @@ fn create_platforms_and_packages(
 
 /// A function that enables parsing of lock files version 3 or lower.
 pub fn parse_v3_or_lower(
-    document: serde_yaml::Value,
+    document: yaml_serde::Value,
     version: FileFormatVersion,
 ) -> Result<LockFile, ParseCondaLockError> {
     let lock_file: LockFileV3 =
-        serde_yaml::from_value(document).map_err(ParseCondaLockError::ParseError)?;
+        yaml_serde::from_value(document).map_err(ParseCondaLockError::ParseError)?;
 
     // Iterate over all packages, deduplicate them and store the list of packages
     // per platform. There might be duplicates for noarch packages.

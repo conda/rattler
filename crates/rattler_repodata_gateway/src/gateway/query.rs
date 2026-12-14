@@ -972,8 +972,7 @@ impl QueryExecutor {
         let active: Vec<String> = self
             .active_extras
             .get(&request.name)
-            .map(|s| s.iter().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|s| s.iter().cloned().collect());
 
         match &request.specs {
             SourceSpecs::Transitive => {

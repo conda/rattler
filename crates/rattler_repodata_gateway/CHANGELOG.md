@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.0...rattler_repodata_gateway-v0.39.1) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_cache, rattler_package_streaming
+
+## [0.39.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.7...rattler_repodata_gateway-v0.39.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+### Fixed
+
+- *(rattler_solve)* bind channel-qualified depends to their channel ([#3324](https://github.com/conda/rattler/pull/3324))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
+## [0.38.7](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.6...rattler_repodata_gateway-v0.38.7) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.38.6](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.5...rattler_repodata_gateway-v0.38.6) - 2026-12-02
+
+### Fixed
+
+- *(repodata_gateway)* prevent channel name prefix collisions in ChannelConfig::get ([#3237](https://github.com/conda/rattler/pull/3237))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.38.5](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.4...rattler_repodata_gateway-v0.38.5) - 2026-11-16
+
+### Other
+
+- add missing `windows` feature, make test robust to dep update ([#3192](https://github.com/conda/rattler/pull/3192))
+
+## [0.38.4](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.3...rattler_repodata_gateway-v0.38.4) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache, rattler_config, rattler_networking, rattler_package_streaming
+
+## [0.38.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.2...rattler_repodata_gateway-v0.38.3) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.38.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.1...rattler_repodata_gateway-v0.38.2) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
 ## [0.38.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.38.0...rattler_repodata_gateway-v0.38.1) - 2026-11-02
 
 ### Other

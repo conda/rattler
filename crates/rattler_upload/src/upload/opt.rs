@@ -147,6 +147,16 @@ pub struct QuetzOpts {
     /// Force overwrite existing packages
     #[arg(long)]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "QUETZ_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug)]
@@ -156,11 +166,13 @@ pub struct QuetzData {
     pub channels: String,
     pub api_key: Option<String>,
     pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<QuetzOpts> for QuetzData {
     fn from(value: QuetzOpts) -> Self {
         Self::new(value.url, value.channels, value.api_key, value.force.into())
+            .with_skip_existing(value.skip_existing.into())
     }
 }
 
@@ -172,7 +184,14 @@ impl QuetzData {
             channels,
             api_key,
             force,
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 
@@ -201,6 +220,15 @@ pub struct ArtifactoryOpts {
     /// Your Artifactory token for bearer authentication.
     #[arg(short, long, env = "ARTIFACTORY_TOKEN", conflicts_with_all = ["username", "password"])]
     pub token: Option<String>,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "ARTIFACTORY_SKIP_EXISTING"
+    )]
+    pub skip_existing: bool,
 }
 
 /// Authentication provided directly for an Artifactory upload.
@@ -218,23 +246,27 @@ pub struct ArtifactoryData {
     pub url: UrlWithTrailingSlash,
     pub channels: String,
     pub authentication: Option<ArtifactoryAuthentication>,
+    pub skip_existing: SkipExisting,
 }
 
 impl TryFrom<ArtifactoryOpts> for ArtifactoryData {
     type Error = miette::Error;
 
     fn try_from(value: ArtifactoryOpts) -> Result<Self, Self::Error> {
-        let data = Self::new(value.url, value.channels);
+        let mut data =
+            Self::new(value.url, value.channels).with_skip_existing(value.skip_existing.into());
 
         if let Some(username) = value.username {
             let password = value
                 .password
                 .expect("clap guarantees that password is present if username is present");
-            return Ok(data.with_basic_auth(username, password));
+            data = data.with_basic_auth(username, password);
+            return Ok(data);
         }
 
         if let Some(token) = value.token {
-            return Ok(data.with_bearer_auth(token));
+            data = data.with_bearer_auth(token);
+            return Ok(data);
         }
 
         Ok(data)
@@ -248,6 +280,7 @@ impl ArtifactoryData {
             url: url.into(),
             channels,
             authentication: None,
+            skip_existing: SkipExisting(false),
         }
     }
 
@@ -260,6 +293,12 @@ impl ArtifactoryData {
     /// Use HTTP basic authentication with the given username and password.
     pub fn with_basic_auth(mut self, username: String, password: String) -> Self {
         self.authentication = Some(ArtifactoryAuthentication::Basic { username, password });
+        self
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
         self
     }
 }
@@ -390,6 +429,10 @@ pub struct AnacondaOpts {
     /// Replace files on conflict
     #[arg(long, short, env = "ANACONDA_FORCE")]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(short, long, alias = "skip-if-exists", env = "ANACONDA_SKIP_EXISTING")]
+    pub skip_existing: bool,
 }
 
 #[cfg(feature = "s3")]
@@ -428,6 +471,63 @@ pub struct S3Opts {
     /// Replace files if it already exists.
     #[arg(long)]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "S3_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
+}
+
+/// Data required for uploading packages to S3.
+#[cfg(feature = "s3")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct S3Data {
+    /// The channel URL in the S3 bucket to upload the package to.
+    pub channel: Url,
+
+    /// Publish an attestation sidecar alongside the package.
+    pub attestation: Option<PathBuf>,
+
+    /// Replace files if it already exists.
+    pub force: ForceOverwrite,
+
+    /// Skip upload if package already exists.
+    pub skip_existing: SkipExisting,
+}
+
+#[cfg(feature = "s3")]
+impl From<S3Opts> for S3Data {
+    fn from(value: S3Opts) -> Self {
+        Self {
+            channel: value.channel,
+            attestation: value.attestation,
+            force: value.force.into(),
+            skip_existing: value.skip_existing.into(),
+        }
+    }
+}
+
+#[cfg(feature = "s3")]
+impl S3Data {
+    /// Create a new instance of `S3Data`.
+    pub fn new(
+        channel: Url,
+        attestation: Option<PathBuf>,
+        force: ForceOverwrite,
+        skip_existing: SkipExisting,
+    ) -> Self {
+        Self {
+            channel,
+            attestation,
+            force,
+            skip_existing,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -438,6 +538,7 @@ pub struct AnacondaData {
     pub api_key: Option<String>,
     pub url: UrlWithTrailingSlash,
     pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<AnacondaOpts> for AnacondaData {
@@ -449,6 +550,7 @@ impl From<AnacondaOpts> for AnacondaData {
             value.url,
             value.force.into(),
         )
+        .with_skip_existing(value.skip_existing.into())
     }
 }
 
@@ -469,7 +571,14 @@ impl AnacondaData {
                 .unwrap_or_else(|| Url::parse("https://api.anaconda.org").unwrap())
                 .into(),
             force,
+            skip_existing: SkipExisting(false),
         }
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
+        self
     }
 }
 
@@ -497,6 +606,16 @@ pub struct CloudsmithOpts {
     /// Force overwrite existing packages
     #[arg(long, env = "CLOUDSMITH_FORCE")]
     pub force: bool,
+
+    /// Skip upload if package already exists
+    #[arg(
+        short,
+        long,
+        alias = "skip-if-exists",
+        env = "CLOUDSMITH_SKIP_EXISTING",
+        conflicts_with = "force"
+    )]
+    pub skip_existing: bool,
 }
 
 #[derive(Debug)]
@@ -507,11 +626,14 @@ pub struct CloudsmithData {
     pub api_key: Option<String>,
     pub url: UrlWithTrailingSlash,
     pub force: ForceOverwrite,
+    pub skip_existing: SkipExisting,
 }
 
 impl From<CloudsmithOpts> for CloudsmithData {
     fn from(value: CloudsmithOpts) -> Self {
-        Self::new(value.owner, value.repo, value.api_key, value.url).with_force(value.force.into())
+        Self::new(value.owner, value.repo, value.api_key, value.url)
+            .with_force(value.force.into())
+            .with_skip_existing(value.skip_existing.into())
     }
 }
 
@@ -526,12 +648,19 @@ impl CloudsmithData {
                 .unwrap_or_else(|| Url::parse("https://api.cloudsmith.io/v1").unwrap())
                 .into(),
             force: ForceOverwrite(false),
+            skip_existing: SkipExisting(false),
         }
     }
 
     /// Set whether to overwrite existing packages.
     pub fn with_force(mut self, force: ForceOverwrite) -> Self {
         self.force = force;
+        self
+    }
+
+    /// Set whether to skip existing packages.
+    pub fn with_skip_existing(mut self, skip_existing: SkipExisting) -> Self {
+        self.skip_existing = skip_existing;
         self
     }
 }

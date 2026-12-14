@@ -611,12 +611,12 @@ impl LockFile {
     /// Writes the conda lock to a file
     pub fn to_path(&self, path: &Path) -> Result<(), std::io::Error> {
         let file = std::fs::File::create(path)?;
-        serde_yaml::to_writer(file, self).map_err(std::io::Error::other)
+        yaml_serde::to_writer(file, self).map_err(std::io::Error::other)
     }
 
     /// Writes the conda lock to a string
     pub fn render_to_string(&self) -> Result<String, std::io::Error> {
-        serde_yaml::to_string(self).map_err(std::io::Error::other)
+        yaml_serde::to_string(self).map_err(std::io::Error::other)
     }
 
     /// Returns the platform with the given name.
@@ -1471,6 +1471,48 @@ packages:
         assert_eq!(rendered_lock_file, rerendered_lock_file_two);
     }
 
+    /// The multichannel of a channel survives a roundtrip, and channels
+    /// without one are written without the key.
+    #[test]
+    fn test_multichannel_roundtrip() {
+        let lock_file_str = "\
+version: 7
+platforms:
+  - name: linux-64
+environments:
+  default:
+    channels:
+      - url: https://conda.anaconda.org/conda-forge/
+      - url: https://repo.anaconda.com/pkgs/main/
+        multichannel: defaults
+      - url: https://repo.anaconda.com/pkgs/r/
+        multichannel: defaults
+    packages:
+      linux-64: []
+packages: []
+";
+        let lock_file = LockFile::from_str_with_base_directory(lock_file_str, None).unwrap();
+        let environment = lock_file.environment(DEFAULT_ENVIRONMENT_NAME).unwrap();
+        let channels = environment.channels();
+        let multichannels: Vec<_> = channels
+            .iter()
+            .map(|channel| channel.multichannel.as_deref())
+            .collect();
+        assert_eq!(multichannels, [None, Some("defaults"), Some("defaults")]);
+
+        let rendered = lock_file.render_to_string().unwrap();
+        assert_eq!(rendered.matches("multichannel: defaults").count(), 2);
+        let reparsed = LockFile::from_str_with_base_directory(&rendered, None).unwrap();
+        assert_eq!(
+            reparsed
+                .environment(DEFAULT_ENVIRONMENT_NAME)
+                .unwrap()
+                .channels(),
+            channels
+        );
+        similar_asserts::assert_eq!(rendered, reparsed.render_to_string().unwrap());
+    }
+
     /// Verify that a source package with partial metadata (no version/subdir)
     /// round-trips correctly: `record()` returns `None`, the name is preserved,
     /// and re-serializing + re-parsing produces identical output.
@@ -1699,7 +1741,7 @@ packages:
         // This catches mismatches between PackageSelector (which serializes
         // the inner UrlOrPath via Display) and the package data (which
         // serializes via Verbatim, preferring the `given` string).
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
@@ -1773,7 +1815,7 @@ packages:
         // the package path. This fails because the selector serializes the
         // inner UrlOrPath (producing "/tmp/project/my_pkg") while the package
         // serializes via Verbatim (producing "file:///tmp/project/my_pkg").
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        let yaml: yaml_serde::Value = yaml_serde::from_str(&rendered).unwrap();
 
         let package_pypi_keys: std::collections::HashSet<&str> = yaml["packages"]
             .as_sequence()
