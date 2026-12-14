@@ -33,6 +33,7 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       e2e-s3: ${{ steps.filter.outputs.e2e-s3 }}
       e2e-vfs: ${{ steps.filter.outputs.e2e-vfs }}
+      e2e-shell: ${{ steps.filter.outputs.e2e-shell }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -78,6 +79,11 @@ jobs:
               - scripts/e2e/rattler-vfs-mount.nu
               - test-data/rattler-vfs/**
               - .github/workflows/e2e-rattler-vfs-tests.yml
+              - .github/workflows/ci.yml
+            e2e-shell:
+              - crates/rattler_shell/**
+              - scripts/e2e/rattler-shell-activation.nu
+              - .github/workflows/e2e-rattler-shell-tests.yml
               - .github/workflows/ci.yml
 
   lint:
@@ -125,6 +131,12 @@ jobs:
     if: needs.changes.outputs.e2e-vfs == 'true'
     uses: ./.github/workflows/e2e-rattler-vfs-tests.yml
 
+  e2e-shell:
+    name: E2E rattler_shell
+    needs: changes
+    if: needs.changes.outputs.e2e-shell == 'true'
+    uses: ./.github/workflows/e2e-rattler-shell-tests.yml
+
   # Deployment lives in docs.yaml; pull requests only check that the
   # py-rattler documentation builds.
   docs:
@@ -152,7 +164,7 @@ jobs:
   status:
     name: status
     if: always() && !cancelled()
-    needs: [changes, lint, security, rust, python, js, e2e-s3, e2e-vfs, docs]
+    needs: [changes, lint, security, rust, python, js, e2e-s3, e2e-vfs, e2e-shell, docs]
     runs-on: ubuntu-latest
     steps:
       - name: Check results of required jobs

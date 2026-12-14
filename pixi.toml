@@ -178,3 +178,24 @@ e2e-rattler-vfs = "nu scripts/e2e/rattler-vfs-mount.nu"
 [environments.rattler-vfs]
 features = ["rattler-vfs"]
 no-default-feature = true
+
+#------------------------------
+# rattler_shell activation E2E test
+#------------------------------
+[feature.rattler-shell]
+platforms = ["linux-64", "osx-64", "osx-arm64"]
+
+# The CI runners don't ship fish, and Linux runners don't ship zsh. On macOS
+# the test uses the SIP-protected system zsh instead.
+[feature.rattler-shell.dependencies]
+rattler = { path = "crates/rattler-bin" }
+nushell = ">=0.117,<0.118"
+fish = ">=4,<5"
+zsh = ">=5.9,<6"
+
+[feature.rattler-shell.tasks]
+e2e-rattler-shell = "nu scripts/e2e/rattler-shell-activation.nu"
+
+[environments.rattler-shell]
+features = ["rattler-shell"]
+no-default-feature = true
