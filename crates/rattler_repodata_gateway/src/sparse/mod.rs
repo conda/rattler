@@ -876,7 +876,7 @@ impl<'a> RecordParser<'a> {
                     url: compute_package_url(
                         &self.subdir_url,
                         self.base_url,
-                        &identifier.to_string(),
+                        entry.filename.filename,
                     ),
                     channel: Some(self.channel_name.clone()),
                     package_record,
