@@ -18,6 +18,51 @@ pub fn quote_args(args: &[String]) -> Vec<String> {
     }
 }
 
+/// Quotes a command for the registry, where Windows replaces `%1`, `%2`, ...
+/// with the opened file or URL before it runs the command.
+///
+/// Positional arguments and arguments with spaces get quotes so that each
+/// stays one argument; arguments that are already quoted stay as they are.
+/// When the command runs `cmd /C` or `cmd /K` and the text after the switch
+/// holds quotes, that text gets one more pair of quotes, because cmd strips
+/// its first and last quote.
+pub fn quote_registry_command(args: &[String]) -> Vec<String> {
+    let mut quoted: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            let is_quoted = arg.len() >= 2 && arg.starts_with('"') && arg.ends_with('"');
+            let is_positional = arg.strip_prefix('%').is_some_and(|index| {
+                !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+            });
+            if !is_quoted && (is_positional || arg.contains(' ')) {
+                format!("\"{arg}\"")
+            } else {
+                arg.clone()
+            }
+        })
+        .collect();
+
+    let runs_cmd = args.first().is_some_and(|program| {
+        let program = program.trim_matches('"').to_uppercase();
+        let name = program.rsplit(['\\', '/']).next().unwrap_or_default();
+        name == "CMD" || name == "CMD.EXE" || name == "%COMSPEC%"
+    });
+    if runs_cmd
+        && let Some(switch) = quoted
+            .iter()
+            .position(|arg| arg.eq_ignore_ascii_case("/C") || arg.eq_ignore_ascii_case("/K"))
+    {
+        let tail = quoted.split_off(switch + 1);
+        if tail.iter().any(|arg| arg.contains('"')) {
+            quoted.push(format!("\"{}\"", tail.join(" ")));
+        } else {
+            quoted.extend(tail);
+        }
+    }
+
+    quoted
+}
+
 pub fn quote_string(s: &str) -> String {
     let s = s.trim_matches('"').to_string();
     if s.starts_with('-') || s.starts_with(' ') {

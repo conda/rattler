@@ -285,11 +285,15 @@ impl WindowsMenu {
                 command.push(elem.resolve(&self.placeholders));
             }
 
-            if with_arg1 && !command.iter().any(|s| s.contains("%1")) {
-                command.push("\"%1\"".to_string());
+            if !with_arg1 {
+                return Ok(command);
             }
 
-            Ok(command)
+            if !command.iter().any(|s| s.contains("%1")) {
+                command.push("%1".to_string());
+            }
+
+            Ok(lex::quote_registry_command(&command))
         }
     }
 
@@ -731,7 +735,9 @@ mod tests {
         // Records its first two arguments, and moves the file into place only once both
         // are written because the hidden PowerShell command returns before it runs.
         let output = tmp_dir.path().join("arguments.txt");
-        let record = tmp_dir.path().join("record.bat");
+        let tools = tmp_dir.path().join("my tools");
+        fs::create_dir_all(&tools).unwrap();
+        let record = tools.join("record.bat");
         fs::write(
             &record,
             format!(
@@ -751,6 +757,16 @@ mod tests {
                 false,
                 false,
                 serde_json::json!(["cmd.exe", "/D", "/C", record]),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", record, "%1"]),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", record, "\"%1\""]),
             ),
         ] {
             let schema: MenuInstSchema = serde_json::from_value(serde_json::json!({
