@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::fmt::{Display, Write};
 use std::io;
 use std::sync::Arc;
 
@@ -165,18 +166,33 @@ async fn parse_records<R: AsRef<[u8]> + Send + 'static>(
             .map_err(FetchRepoDataError::IoError)?;
 
         let channel = channel_base_url.url().clone().redact().to_string();
-        let base_url = base_url.as_str();
-        let package_url = |path: &str| {
-            Url::parse(&format!("{base_url}{path}")).map_err(|err| {
+        // Shards append paths literally. For HTTP directories we can reuse the
+        // parsed base, but need `./` so a leading slash or a scheme-like name
+        // cannot replace the directory or host. Keep concatenation otherwise.
+        let join = matches!(base_url.scheme(), "http" | "https")
+            && base_url.path().ends_with('/')
+            && base_url.query().is_none()
+            && base_url.fragment().is_none();
+        let mut buffer = String::new();
+        let mut package_url = |path: &dyn Display| {
+            buffer.clear();
+            buffer.push_str(if join { "./" } else { base_url.as_str() });
+            write!(buffer, "{path}").expect("writing to a String cannot fail");
+            let url = if join {
+                base_url.join(&buffer)
+            } else {
+                Url::parse(&buffer)
+            };
+            url.map_err(|err| {
                 GatewayError::IoError(
                     format!("invalid package url for '{path}' in shard"),
                     io::Error::new(io::ErrorKind::InvalidData, err),
                 )
             })
         };
-        let record = |identifier: DistArchiveIdentifier, package_record: PackageRecord| {
+        let mut record = |identifier: DistArchiveIdentifier, package_record: PackageRecord| {
             Ok::<_, GatewayError>(Arc::new(RepoDataRecord {
-                url: package_url(&identifier.to_file_name())?,
+                url: package_url(&identifier)?,
                 channel: Some(channel.clone()),
                 package_record,
                 identifier,
@@ -247,7 +263,7 @@ async fn parse_records<R: AsRef<[u8]> + Send + 'static>(
             }
             records.push(Arc::new(RepoDataRecord {
                 url: match url {
-                    UrlOrPath::Path(path) => package_url(path.as_str())?,
+                    UrlOrPath::Path(path) => package_url(&path)?,
                     UrlOrPath::Url(url) => url,
                 },
                 channel: Some(channel.clone()),
@@ -276,7 +292,7 @@ async fn parse_records<R: AsRef<[u8]> + Send + 'static>(
             .filter(|identifier| identifier.identifier.name.eq_ignore_ascii_case(requested))
             .map(|identifier| {
                 Ok(RemovedPackage {
-                    url: package_url(&identifier.to_file_name())?,
+                    url: package_url(&identifier)?,
                     identifier,
                     channel: Some(channel.clone()),
                 })
@@ -918,6 +934,50 @@ mod tests {
                 "{action:?} may not download a shard"
             );
         }
+    }
+
+    /// Only absolute wheel URLs can change the host. All other wheel paths
+    /// are appended to the package base, even if they look like URL references.
+    #[tokio::test]
+    async fn parse_records_appends_wheel_paths() -> Result<(), Box<dyn std::error::Error>> {
+        let mut shard = Shard::default();
+        for (version, path) in [
+            ("1", "//other.org/a.whl"),
+            ("2", "a:b.whl"),
+            ("3", "https://other.org/b.whl"),
+        ] {
+            shard.v3.whl.insert(
+                format!("foo-{version}-0").parse()?,
+                WhlPackageRecord {
+                    url: path.parse()?,
+                    package_record: PackageRecord::new(
+                        PackageName::new_unchecked("foo"),
+                        Version::from_str(version)?,
+                        "0".parse()?,
+                    ),
+                },
+            );
+        }
+        let channel = Channel::from_url(Url::parse("https://example.com/channel/")?);
+        let records = super::parse_records(
+            rmp_serde::to_vec_named(&shard)?,
+            PackageName::new_unchecked("foo"),
+            channel.base_url,
+            Url::parse("https://example.com/channel/noarch/")?,
+        )
+        .await?;
+
+        let urls = records
+            .records()
+            .map(|(_, record)| &record.url)
+            .sorted()
+            .join("\n");
+        insta::assert_snapshot!(urls, @r"
+        https://example.com/channel/noarch///other.org/a.whl
+        https://example.com/channel/noarch/a:b.whl
+        https://other.org/b.whl
+        ");
+        Ok(())
     }
 
     /// A shard may keep the records of removed packages. Those records are
