@@ -550,10 +550,14 @@ impl WindowsMenu {
 
         let terminal_profile = terminal_profile.resolve(&self.placeholders);
 
+        // Windows Terminal passes `%1` on as is, so the item would receive it literally.
+        let mut command = self.launch_command()?;
+        command.retain(|arg| !lex::is_positional(arg));
+
         let profile = TerminalProfile {
             name: terminal_profile,
             icon: self.icon(),
-            commandline: lex::quote_command_line(&self.launch_command()?),
+            commandline: lex::quote_command_line(&command),
             starting_directory: self
                 .command
                 .working_dir
@@ -755,12 +759,51 @@ mod tests {
         assert!(matches!(result, Err(MenuInstError::InvalidMenuName(_))));
     }
 
+    /// Writes the arguments after `--` to the file in `MENUINST_RECORD_OUTPUT`,
+    /// one per line. Other tests run the test binary with only this test selected,
+    /// as a program that records how Windows split its command line.
+    #[test]
+    #[ignore = "run by other tests to record its arguments"]
+    fn record_arguments() {
+        let Some(output) = std::env::var_os("MENUINST_RECORD_OUTPUT") else {
+            return;
+        };
+        let arguments: String = std::env::args()
+            .skip_while(|argument| argument != "--")
+            .skip(1)
+            .map(|argument| argument + "\r\n")
+            .collect();
+        let output = PathBuf::from(output);
+        let partial = output.with_extension("tmp");
+        fs::write(&partial, arguments).unwrap();
+        fs::rename(&partial, &output).unwrap();
+    }
+
+    /// A program and arguments that run [`record_arguments`], to which a menu item
+    /// adds the arguments to record.
+    fn record_arguments_command() -> Vec<String> {
+        let test_name = module_path!()
+            .split_once("::")
+            .map_or("", |(_, module)| module);
+        vec![
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--exact".to_string(),
+            format!("{test_name}::record_arguments"),
+            "--ignored".to_string(),
+            "--".to_string(),
+        ]
+    }
+
     /// A menu item in a prefix whose path holds a space, which also ends up in the
     /// path of the script that activates the prefix. Its command runs a script that
     /// records the arguments it receives, which [`Recorder::run`] returns.
     struct Recorder {
         tmp_dir: tempfile::TempDir,
         script: String,
+        tools: PathBuf,
         output: PathBuf,
     }
 
@@ -787,6 +830,7 @@ mod tests {
             Self {
                 tmp_dir,
                 script,
+                tools,
                 output,
             }
         }
@@ -817,12 +861,18 @@ mod tests {
         }
 
         /// Hands the command line to `CreateProcess` unchanged, as Explorer and
-        /// Windows Terminal do, and returns the first two arguments the script
-        /// received, one per line.
+        /// Windows Terminal do, and returns what the script or
+        /// [`record_arguments`] recorded. `MENUINST_TOOLS` holds the directory of
+        /// the script.
         fn run(&self, command_line: &str) -> String {
-            let (program, arguments) = command_line.split_once(' ').unwrap();
+            let (program, arguments) = match command_line.strip_prefix('"') {
+                Some(rest) => rest.split_once("\" ").unwrap(),
+                None => command_line.split_once(' ').unwrap(),
+            };
             let mut child = Command::new(program)
                 .raw_arg(arguments)
+                .env("MENUINST_TOOLS", &self.tools)
+                .env("MENUINST_RECORD_OUTPUT", &self.output)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .spawn()
@@ -835,8 +885,9 @@ mod tests {
             let _ = child.kill();
             child.wait().unwrap();
 
-            let recorded = fs::read_to_string(&self.output).unwrap_or_default();
-            let _ = fs::remove_file(&self.output);
+            let recorded = fs::read_to_string(&self.output)
+                .unwrap_or_else(|_| panic!("nothing was recorded for {command_line}"));
+            fs::remove_file(&self.output).unwrap();
             recorded
         }
     }
@@ -855,23 +906,57 @@ mod tests {
             .join("it's $HOME.txt");
         let opened = opened.to_string_lossy();
 
-        for (activate, terminal, command) in [
-            (true, true, serde_json::json!([script, "%1"])),
-            (true, false, serde_json::json!([script, "%1"])),
+        let one_argument = format!("{opened}\r\n\r\n");
+        let program = record_arguments_command();
+        let with_program = |arguments: &[&str]| {
+            let mut command = program.clone();
+            command.extend(arguments.iter().map(ToString::to_string));
+            serde_json::json!(command)
+        };
+
+        for (activate, terminal, command, expected) in [
+            (
+                true,
+                true,
+                serde_json::json!([script, "%1"]),
+                one_argument.clone(),
+            ),
+            (
+                true,
+                false,
+                serde_json::json!([script, "%1"]),
+                one_argument.clone(),
+            ),
             (
                 false,
                 false,
                 serde_json::json!(["cmd.exe", "/D", "/C", script]),
+                one_argument.clone(),
             ),
             (
                 false,
                 false,
                 serde_json::json!(["cmd.exe", "/D", "/C", script, "%1"]),
+                one_argument.clone(),
             ),
             (
                 false,
                 false,
                 serde_json::json!(["cmd.exe", "/D", "/C", script, "\"%1\""]),
+                one_argument.clone(),
+            ),
+            (
+                false,
+                false,
+                serde_json::json!(["cmd.exe", "/D", "/C", "%MENUINST_TOOLS%\\record.bat", "%1"]),
+                one_argument.clone(),
+            ),
+            (false, false, with_program(&[]), format!("{opened}\r\n")),
+            (
+                false,
+                false,
+                with_program(&["--title=\"My App\"", "--file=%1"]),
+                format!("--title=My App\r\n--file={opened}\r\n"),
             ),
         ] {
             let menu = recorder.menu(serde_json::json!({
@@ -886,7 +971,7 @@ mod tests {
             let registry_command = menu.registry_command().unwrap();
             assert_eq!(
                 recorder.run(&registry_command.replace("%1", &opened)),
-                format!("{opened}\r\n\r\n"),
+                expected,
                 "activate: {activate}, terminal: {terminal}, command: {registry_command}"
             );
         }
@@ -897,24 +982,37 @@ mod tests {
     #[test]
     fn test_terminal_profile_starts_without_arguments() {
         let recorder = Recorder::new();
-        let menu = recorder.menu(serde_json::json!({
-            "name": "Item",
-            "description": "test",
-            "command": [recorder.script, "%*"],
-            "activate": true,
-            "terminal": true,
-            "platforms": { "win": { "terminal_profile": "Profile" } }
-        }));
+        let mut program_with_arg1 = record_arguments_command();
+        program_with_arg1.push("%1".to_string());
 
-        menu.register_windows_terminal(&mut WindowsTracker::default())
-            .unwrap();
+        for (activate, terminal, command, expected) in [
+            (
+                true,
+                true,
+                serde_json::json!([recorder.script, "%*"]),
+                "\r\n\r\n",
+            ),
+            (false, false, serde_json::json!(program_with_arg1), ""),
+        ] {
+            let menu = recorder.menu(serde_json::json!({
+                "name": "Item",
+                "description": "test",
+                "command": command,
+                "activate": activate,
+                "terminal": terminal,
+                "platforms": { "win": { "terminal_profile": "Profile" } }
+            }));
 
-        let settings_file = &menu.directories.windows_terminal_settings_files[0];
-        let settings: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(settings_file).unwrap()).unwrap();
-        let command_line = settings["profiles"]["list"][0]["commandline"]
-            .as_str()
-            .unwrap();
-        assert_eq!(recorder.run(command_line), "\r\n\r\n", "{command_line}");
+            menu.register_windows_terminal(&mut WindowsTracker::default())
+                .unwrap();
+
+            let settings_file = &menu.directories.windows_terminal_settings_files[0];
+            let settings: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(settings_file).unwrap()).unwrap();
+            let command_line = settings["profiles"]["list"][0]["commandline"]
+                .as_str()
+                .unwrap();
+            assert_eq!(recorder.run(command_line), expected, "{command_line}");
+        }
     }
 }
