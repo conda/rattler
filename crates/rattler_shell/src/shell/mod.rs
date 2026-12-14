@@ -613,11 +613,11 @@ impl Shell for Xonsh {
         validate_env_var_name(backup_key)?;
         Ok(writeln!(
             f,
-            r#"if "{backup_key}" in $env:
-    $env["{key}"] = $env["{backup_key}"]
-    del $env["{backup_key}"]
-elif "{key}" in $env:
-    del $env["{key}"]"#
+            r#"if "{backup_key}" in ${{...}}:
+    ${{...}}["{key}"] = ${{...}}["{backup_key}"]
+    del ${{...}}["{backup_key}"]
+elif "{key}" in ${{...}}:
+    del ${{...}}["{key}"]"#
         )?)
     }
 }
@@ -1679,11 +1679,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             out.trim(),
-            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in $env:
-    $env["CONDA_PREFIX"] = $env["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
-    del $env["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
-elif "CONDA_PREFIX" in $env:
-    del $env["CONDA_PREFIX"]"#
+            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in ${...}:
+    ${...}["CONDA_PREFIX"] = ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+    del ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+elif "CONDA_PREFIX" in ${...}:
+    del ${...}["CONDA_PREFIX"]"#
         );
 
         let mut out = String::new();
