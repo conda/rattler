@@ -18,15 +18,17 @@ pub fn quote_args(args: &[String]) -> Vec<String> {
     }
 }
 
-/// Quotes a command for the registry, where Windows replaces `%1`, `%2`, ...
-/// with the opened file or URL before it runs the command.
+/// Joins a program and its arguments into one command line for Windows to run
+/// as is, as file associations, URL protocols and Windows Terminal profiles do.
+/// For the registry, Windows first replaces `%1`, `%2`, ... with the opened
+/// file or URL.
 ///
 /// Positional arguments and arguments with spaces get quotes so that each
 /// stays one argument; arguments that are already quoted stay as they are.
 /// When the command runs `cmd /C` or `cmd /K` and the text after the switch
 /// holds quotes, that text gets one more pair of quotes, because cmd strips
 /// its first and last quote.
-pub fn quote_registry_command(args: &[String]) -> Vec<String> {
+pub fn quote_command_line(args: &[String]) -> String {
     let mut quoted: Vec<String> = args
         .iter()
         .map(|arg| {
@@ -60,7 +62,7 @@ pub fn quote_registry_command(args: &[String]) -> Vec<String> {
         }
     }
 
-    quoted
+    quoted.join(" ")
 }
 
 pub fn quote_string(s: &str) -> String {
