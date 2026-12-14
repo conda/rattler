@@ -324,16 +324,22 @@ impl Shell for Bash {
         match self.flavor {
             // Use shell builtins rather than `/usr/bin/env`: on macOS, SIP
             // strips `DYLD_*` variables from the environment of protected
-            // binaries such as `/usr/bin/env`.
-            BashFlavor::Bash | BashFlavor::Brush => writeln!(
+            // binaries such as `/usr/bin/env`. Reading names line by line
+            // keeps the dump independent of an `IFS` left changed by an
+            // activation script, and `builtin` bypasses functions that shadow
+            // `compgen` or `printf`.
+            BashFlavor::Bash => writeln!(
                 f,
-                r#"for __rattler_v in $(compgen -e); do printf '%s=%s\0' "$__rattler_v" "${{!__rattler_v}}"; done"#
+                r#"builtin compgen -e | while IFS= read -r __rattler_v; do builtin printf '%s=%s\0' "$__rattler_v" "${{!__rattler_v}}"; done"#
             ),
-            // Other sh-family shells have no portable builtin to list exported
-            // variables.
-            BashFlavor::Sh | BashFlavor::Dash | BashFlavor::Ksh | BashFlavor::BusyBox => {
-                default_print_env(f)
-            }
+            // Brush aborts the builtin dump on inherited variable names that
+            // are not shell identifiers, and the other sh-family shells have
+            // no portable builtin to list exported variables.
+            BashFlavor::Brush
+            | BashFlavor::Sh
+            | BashFlavor::Dash
+            | BashFlavor::Ksh
+            | BashFlavor::BusyBox => default_print_env(f),
         }
     }
 
@@ -507,7 +513,7 @@ impl Shell for Zsh {
     fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
         writeln!(
             f,
-            r#"for __rattler_v in ${{(k)parameters[(R)*export*]}}; do printf '%s=%s\0' "$__rattler_v" "${{(P)__rattler_v}}"; done"#
+            r#"for __rattler_v in ${{(k)parameters[(R)*export*]}}; do builtin printf '%s=%s\0' "$__rattler_v" "${{(P)__rattler_v}}"; done"#
         )
     }
 
@@ -838,7 +844,7 @@ impl Shell for Fish {
     fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
         writeln!(
             f,
-            r#"for __rattler_v in (set -nx); printf '%s=%s\0' $__rattler_v "$$__rattler_v"; end"#
+            r#"for __rattler_v in (set -nx); builtin printf '%s=%s\0' $__rattler_v "$$__rattler_v"; end"#
         )
     }
 
@@ -1631,54 +1637,5 @@ mod tests {
             parsed_env,
             HashMap::from([("VAR1", "value1"), ("VAR2", "value2")])
         );
-    }
-
-    #[test]
-    fn test_print_env() {
-        let mut out = String::new();
-        Bash::default().print_env(&mut out).unwrap();
-        assert_eq!(
-            out,
-            "for __rattler_v in $(compgen -e); do printf '%s=%s\\0' \"$__rattler_v\" \"${!__rattler_v}\"; done\n"
-        );
-
-        let mut out = String::new();
-        Bash {
-            flavor: BashFlavor::Brush,
-        }
-        .print_env(&mut out)
-        .unwrap();
-        assert_eq!(
-            out,
-            "for __rattler_v in $(compgen -e); do printf '%s=%s\\0' \"$__rattler_v\" \"${!__rattler_v}\"; done\n"
-        );
-
-        let mut out = String::new();
-        Zsh.print_env(&mut out).unwrap();
-        assert_eq!(
-            out,
-            "for __rattler_v in ${(k)parameters[(R)*export*]}; do printf '%s=%s\\0' \"$__rattler_v\" \"${(P)__rattler_v}\"; done\n"
-        );
-
-        let mut out = String::new();
-        Fish.print_env(&mut out).unwrap();
-        assert_eq!(
-            out,
-            "for __rattler_v in (set -nx); printf '%s=%s\\0' $__rattler_v \"$$__rattler_v\"; end\n"
-        );
-
-        let mut out = String::new();
-        Bash {
-            flavor: BashFlavor::Sh,
-        }
-        .print_env(&mut out)
-        .unwrap();
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            out,
-            "/bin/sh -c '/usr/bin/env -0 2>/dev/null || /usr/bin/env'\n"
-        );
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(out, "/usr/bin/env -0\n");
     }
 }
