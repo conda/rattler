@@ -977,6 +977,66 @@ fn file_entry_replaces_existing_symlink_without_following_it() {
     assert_eq!(std::fs::read(dest.join("victim")).unwrap(), b"new");
 }
 
+/// [`ExtractResult`] describes the complete input stream, including large
+/// non-extracted entries (`metadata.json`) placed after the inner tar archives
+/// that exceed the bounded async channel capacity.
+#[tokio::test]
+async fn async_conda_hashes_trailing_metadata_entry_after_payload() {
+    let mut tar = RawTar::default();
+    tar.file("payload.bin", b"complete");
+    let pkg_tar = tar.finish();
+
+    let mut info = RawTar::default();
+    info.file(
+        "info/index.json",
+        br#"{"name":"early-finish","version":"1.0","build":"0","build_number":0,"subdir":"noarch","depends":[]}"#,
+    );
+    let info_tar = info.finish();
+
+    // Put a padded `metadata.json` larger than the bounded channel capacity
+    // AFTER both tar.zst entries so the worker must keep consuming and the pump
+    // must hash the entire stream without deadlocking.
+    let mut metadata = br#"{"conda_pkg_format_version": 2}"#.to_vec();
+    metadata.resize(CHUNK_SIZE * 16, b' ');
+
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file("info-early-finish-1.0-0.tar.zst", options)
+        .unwrap();
+    writer
+        .write_all(&zstd::stream::encode_all(Cursor::new(info_tar), 3).unwrap())
+        .unwrap();
+    writer
+        .start_file("pkg-early-finish-1.0-0.tar.zst", options)
+        .unwrap();
+    writer
+        .write_all(&zstd::stream::encode_all(Cursor::new(pkg_tar), 3).unwrap())
+        .unwrap();
+    writer.start_file("metadata.json", options).unwrap();
+    writer.write_all(&metadata).unwrap();
+    let conda = writer.finish().unwrap().into_inner();
+
+    let dest = fresh_dir("hash_after_early_worker_completion");
+    let result = tokio::time::timeout(
+        TEST_TIMEOUT,
+        rattler_package_streaming::tokio::async_read::extract_conda(conda.as_slice(), &dest),
+    )
+    .await
+    .expect("extraction hung while consuming trailing bytes")
+    .expect("valid conda archive with large trailing metadata.json was rejected");
+
+    assert_eq!(
+        digests(&result),
+        (sha256_hex(&conda), md5_hex(&conda), conda.len() as u64)
+    );
+    assert_eq!(
+        std::fs::read(dest.join("payload.bin")).unwrap(),
+        b"complete"
+    );
+}
+
 /// [`ExtractResult`] describes the complete input stream, including bytes
 /// after a `.conda` archive's zip central directory.
 #[tokio::test]
@@ -990,7 +1050,7 @@ async fn async_conda_hashes_trailing_input_after_central_directory() {
     // after the archive contents are complete.
     conda.resize(CHUNK_SIZE * 16, 0xa5);
 
-    let dest = fresh_dir("hash_after_early_worker_completion");
+    let dest = fresh_dir("hash_trailing_input_after_central_directory");
     let result = tokio::time::timeout(
         TEST_TIMEOUT,
         rattler_package_streaming::tokio::async_read::extract_conda(conda.as_slice(), &dest),
