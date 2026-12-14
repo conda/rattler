@@ -2,79 +2,30 @@
 //! [`std::io::Read`] and [`std::io::Seek`] like a [`std::fs::File`] or a [`std::io::Cursor<T>`].
 
 use crate::ExtractError;
+use crate::conda::{CondaZipArchive, CondaZipSection};
 use crate::read::{stream_tar_bz2, stream_tar_zst};
 use rattler_conda_types::package::CondaArchiveType;
 use rattler_conda_types::package::PackageFile;
 use std::fs::File;
 use std::io::Write;
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek},
     path::Path,
 };
 use tar::Archive;
-use zip::CompressionMethod;
-
-fn stream_conda_zip_entry<'a, R: Read + Seek + 'a>(
-    mut archive: zip::ZipArchive<R>,
-    file_name: &str,
-) -> Result<tar::Archive<impl Read + Sized + use<'a, R>>, ExtractError> {
-    // Find the offset and size of the file in the zip.
-    let (offset, size) = {
-        let entry = archive.by_name(file_name)?;
-
-        // Make sure the file is uncompressed.
-        if entry.compression() != CompressionMethod::Stored {
-            return Err(ExtractError::UnsupportedCompressionMethod);
-        }
-
-        (
-            entry
-                .data_start()
-                .expect("data_start is available after reading entry"),
-            entry.size(),
-        )
-    };
-
-    // Seek to the position of the file
-    let mut reader = archive.into_inner();
-    reader.seek(SeekFrom::Start(offset))?;
-
-    // Given the bytes in the zip archive of the file, decode it as a zst compressed tar file.
-    stream_tar_zst(reader.take(size))
-}
 
 /// Stream the info section of a `.conda` package as a tar archive.
 pub fn stream_conda_info<'a>(
     reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
-    let archive = zip::ZipArchive::new(reader)?;
-
-    // Find the info entry in the archive
-    let file_name = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|file_name| file_name.starts_with("info-") && file_name.ends_with(".tar.zst"))
-        .ok_or(ExtractError::MissingComponent)?
-        .into_owned();
-
-    stream_conda_zip_entry(archive, &file_name)
+    stream_tar_zst(CondaZipArchive::open(reader)?.into_stored_section(CondaZipSection::Info)?)
 }
 
 /// Stream the content section of a `.conda` package as a tar archive.
 pub fn stream_conda_content<'a>(
     reader: impl Read + Seek + 'a,
 ) -> Result<tar::Archive<impl Read + Sized + 'a>, ExtractError> {
-    let archive = zip::ZipArchive::new(reader)?;
-
-    // Find the content entry in the archive
-    let file_name = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|file_name| file_name.starts_with("pkg-") && file_name.ends_with(".tar.zst"))
-        .ok_or(ExtractError::MissingComponent)?
-        .into_owned();
-
-    stream_conda_zip_entry(archive, &file_name)
+    stream_tar_zst(CondaZipArchive::open(reader)?.into_stored_section(CondaZipSection::Pkg)?)
 }
 
 fn get_file_from_archive(

@@ -2,7 +2,7 @@
 //!
 //! Sparse range requests where supported (via
 //! [`crate::archive::PackageArchive`]), with a streaming full-download
-//! fallback that aborts once the target file has been read. To read multiple
+//! fallback that reads the whole package so it can check every member. To read multiple
 //! files from one package, open a [`crate::archive::PackageArchive`] instead.
 
 use rattler_conda_types::package::{CondaArchiveType, PackageFile};
