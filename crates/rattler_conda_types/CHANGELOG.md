@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.60.0...rattler_conda_types-v0.60.1) - 2026-12-14
+
+### Fixed
+
+- *(conda_types)* preserve bracket attributes on URL-based MatchSpecs ([#3138](https://github.com/conda/rattler/pull/3138))
+
 ## [0.60.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.59.1...rattler_conda_types-v0.60.0) - 2026-12-10
 
 ### Added

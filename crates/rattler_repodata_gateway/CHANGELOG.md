@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.1...rattler_repodata_gateway-v0.39.2) - 2026-12-14
+
+### Fixed
+
+- *(gateway)* apply every pattern spec that matches a package name ([#3360](https://github.com/conda/rattler/pull/3360))
+
 ## [0.39.1](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.0...rattler_repodata_gateway-v0.39.1) - 2026-12-10
 
 ### Other

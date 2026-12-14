@@ -1,6 +1,6 @@
 [package]
 name = "rattler_azure"
-version = "0.1.1"
+version = "0.2.0"
 description = "A crate to streamline interaction with Azure Blob storage for rattler"
 categories.workspace = true
 repository.workspace = true
