@@ -1872,6 +1872,22 @@ async fn assert_all_conda_readers_reject(label: &str, bytes: &[u8]) {
             .unwrap_or_else(|| panic!("{label}: PackageArchive::from_path should reject"));
         assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
 
+        let app = axum::Router::new().fallback_service(tower_http::services::ServeDir::new(&dir));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = Url::parse(&format!("http://{addr}/test-1.0-0.conda")).unwrap();
+        let client = reqwest_middleware::ClientWithMiddleware::from(reqwest::Client::new());
+        let err = rattler_package_streaming::reqwest::full_download::fetch_file_from_remote_full_download(
+            &client,
+            &url,
+            Path::new("info/index.json"),
+        )
+        .await
+        .expect_err(&format!("{label}: full-download fetch should reject"));
+        assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
     }
 }
 

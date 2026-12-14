@@ -85,10 +85,11 @@ pub async fn fetch_file_from_remote_full_download(
                     let decoder = ZstdDecoder::new(buf_entry);
                     let mut archive = tokio_tar::Archive::new(decoder);
                     found = get_file_from_tar_archive(&mut archive, target_path).await?;
-                    break;
                 }
 
-                // Skip to the next entry (required by async_zip API)
+                // Keep reading local headers after the target member, so a
+                // later member the selector rejects is not missed. Skipping
+                // to the next entry is required by the async_zip API.
                 (.., zip_reader) = entry
                     .skip()
                     .await
