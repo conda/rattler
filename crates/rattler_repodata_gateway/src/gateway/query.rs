@@ -1213,7 +1213,6 @@ impl QueryExecutor {
                     if let SourceSpecs::Input(input_specs) = &mut pending.specs {
                         input_specs.push(spec.clone());
                     }
-                    break;
                 }
             }
         }
