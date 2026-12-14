@@ -4,7 +4,7 @@
 <a href=#2 id=2 data-nosnippet>2</a>//!
 <a href=#3 id=3 data-nosnippet>3</a>//! Sparse range requests where supported (via
 <a href=#4 id=4 data-nosnippet>4</a>//! [`crate::archive::PackageArchive`]), with a streaming full-download
-<a href=#5 id=5 data-nosnippet>5</a>//! fallback that aborts once the target file has been read. To read multiple
+<a href=#5 id=5 data-nosnippet>5</a>//! fallback that reads the whole package so it can check every member. To read multiple
 <a href=#6 id=6 data-nosnippet>6</a>//! files from one package, open a [`crate::archive::PackageArchive`] instead.
 <a href=#7 id=7 data-nosnippet>7</a>
 <a href=#8 id=8 data-nosnippet>8</a></span><span class="kw">use </span>rattler_conda_types::package::{CondaArchiveType, PackageFile};

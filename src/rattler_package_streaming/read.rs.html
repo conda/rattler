@@ -4,16 +4,16 @@
 <a href=#2 id=2 data-nosnippet>2</a>//! [`std::io::Read`] trait.
 <a href=#3 id=3 data-nosnippet>3</a>
 <a href=#4 id=4 data-nosnippet>4</a></span><span class="kw">use super</span>::{ExtractError, ExtractResult};
-<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span>std::io::{Seek, SeekFrom, copy};
-<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>std::mem::ManuallyDrop;
-<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>std::{
-<a href=#8 id=8 data-nosnippet>8</a>    collections::HashSet,
-<a href=#9 id=9 data-nosnippet>9</a>    ffi::OsStr,
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::conda::{CondaMemberSelector, CondaZipArchive, CondaZipSection};
+<a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>std::io::copy;
+<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>std::mem::ManuallyDrop;
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>std::{
+<a href=#9 id=9 data-nosnippet>9</a>    collections::HashSet,
 <a href=#10 id=10 data-nosnippet>10</a>    io::Read,
 <a href=#11 id=11 data-nosnippet>11</a>    path::{Component, Path, PathBuf},
 <a href=#12 id=12 data-nosnippet>12</a>};
 <a href=#13 id=13 data-nosnippet>13</a><span class="kw">use </span>tempfile::SpooledTempFile;
-<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span>zip::read::{ZipArchive, ZipFile, read_zipfile_from_stream};
+<a href=#14 id=14 data-nosnippet>14</a><span class="kw">use </span>zip::read::{ZipFile, read_zipfile_from_stream};
 <a href=#15 id=15 data-nosnippet>15</a>
 <a href=#16 id=16 data-nosnippet>16</a><span class="doccomment">/// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
 <a href=#17 id=17 data-nosnippet>17</a>/// that do not support timestamps before 1980.
@@ -80,106 +80,106 @@
 <a href=#78 id=78 data-nosnippet>78</a>    destination: <span class="kw-2">&amp;</span>Path,
 <a href=#79 id=79 data-nosnippet>79</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
 <a href=#80 id=80 data-nosnippet>80</a>    std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)<span class="question-mark">?</span>;
-<a href=#81 id=81 data-nosnippet>81</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(file) = read_zipfile_from_stream(<span class="kw-2">&amp;mut </span>reader)<span class="question-mark">? </span>{
-<a href=#82 id=82 data-nosnippet>82</a>        extract_zipfile(file, destination)<span class="question-mark">?</span>;
-<a href=#83 id=83 data-nosnippet>83</a>    }
-<a href=#84 id=84 data-nosnippet>84</a>    copy(<span class="kw-2">&amp;mut </span>reader, <span class="kw-2">&amp;mut </span>std::io::sink())<span class="question-mark">?</span>;
-<a href=#85 id=85 data-nosnippet>85</a>    <span class="prelude-val">Ok</span>(())
-<a href=#86 id=86 data-nosnippet>86</a>}
-<a href=#87 id=87 data-nosnippet>87</a>
-<a href=#88 id=88 data-nosnippet>88</a><span class="doccomment">/// Extracts the contents of a .conda package archive by fully reading the stream and then decompressing
-<a href=#89 id=89 data-nosnippet>89</a></span><span class="kw">pub fn </span>extract_conda_via_buffering(
-<a href=#90 id=90 data-nosnippet>90</a>    reader: <span class="kw">impl </span>Read,
-<a href=#91 id=91 data-nosnippet>91</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#92 id=92 data-nosnippet>92</a>) -&gt; <span class="prelude-ty">Result</span>&lt;ExtractResult, ExtractError&gt; {
-<a href=#93 id=93 data-nosnippet>93</a>    process_with_hashing(reader, |reader| {
-<a href=#94 id=94 data-nosnippet>94</a>        extract_conda_via_buffering_without_hashing(reader, destination)
-<a href=#95 id=95 data-nosnippet>95</a>    })
-<a href=#96 id=96 data-nosnippet>96</a>}
-<a href=#97 id=97 data-nosnippet>97</a>
-<a href=#98 id=98 data-nosnippet>98</a><span class="doccomment">/// Extracts a buffered `.conda` package without computing its package hashes.
-<a href=#99 id=99 data-nosnippet>99</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>extract_conda_via_buffering_without_hashing(
-<a href=#100 id=100 data-nosnippet>100</a>    <span class="kw-2">mut </span>reader: <span class="kw">impl </span>Read,
-<a href=#101 id=101 data-nosnippet>101</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#102 id=102 data-nosnippet>102</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
-<a href=#103 id=103 data-nosnippet>103</a>    <span class="comment">// delete destination first, as this method is usually used as a fallback from a failed streaming decompression
-<a href=#104 id=104 data-nosnippet>104</a>    </span><span class="kw">if </span>destination.exists() {
-<a href=#105 id=105 data-nosnippet>105</a>        std::fs::remove_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)<span class="question-mark">?</span>;
-<a href=#106 id=106 data-nosnippet>106</a>    }
-<a href=#107 id=107 data-nosnippet>107</a>    std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)<span class="question-mark">?</span>;
-<a href=#108 id=108 data-nosnippet>108</a>
-<a href=#109 id=109 data-nosnippet>109</a>    <span class="comment">// Create a SpooledTempFile with a 5MB limit
-<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>temp_file = SpooledTempFile::new(<span class="number">5 </span>* <span class="number">1024 </span>* <span class="number">1024</span>);
-<a href=#111 id=111 data-nosnippet>111</a>    copy(<span class="kw-2">&amp;mut </span>reader, <span class="kw-2">&amp;mut </span>temp_file)<span class="question-mark">?</span>;
-<a href=#112 id=112 data-nosnippet>112</a>    temp_file.seek(SeekFrom::Start(<span class="number">0</span>))<span class="question-mark">?</span>;
-<a href=#113 id=113 data-nosnippet>113</a>    <span class="kw">let </span><span class="kw-2">mut </span>archive = ZipArchive::new(temp_file)<span class="question-mark">?</span>;
-<a href=#114 id=114 data-nosnippet>114</a>
-<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">for </span>index <span class="kw">in </span><span class="number">0</span>..archive.len() {
-<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">let </span>file = archive.by_index(index)<span class="question-mark">?</span>;
-<a href=#117 id=117 data-nosnippet>117</a>        extract_zipfile(file, destination)<span class="question-mark">?</span>;
-<a href=#118 id=118 data-nosnippet>118</a>    }
-<a href=#119 id=119 data-nosnippet>119</a>    <span class="prelude-val">Ok</span>(())
-<a href=#120 id=120 data-nosnippet>120</a>}
-<a href=#121 id=121 data-nosnippet>121</a>
-<a href=#122 id=122 data-nosnippet>122</a><span class="kw">fn </span>extract_zipfile&lt;R: std::io::Read&gt;(
-<a href=#123 id=123 data-nosnippet>123</a>    zip_file: ZipFile&lt;<span class="lifetime">'_</span>, R&gt;,
-<a href=#124 id=124 data-nosnippet>124</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#125 id=125 data-nosnippet>125</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
-<a href=#126 id=126 data-nosnippet>126</a>    <span class="comment">// If an error occurs while we are reading the contents of the zip we don't want to
-<a href=#127 id=127 data-nosnippet>127</a>    // seek to the end of the file. Using [`ManuallyDrop`] we prevent `drop` to be called on
-<a href=#128 id=128 data-nosnippet>128</a>    // the `file` in case the stack unwinds.
-<a href=#129 id=129 data-nosnippet>129</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>file = ManuallyDrop::new(zip_file);
-<a href=#130 id=130 data-nosnippet>130</a>
-<a href=#131 id=131 data-nosnippet>131</a>    <span class="kw">if </span>file
-<a href=#132 id=132 data-nosnippet>132</a>        .mangled_name()<span class="question-mark">?
-<a href=#133 id=133 data-nosnippet>133</a>        </span>.file_name()
-<a href=#134 id=134 data-nosnippet>134</a>        .map(OsStr::to_string_lossy)
-<a href=#135 id=135 data-nosnippet>135</a>        .is_some_and(|file_name| file_name.ends_with(<span class="string">".tar.zst"</span>))
-<a href=#136 id=136 data-nosnippet>136</a>    {
-<a href=#137 id=137 data-nosnippet>137</a>        <span class="kw">let </span><span class="kw-2">mut </span>archive = stream_tar_zst(<span class="kw-2">&amp;mut *</span>file)<span class="question-mark">?</span>;
-<a href=#138 id=138 data-nosnippet>138</a>        unpack_tar_archive_sync(<span class="kw-2">&amp;mut </span>archive, destination)<span class="question-mark">?</span>;
-<a href=#139 id=139 data-nosnippet>139</a>        drain_decoder(archive.into_inner())<span class="question-mark">?</span>;
-<a href=#140 id=140 data-nosnippet>140</a>    } <span class="kw">else </span>{
-<a href=#141 id=141 data-nosnippet>141</a>        <span class="comment">// Manually read to the end of the stream if that didn't happen.
-<a href=#142 id=142 data-nosnippet>142</a>        </span>std::io::copy(<span class="kw-2">&amp;mut *</span>file, <span class="kw-2">&amp;mut </span>std::io::sink())<span class="question-mark">?</span>;
-<a href=#143 id=143 data-nosnippet>143</a>    }
-<a href=#144 id=144 data-nosnippet>144</a>
-<a href=#145 id=145 data-nosnippet>145</a>    <span class="comment">// Take the file out of the [`ManuallyDrop`] to properly drop it.
-<a href=#146 id=146 data-nosnippet>146</a>    </span><span class="kw">let _ </span>= ManuallyDrop::into_inner(file);
-<a href=#147 id=147 data-nosnippet>147</a>
-<a href=#148 id=148 data-nosnippet>148</a>    <span class="prelude-val">Ok</span>(())
-<a href=#149 id=149 data-nosnippet>149</a>}
-<a href=#150 id=150 data-nosnippet>150</a>
-<a href=#151 id=151 data-nosnippet>151</a><span class="doccomment">/// Unpacks a tar archive into `destination`.
-<a href=#152 id=152 data-nosnippet>152</a>///
-<a href=#153 id=153 data-nosnippet>153</a>/// Entry paths are sanitized like [`tar::Entry::unpack_in`] does, but each
-<a href=#154 id=154 data-nosnippet>154</a>/// parent directory is validated against the destination only the first time
-<a href=#155 id=155 data-nosnippet>155</a>/// it is seen. `unpack_in` canonicalizes both the parent and the destination
-<a href=#156 id=156 data-nosnippet>156</a>/// for every entry, which dominates extraction time on Windows.
-<a href=#157 id=157 data-nosnippet>157</a>///
-<a href=#158 id=158 data-nosnippet>158</a>/// Mtimes are set manually with clamping (to `SAFE_MTIME_FLOOR`) and error
-<a href=#159 id=159 data-nosnippet>159</a>/// handling, so filesystems like exFAT that cannot represent timestamps
-<a href=#160 id=160 data-nosnippet>160</a>/// before 1980-01-01 do not fail the extraction.
-<a href=#161 id=161 data-nosnippet>161</a></span><span class="kw">fn </span>unpack_tar_archive_sync&lt;R: Read&gt;(
-<a href=#162 id=162 data-nosnippet>162</a>    archive: <span class="kw-2">&amp;mut </span>tar::Archive&lt;R&gt;,
-<a href=#163 id=163 data-nosnippet>163</a>    destination: <span class="kw-2">&amp;</span>Path,
-<a href=#164 id=164 data-nosnippet>164</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
-<a href=#165 id=165 data-nosnippet>165</a>    archive.set_preserve_mtime(<span class="bool-val">false</span>);
-<a href=#166 id=166 data-nosnippet>166</a>
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="comment">// Canonicalized so the containment checks, which canonicalize each
-<a href=#168 id=168 data-nosnippet>168</a>    // parent, compare paths of the same form. On Windows this is the `\\?\`
-<a href=#169 id=169 data-nosnippet>169</a>    // verbatim form, which also lifts the MAX_PATH limit.
-<a href=#170 id=170 data-nosnippet>170</a>    </span><span class="kw">let </span>destination = std::fs::canonicalize(destination).map_err(ExtractError::IoError)<span class="question-mark">?</span>;
-<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">let </span><span class="kw-2">mut </span>validated_parents: HashSet&lt;PathBuf&gt; = HashSet::new();
-<a href=#172 id=172 data-nosnippet>172</a>
-<a href=#173 id=173 data-nosnippet>173</a>    <span class="kw">for </span>entry <span class="kw">in </span>archive.entries().map_err(ExtractError::IoError)<span class="question-mark">? </span>{
-<a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">let </span><span class="kw-2">mut </span>entry = entry.map_err(ExtractError::IoError)<span class="question-mark">?</span>;
-<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">let </span>entry_type = entry.header().entry_type();
-<a href=#176 id=176 data-nosnippet>176</a>        <span class="kw">let </span>mtime = entry.header().mtime().unwrap_or(<span class="number">0</span>);
-<a href=#177 id=177 data-nosnippet>177</a>        <span class="kw">let </span>entry_path = entry.path().map_err(ExtractError::IoError)<span class="question-mark">?</span>.into_owned();
-<a href=#178 id=178 data-nosnippet>178</a>        <span class="comment">// Old tar formats mark directories with a trailing slash only.
-<a href=#179 id=179 data-nosnippet>179</a>        </span><span class="kw">let </span>is_regular_file = entry_type.is_file()
-<a href=#180 id=180 data-nosnippet>180</a>            &amp;&amp; !(entry.header().as_ustar().is_none() &amp;&amp; entry.path_bytes().ends_with(<span class="string">b"/"</span>));
+<a href=#81 id=81 data-nosnippet>81</a>    <span class="kw">let </span><span class="kw-2">mut </span>selector = CondaMemberSelector::default();
+<a href=#82 id=82 data-nosnippet>82</a>    <span class="kw">while let </span><span class="prelude-val">Some</span>(file) = read_zipfile_from_stream(<span class="kw-2">&amp;mut </span>reader)<span class="question-mark">? </span>{
+<a href=#83 id=83 data-nosnippet>83</a>        extract_zipfile(file, destination, <span class="kw-2">&amp;mut </span>selector)<span class="question-mark">?</span>;
+<a href=#84 id=84 data-nosnippet>84</a>    }
+<a href=#85 id=85 data-nosnippet>85</a>    selector.finish()<span class="question-mark">?</span>;
+<a href=#86 id=86 data-nosnippet>86</a>    copy(<span class="kw-2">&amp;mut </span>reader, <span class="kw-2">&amp;mut </span>std::io::sink())<span class="question-mark">?</span>;
+<a href=#87 id=87 data-nosnippet>87</a>    <span class="prelude-val">Ok</span>(())
+<a href=#88 id=88 data-nosnippet>88</a>}
+<a href=#89 id=89 data-nosnippet>89</a>
+<a href=#90 id=90 data-nosnippet>90</a><span class="doccomment">/// Extracts the contents of a .conda package archive by fully reading the stream and then decompressing
+<a href=#91 id=91 data-nosnippet>91</a></span><span class="kw">pub fn </span>extract_conda_via_buffering(
+<a href=#92 id=92 data-nosnippet>92</a>    reader: <span class="kw">impl </span>Read,
+<a href=#93 id=93 data-nosnippet>93</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#94 id=94 data-nosnippet>94</a>) -&gt; <span class="prelude-ty">Result</span>&lt;ExtractResult, ExtractError&gt; {
+<a href=#95 id=95 data-nosnippet>95</a>    process_with_hashing(reader, |reader| {
+<a href=#96 id=96 data-nosnippet>96</a>        extract_conda_via_buffering_without_hashing(reader, destination)
+<a href=#97 id=97 data-nosnippet>97</a>    })
+<a href=#98 id=98 data-nosnippet>98</a>}
+<a href=#99 id=99 data-nosnippet>99</a>
+<a href=#100 id=100 data-nosnippet>100</a><span class="doccomment">/// Extracts a buffered `.conda` package without computing its package hashes.
+<a href=#101 id=101 data-nosnippet>101</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>extract_conda_via_buffering_without_hashing(
+<a href=#102 id=102 data-nosnippet>102</a>    <span class="kw-2">mut </span>reader: <span class="kw">impl </span>Read,
+<a href=#103 id=103 data-nosnippet>103</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#104 id=104 data-nosnippet>104</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
+<a href=#105 id=105 data-nosnippet>105</a>    <span class="comment">// delete destination first, as this method is usually used as a fallback from a failed streaming decompression
+<a href=#106 id=106 data-nosnippet>106</a>    </span><span class="kw">if </span>destination.exists() {
+<a href=#107 id=107 data-nosnippet>107</a>        std::fs::remove_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)<span class="question-mark">?</span>;
+<a href=#108 id=108 data-nosnippet>108</a>    }
+<a href=#109 id=109 data-nosnippet>109</a>    std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)<span class="question-mark">?</span>;
+<a href=#110 id=110 data-nosnippet>110</a>
+<a href=#111 id=111 data-nosnippet>111</a>    <span class="comment">// Create a SpooledTempFile with a 5MB limit
+<a href=#112 id=112 data-nosnippet>112</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>temp_file = SpooledTempFile::new(<span class="number">5 </span>* <span class="number">1024 </span>* <span class="number">1024</span>);
+<a href=#113 id=113 data-nosnippet>113</a>    copy(<span class="kw-2">&amp;mut </span>reader, <span class="kw-2">&amp;mut </span>temp_file)<span class="question-mark">?</span>;
+<a href=#114 id=114 data-nosnippet>114</a>    <span class="kw">let </span><span class="kw-2">mut </span>archive = CondaZipArchive::open(temp_file)<span class="question-mark">?</span>;
+<a href=#115 id=115 data-nosnippet>115</a>    <span class="kw">for </span>section <span class="kw">in </span>[CondaZipSection::Pkg, CondaZipSection::Info] {
+<a href=#116 id=116 data-nosnippet>116</a>        extract_section(archive.section(section)<span class="question-mark">?</span>, destination)<span class="question-mark">?</span>;
+<a href=#117 id=117 data-nosnippet>117</a>    }
+<a href=#118 id=118 data-nosnippet>118</a>    <span class="prelude-val">Ok</span>(())
+<a href=#119 id=119 data-nosnippet>119</a>}
+<a href=#120 id=120 data-nosnippet>120</a>
+<a href=#121 id=121 data-nosnippet>121</a><span class="doccomment">/// Unpacks the streamed ZIP member `zip_file` if it is the `info-` or `pkg-`
+<a href=#122 id=122 data-nosnippet>122</a>/// member, and skips over it otherwise.
+<a href=#123 id=123 data-nosnippet>123</a></span><span class="kw">fn </span>extract_zipfile&lt;R: std::io::Read&gt;(
+<a href=#124 id=124 data-nosnippet>124</a>    zip_file: ZipFile&lt;<span class="lifetime">'_</span>, R&gt;,
+<a href=#125 id=125 data-nosnippet>125</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#126 id=126 data-nosnippet>126</a>    selector: <span class="kw-2">&amp;mut </span>CondaMemberSelector,
+<a href=#127 id=127 data-nosnippet>127</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
+<a href=#128 id=128 data-nosnippet>128</a>    <span class="comment">// Dropping a streamed `ZipFile` reads the rest of the member. Using
+<a href=#129 id=129 data-nosnippet>129</a>    // [`ManuallyDrop`] prevents that when an error is returned, including the
+<a href=#130 id=130 data-nosnippet>130</a>    // error for a member the selector rejects.
+<a href=#131 id=131 data-nosnippet>131</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>file = ManuallyDrop::new(zip_file);
+<a href=#132 id=132 data-nosnippet>132</a>    <span class="kw">if </span>selector.visit(<span class="kw-2">&amp;</span>file.name()<span class="question-mark">?</span>)<span class="question-mark">?</span>.is_some() {
+<a href=#133 id=133 data-nosnippet>133</a>        extract_section(<span class="kw-2">&amp;mut *</span>file, destination)<span class="question-mark">?</span>;
+<a href=#134 id=134 data-nosnippet>134</a>    } <span class="kw">else </span>{
+<a href=#135 id=135 data-nosnippet>135</a>        std::io::copy(<span class="kw-2">&amp;mut *</span>file, <span class="kw-2">&amp;mut </span>std::io::sink())<span class="question-mark">?</span>;
+<a href=#136 id=136 data-nosnippet>136</a>    }
+<a href=#137 id=137 data-nosnippet>137</a>    <span class="comment">// Take the file out of the [`ManuallyDrop`] to properly drop it.
+<a href=#138 id=138 data-nosnippet>138</a>    </span><span class="kw">let _ </span>= ManuallyDrop::into_inner(file);
+<a href=#139 id=139 data-nosnippet>139</a>    <span class="prelude-val">Ok</span>(())
+<a href=#140 id=140 data-nosnippet>140</a>}
+<a href=#141 id=141 data-nosnippet>141</a>
+<a href=#142 id=142 data-nosnippet>142</a><span class="doccomment">/// Unpacks the `info-` or `pkg-` member read from `reader` into `destination`.
+<a href=#143 id=143 data-nosnippet>143</a></span><span class="kw">fn </span>extract_section(reader: <span class="kw">impl </span>Read, destination: <span class="kw-2">&amp;</span>Path) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
+<a href=#144 id=144 data-nosnippet>144</a>    <span class="kw">let </span><span class="kw-2">mut </span>archive = stream_tar_zst(reader)<span class="question-mark">?</span>;
+<a href=#145 id=145 data-nosnippet>145</a>    unpack_tar_archive_sync(<span class="kw-2">&amp;mut </span>archive, destination)<span class="question-mark">?</span>;
+<a href=#146 id=146 data-nosnippet>146</a>    drain_decoder(archive.into_inner())
+<a href=#147 id=147 data-nosnippet>147</a>}
+<a href=#148 id=148 data-nosnippet>148</a>
+<a href=#149 id=149 data-nosnippet>149</a><span class="doccomment">/// Unpacks a tar archive into `destination`.
+<a href=#150 id=150 data-nosnippet>150</a>///
+<a href=#151 id=151 data-nosnippet>151</a>/// Entry paths are sanitized like [`tar::Entry::unpack_in`] does, but each
+<a href=#152 id=152 data-nosnippet>152</a>/// parent directory is validated against the destination only the first time
+<a href=#153 id=153 data-nosnippet>153</a>/// it is seen. `unpack_in` canonicalizes both the parent and the destination
+<a href=#154 id=154 data-nosnippet>154</a>/// for every entry, which dominates extraction time on Windows.
+<a href=#155 id=155 data-nosnippet>155</a>///
+<a href=#156 id=156 data-nosnippet>156</a>/// Mtimes are set manually with clamping (to `SAFE_MTIME_FLOOR`) and error
+<a href=#157 id=157 data-nosnippet>157</a>/// handling, so filesystems like exFAT that cannot represent timestamps
+<a href=#158 id=158 data-nosnippet>158</a>/// before 1980-01-01 do not fail the extraction.
+<a href=#159 id=159 data-nosnippet>159</a></span><span class="kw">fn </span>unpack_tar_archive_sync&lt;R: Read&gt;(
+<a href=#160 id=160 data-nosnippet>160</a>    archive: <span class="kw-2">&amp;mut </span>tar::Archive&lt;R&gt;,
+<a href=#161 id=161 data-nosnippet>161</a>    destination: <span class="kw-2">&amp;</span>Path,
+<a href=#162 id=162 data-nosnippet>162</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), ExtractError&gt; {
+<a href=#163 id=163 data-nosnippet>163</a>    archive.set_preserve_mtime(<span class="bool-val">false</span>);
+<a href=#164 id=164 data-nosnippet>164</a>
+<a href=#165 id=165 data-nosnippet>165</a>    <span class="comment">// Canonicalized so the containment checks, which canonicalize each
+<a href=#166 id=166 data-nosnippet>166</a>    // parent, compare paths of the same form. On Windows this is the `\\?\`
+<a href=#167 id=167 data-nosnippet>167</a>    // verbatim form, which also lifts the MAX_PATH limit.
+<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">let </span>destination = std::fs::canonicalize(destination).map_err(ExtractError::IoError)<span class="question-mark">?</span>;
+<a href=#169 id=169 data-nosnippet>169</a>    <span class="kw">let </span><span class="kw-2">mut </span>validated_parents: HashSet&lt;PathBuf&gt; = HashSet::new();
+<a href=#170 id=170 data-nosnippet>170</a>
+<a href=#171 id=171 data-nosnippet>171</a>    <span class="kw">for </span>entry <span class="kw">in </span>archive.entries().map_err(ExtractError::IoError)<span class="question-mark">? </span>{
+<a href=#172 id=172 data-nosnippet>172</a>        <span class="kw">let </span><span class="kw-2">mut </span>entry = entry.map_err(ExtractError::IoError)<span class="question-mark">?</span>;
+<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">let </span>entry_type = entry.header().entry_type();
+<a href=#174 id=174 data-nosnippet>174</a>        <span class="kw">let </span>mtime = entry.header().mtime().unwrap_or(<span class="number">0</span>);
+<a href=#175 id=175 data-nosnippet>175</a>        <span class="kw">let </span>entry_path = entry.path().map_err(ExtractError::IoError)<span class="question-mark">?</span>.into_owned();
+<a href=#176 id=176 data-nosnippet>176</a>        <span class="comment">// Old tar formats mark directories with a trailing slash only.
+<a href=#177 id=177 data-nosnippet>177</a>        </span><span class="kw">let </span>is_old_dir = entry_type.is_file()
+<a href=#178 id=178 data-nosnippet>178</a>            &amp;&amp; entry.header().as_ustar().is_none()
+<a href=#179 id=179 data-nosnippet>179</a>            &amp;&amp; entry.path_bytes().ends_with(<span class="string">b"/"</span>);
+<a href=#180 id=180 data-nosnippet>180</a>        <span class="kw">let </span>is_regular_file = entry_type.is_file() &amp;&amp; !is_old_dir;
 <a href=#181 id=181 data-nosnippet>181</a>
 <a href=#182 id=182 data-nosnippet>182</a>        <span class="comment">// Entries with `..` components or that resolve to the destination
 <a href=#183 id=183 data-nosnippet>183</a>        // itself are skipped, like `unpack_in` does.
