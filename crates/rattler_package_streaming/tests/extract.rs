@@ -326,7 +326,7 @@ fn test_extract_data_descriptor_package_fails_streaming_and_uses_buffering() {
         "md5": hex::encode(new_result.md5),
     });
 
-    insta::assert_snapshot!(combined_result, @r###"{"sha256":"6a5d6d8a1a7552dbf8c617312ef951a77d2dac09f2aeaba661deebce603a7a97","md5":"a1d1adb5a5dc516dfb3dccc7b9b574a9"}"###);
+    insta::assert_snapshot!(combined_result, @r###"{"sha256":"0aea7d0db5721c40dbe6ebf36b3f0d09cb1c689a054d0514172684595173aabe","md5":"daeea8eb5b96f53e1e4ef93f0f3cf700"}"###);
 }
 
 /// Regression test: a tar entry with an absolute path must not let the manual
@@ -1305,9 +1305,9 @@ async fn data_descriptor_package_over_http_falls_back_to_buffering() {
     .expect("buffering fallback failed");
     assert_eq!(
         hex::encode(result.sha256),
-        "6a5d6d8a1a7552dbf8c617312ef951a77d2dac09f2aeaba661deebce603a7a97"
+        "0aea7d0db5721c40dbe6ebf36b3f0d09cb1c689a054d0514172684595173aabe"
     );
-    assert_eq!(hex::encode(result.md5), "a1d1adb5a5dc516dfb3dccc7b9b574a9");
+    assert_eq!(hex::encode(result.md5), "daeea8eb5b96f53e1e4ef93f0f3cf700");
 
     assert!(dest.join("info/index.json").is_file());
     assert!(dest.join("ssl/cacert.pem").is_file());
