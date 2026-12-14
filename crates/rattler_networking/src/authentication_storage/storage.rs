@@ -3,7 +3,7 @@
 use reqwest::IntoUrl;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use futures::lock::Mutex as AsyncMutex;
@@ -23,6 +23,7 @@ use crate::authentication_storage::backends::keyring::KeyringAuthenticationStora
 use super::backends::keyring::KeyringAuthenticationStorage;
 
 type OAuthRefreshLocks = Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>;
+type LookupLocks = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
 
 /// A single entry returned by [`AuthenticationStorage::list_keys_with_sources`].
 /// Carries host metadata without the stored credential, so callers can build
@@ -68,6 +69,9 @@ pub struct AuthenticationStorage {
     /// Authentication backends
     pub backends: Vec<Arc<dyn StorageBackend + Send + Sync>>,
     cache: Arc<Mutex<HashMap<String, Option<Authentication>>>>,
+    /// One gate per host, held while [`Self::get`] reads the backends, so
+    /// concurrent lookups of a host read them once instead of once each.
+    lookup_locks: LookupLocks,
     oauth_refresh_locks: OAuthRefreshLocks,
 }
 
@@ -77,6 +81,7 @@ impl AuthenticationStorage {
         Self {
             backends: vec![],
             cache: Arc::new(Mutex::new(HashMap::new())),
+            lookup_locks: Arc::new(Mutex::new(HashMap::new())),
             oauth_refresh_locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -178,12 +183,28 @@ impl AuthenticationStorage {
     }
 
     /// Retrieve the authentication information for the given host
+    ///
+    /// The backends are read at most once per host: a lookup that starts
+    /// while another one is reading the backends for the same host waits for
+    /// its answer. A keyring read can show the user a prompt, so reading it
+    /// once per concurrent request would prompt them once per request.
     pub fn get(&self, host: &str) -> Result<Option<Authentication>, AuthenticationStorageError> {
-        {
-            let cache = self.cache.lock().unwrap();
-            if let Some(auth) = cache.get(host) {
-                return Ok(auth.clone());
-            }
+        if let Some(auth) = self.cache.lock().unwrap().get(host) {
+            return Ok(auth.clone());
+        }
+
+        let gate = self
+            .lookup_locks
+            .lock()
+            .unwrap()
+            .entry(host.to_string())
+            .or_default()
+            .clone();
+        let _reading = gate.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // Another lookup may have read the backends while this one waited.
+        if let Some(auth) = self.cache.lock().unwrap().get(host) {
+            return Ok(auth.clone());
         }
 
         for backend in &self.backends {
@@ -633,6 +654,81 @@ mod tests {
             Some(Authentication::BearerToken("tok-b".into())),
             "shadowed copy must become visible after the active copy is deleted"
         );
+    }
+
+    /// A backend that counts its reads. The first read signals `entered` and
+    /// then waits on `gate`, like a keyring prompt the user has not answered.
+    #[derive(Debug)]
+    struct PromptingBackend {
+        reads: Mutex<usize>,
+        entered: Mutex<std::sync::mpsc::Sender<()>>,
+        gate: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl StorageBackend for PromptingBackend {
+        fn name(&self) -> String {
+            "prompting".to_string()
+        }
+
+        fn store(&self, _: &str, _: &Authentication) -> Result<(), AuthenticationStorageError> {
+            Ok(())
+        }
+
+        fn get(&self, _: &str) -> Result<Option<Authentication>, AuthenticationStorageError> {
+            let first = {
+                let mut reads = self.reads.lock().unwrap();
+                *reads += 1;
+                *reads == 1
+            };
+            if first {
+                self.entered.lock().unwrap().send(()).unwrap();
+                self.gate.lock().unwrap().recv().unwrap();
+            }
+            Ok(Some(Authentication::BearerToken("token".into())))
+        }
+
+        fn delete(&self, _: &str) -> Result<(), AuthenticationStorageError> {
+            Ok(())
+        }
+    }
+
+    /// A lookup that starts while another one is reading the backends for
+    /// the same host gets that answer instead of reading them again.
+    #[test]
+    fn concurrent_lookups_of_a_host_read_the_backends_once() {
+        let (entered, first_entered) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let backend = Arc::new(PromptingBackend {
+            reads: Mutex::new(0),
+            entered: Mutex::new(entered),
+            gate: Mutex::new(gate),
+        });
+        let mut storage = AuthenticationStorage::empty();
+        storage.add_backend(backend.clone());
+
+        let first = std::thread::spawn({
+            let storage = storage.clone();
+            move || storage.get("prefix.dev").unwrap()
+        });
+        first_entered.recv().unwrap();
+        let (asking, second_asking) = std::sync::mpsc::channel();
+        let second = std::thread::spawn({
+            let storage = storage.clone();
+            move || {
+                asking.send(()).unwrap();
+                storage.get("prefix.dev").unwrap()
+            }
+        });
+        second_asking.recv().unwrap();
+        release.send(()).unwrap();
+
+        for lookup in [first, second] {
+            assert_eq!(
+                lookup.join().unwrap(),
+                Some(Authentication::BearerToken("token".into()))
+            );
+        }
+        assert_eq!(*backend.reads.lock().unwrap(), 1);
     }
 
     #[test]
