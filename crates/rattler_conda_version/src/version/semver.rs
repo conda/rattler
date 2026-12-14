@@ -345,6 +345,10 @@ fn push_semver_identifier(
         Component::Numeral(number) => {
             write!(out, "{number}").expect("writing to a string never fails");
         }
+        // A trailing underscore is part of the preceding identifier, e.g. `rc_` in `1.2.3rc_`.
+        Component::Iden(iden) if iden.ends_with('_') => {
+            return Err(VersionToSemverError::UnderscoreNotSupported);
+        }
         Component::Iden(iden) => out.push_str(iden),
         Component::Dev => out.push_str("dev"),
         Component::Post => return Err(VersionToSemverError::PostReleaseNotSupported),
@@ -420,6 +424,7 @@ mod test {
     #[case("1.2.3.4rc1", VersionToSemverError::TooManyReleaseSegments)]
     #[case("1.2.3.post1", VersionToSemverError::PostReleaseNotSupported)]
     #[case("1.2.3_", VersionToSemverError::UnderscoreNotSupported)]
+    #[case("1.2.3rc_", VersionToSemverError::UnderscoreNotSupported)]
     fn test_to_semver_error(#[case] input: &str, #[case] expected: VersionToSemverError) {
         let version = Version::from_str(input).unwrap();
         let error = SemverVersion::try_from(&version).unwrap_err();

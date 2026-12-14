@@ -280,20 +280,38 @@ fn version_part_parser<'i>(
                         return Ok((rest, ()));
                     }
                     (rest, None) if separator == '_' => {
-                        // We are parsing a single underscore (".._"), update the last segment we
-                        // added
-                        let segment = segments
+                        // We are parsing a single trailing underscore (".._"). CEP 33 makes it
+                        // part of the preceding string, if any, so `1.0a_` is `[0, 'a_']` and
+                        // sorts after `1.0a`. Like conda, `dev_` and `post_` are plain strings.
+                        // After a number it stays a separate component, so `1.0.1_` is
+                        // `[1, '_']` and sorts before `1.0.1a`.
+                        let last_component = components
                             .last_mut()
-                            .expect("there must be at least one segment added");
-                        components.push(Component::UnderscoreOrDash { is_dash: false });
+                            .expect("there must be at least one component added");
+                        match last_component {
+                            Component::Iden(iden) => {
+                                *last_component =
+                                    Component::Iden(format!("{iden}_").into_boxed_str());
+                            }
+                            Component::Dev => *last_component = Component::Iden(Box::from("dev_")),
+                            Component::Post => {
+                                *last_component = Component::Iden(Box::from("post_"));
+                            }
+                            Component::Numeral(_) | Component::UnderscoreOrDash { .. } => {
+                                let segment = segments
+                                    .last_mut()
+                                    .expect("there must be at least one segment added");
+                                components.push(Component::UnderscoreOrDash { is_dash: false });
 
-                        *segment = segment
-                            .len()
-                            .checked_add(1)
-                            .and_then(|len| segment.with_component_count(len))
-                            .ok_or(nom::Err::Failure(
-                                ParseVersionErrorKind::TooManyComponentsInASegment,
-                            ))?;
+                                *segment = segment
+                                    .len()
+                                    .checked_add(1)
+                                    .and_then(|len| segment.with_component_count(len))
+                                    .ok_or(nom::Err::Failure(
+                                        ParseVersionErrorKind::TooManyComponentsInASegment,
+                                    ))?;
+                            }
+                        }
 
                         // Since the trailing is always at the end we immediately return
                         return Ok((rest, ()));
@@ -458,6 +476,10 @@ mod test {
             "1-2_3",
             "1.0.1_",
             "1.0.1-",
+            "1.0a_",
+            "1.0dev_",
+            "1.0post_",
+            "1!2.15.1alpha_",
             "1.0.1post.za",
             "1@2",
             "1_",
