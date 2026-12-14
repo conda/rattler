@@ -256,7 +256,14 @@ impl<T: VfsOps> Filesystem for FuseAdapter<T> {
         }
     }
 
-    fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+    fn open(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
         let write = matches!(
             flags.acc_mode(),
             fuser::OpenAccMode::O_WRONLY | fuser::OpenAccMode::O_RDWR
@@ -533,6 +540,8 @@ impl<T: VfsOps> Filesystem for FuseAdapter<T> {
         mode: u32,
         _umask: u32,
         _flags: i32,
+        _kill_suid_gid: bool,
+        _owner: fuser::Owner,
         reply: fuser::ReplyCreate,
     ) {
         match self.vfs.create(parent.0, name, mode) {
@@ -590,6 +599,7 @@ impl<T: VfsOps> Filesystem for FuseAdapter<T> {
         name: &OsStr,
         mode: u32,
         _umask: u32,
+        _owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         match self.vfs.mkdir(parent.0, name, mode) {
@@ -616,8 +626,15 @@ impl<T: VfsOps> Filesystem for FuseAdapter<T> {
         newparent: INodeNo,
         newname: &OsStr,
         flags: fuser::RenameFlags,
+        _owner: Option<fuser::Owner>,
         reply: ReplyEmpty,
     ) {
+        // macOS forwards the `renamex_np` flags, which the overlay does not implement.
+        #[cfg(not(target_os = "linux"))]
+        if !flags.is_empty() {
+            reply.error(Errno::EINVAL);
+            return;
+        }
         match self
             .vfs
             .rename(parent.0, name, newparent.0, newname, flags.bits())
@@ -643,6 +660,7 @@ impl<T: VfsOps> Filesystem for FuseAdapter<T> {
         _chgtime: Option<std::time::SystemTime>,
         _bkuptime: Option<std::time::SystemTime>,
         _flags: Option<fuser::BsdFileFlags>,
+        _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
         match self.vfs.setattr(ino.0, size, mode) {

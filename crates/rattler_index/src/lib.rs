@@ -1234,8 +1234,7 @@ fn package_records_from_repodata(repodata: RepoData) -> ExistingRepodata {
     let repodata_revisions = repodata
         .info
         .as_ref()
-        .map(|info| info.repodata_revisions.clone())
-        .unwrap_or_default();
+        .map_or_default(|info| info.repodata_revisions.clone());
     let mut packages = ahash::HashMap::default();
 
     packages.extend(
@@ -1678,8 +1677,7 @@ pub async fn write_repodata(
         let sharded_repodata_revisions = repodata
             .info
             .as_ref()
-            .map(|info| info.repodata_revisions.clone())
-            .unwrap_or_default();
+            .map_or_default(|info| info.repodata_revisions.clone());
         let sharded_channel_relations = repodata
             .info
             .as_ref()

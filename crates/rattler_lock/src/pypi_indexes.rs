@@ -16,7 +16,7 @@ pub struct PypiIndexes {
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        with = "serde_yaml::with::singleton_map_recursive"
+        with = "yaml_serde::with::singleton_map_recursive"
     )]
     pub find_links: Vec<FindLinksUrlOrPath>,
 }

@@ -1,11 +1,10 @@
 [package]
 name = "rattler_conda_lock"
-version = "0.1.11"
+version = "0.1.14"
 edition.workspace = true
 authors = ["Bas Zalmstra <4995967+baszalmstra@users.noreply.github.com>"]
 description = "Read and write CEP-37 conda lockfiles with source-aware diagnostics"
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -39,4 +38,4 @@ miette = { workspace = true, features = ["fancy-no-syscall"] }
 rattler_conda_lock = { path = ".", features = ["miette"] }
 rattler_digest = { workspace = true, default-features = false }
 rstest = { workspace = true }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }

@@ -311,7 +311,11 @@ impl S3 {
                     s3_config_builder = s3_config_builder.force_path_style(true);
                 }
                 // same with cloudflare R2
-                if endpoint_url.starts_with("r2.cloudflarestorage.com") {
+                if let Ok(parsed) = Url::parse(endpoint_url)
+                    && let Some(host) = parsed.host_str()
+                    && (host == "r2.cloudflarestorage.com"
+                        || host.ends_with(".r2.cloudflarestorage.com"))
+                {
                     s3_config_builder = s3_config_builder.force_path_style(true);
                 }
             }
@@ -484,6 +488,37 @@ mod tests {
             presigned
                 .to_string()
                 .starts_with("http://rattler-s3-testing.custom-aws/channel/noarch/repodata.json?"),
+            "Unexpected presigned URL: {presigned:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_presigned_s3_request_r2_endpoint_url() {
+        let s3 = S3::new(HashMap::new(), AuthenticationStorage::empty());
+        let presigned = async_with_vars(
+            [
+                ("AWS_ACCESS_KEY_ID", Some("minioadmin")),
+                ("AWS_SECRET_ACCESS_KEY", Some("minioadmin")),
+                ("AWS_REGION", Some("auto")),
+                (
+                    "AWS_ENDPOINT_URL",
+                    Some("https://my-account.r2.cloudflarestorage.com"),
+                ),
+            ],
+            async {
+                s3.generate_presigned_s3_url(
+                    Url::parse("s3://rattler-s3-testing/channel/noarch/repodata.json").unwrap(),
+                    &Method::GET,
+                )
+                .await
+                .unwrap()
+            },
+        )
+        .await;
+        assert!(
+            presigned
+                .to_string()
+                .starts_with("https://my-account.r2.cloudflarestorage.com/rattler-s3-testing/channel/noarch/repodata.json?"),
             "Unexpected presigned URL: {presigned:?}"
         );
     }

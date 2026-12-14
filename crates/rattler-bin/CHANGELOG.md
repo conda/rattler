@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/conda/rattler/compare/rattler-bin-v0.7.0...rattler-bin-v0.7.1) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_cache, rattler_package_streaming, rattler, rattler_repodata_gateway, rattler_upload, rattler_vfs, rattler_virtual_package_detectors
+
+## [0.7.0](https://github.com/conda/rattler/compare/rattler-bin-v0.6.1...rattler-bin-v0.7.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] configure multichannels by name ([#3230](https://github.com/conda/rattler/pull/3230))
+
+## [0.6.1](https://github.com/conda/rattler/compare/rattler-bin-v0.6.0...rattler-bin-v0.6.1) - 2026-12-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.6.0](https://github.com/conda/rattler/compare/rattler-bin-v0.5.19...rattler-bin-v0.6.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.5.19](https://github.com/conda/rattler/compare/rattler-bin-v0.5.18...rattler-bin-v0.5.19) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
 ## [0.5.18](https://github.com/conda/rattler/compare/rattler-bin-v0.5.17...rattler-bin-v0.5.18) - 2026-11-16
 
 ### Other

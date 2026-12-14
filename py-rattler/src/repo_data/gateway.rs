@@ -627,7 +627,7 @@ impl PyGateway {
         let platforms_vec: Vec<rattler_conda_types::Subdir> =
             platforms.into_iter().map(|p| p.inner).collect();
         let package_format_selection: PackageFormatSelection =
-            package_format_selection.map(Into::into).unwrap_or_default();
+            package_format_selection.map_or_default(Into::into);
 
         let gateway = self.inner.clone();
         let show_progress = self.show_progress;

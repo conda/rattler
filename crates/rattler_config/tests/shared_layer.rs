@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rattler_config::config::{Config, ConfigBase, MergeError};
-use rattler_config::locations::{ConfigLayer, ConfigLocation, config_search_paths};
+use rattler_config::locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigPath, config_search_paths,
+};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tracing::field::{Field, Visit};
@@ -122,7 +124,7 @@ fn shared_layer_honors_common_keys_only_and_warns() {
 
     let (result, warnings) = capture_warnings(|| {
         ToolConfig::load_from_locations([ConfigLocation {
-            path: shared.clone(),
+            path: ConfigPath::User(shared.clone()),
             layer: ConfigLayer::Shared,
         }])
     });
@@ -190,7 +192,7 @@ fn tool_layer_accepts_extension_keys_and_warns_on_unknown() {
 
     let (result, warnings) = capture_warnings(|| {
         ToolConfig::load_from_locations([ConfigLocation {
-            path: tool.clone(),
+            path: ConfigPath::User(tool.clone()),
             layer: ConfigLayer::Tool,
         }])
     });
@@ -237,7 +239,7 @@ fn same_content_warns_as_shared_but_not_as_tool() {
 
     let (shared_result, shared_warnings) = capture_warnings(|| {
         ToolConfig::load_from_locations([ConfigLocation {
-            path: path.clone(),
+            path: ConfigPath::User(path.clone()),
             layer: ConfigLayer::Shared,
         }])
     });
@@ -251,7 +253,7 @@ fn same_content_warns_as_shared_but_not_as_tool() {
 
     let (tool_result, tool_warnings) = capture_warnings(|| {
         ToolConfig::load_from_locations([ConfigLocation {
-            path: path.clone(),
+            path: ConfigPath::User(path.clone()),
             layer: ConfigLayer::Tool,
         }])
     });
@@ -335,19 +337,19 @@ fn four_file_stack_merges_with_correct_precedence() {
     let (result, warnings) = capture_warnings(|| {
         ToolConfig::load_from_locations([
             ConfigLocation {
-                path: system_shared.clone(),
+                path: ConfigPath::System(SystemConfigPath::new(system_shared.clone())),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: system_tool.clone(),
+                path: ConfigPath::System(SystemConfigPath::new(system_tool.clone())),
                 layer: ConfigLayer::Tool,
             },
             ConfigLocation {
-                path: user_shared.clone(),
+                path: ConfigPath::User(user_shared.clone()),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: user_tool.clone(),
+                path: ConfigPath::User(user_tool.clone()),
                 layer: ConfigLayer::Tool,
             },
         ])
@@ -471,12 +473,88 @@ fn shared_layer_still_rejects_malformed_common_values() {
     let shared = write_file(&dir, "bad.toml", "tls-no-verify = \"not-a-bool\"\n");
 
     let result = ToolConfig::load_from_locations([ConfigLocation {
-        path: shared,
+        path: ConfigPath::User(shared),
         layer: ConfigLayer::Shared,
     }]);
     assert!(
         result.is_err(),
         "malformed common value in a shared file must be an error"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// System-wide files owned by another account are skipped on Windows, since
+// every user may create files under `ProgramData`.
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+#[test]
+fn system_file_owned_by_another_account_is_skipped() {
+    // Owned by `NT SERVICE\TrustedInstaller`: neither an administrator,
+    // `SYSTEM`, nor the user running the test.
+    let foreign = PathBuf::from(std::env::var("SystemRoot").unwrap())
+        .join("System32")
+        .join("kernel32.dll");
+
+    let (result, warnings) = capture_warnings(|| {
+        ToolConfig::load_from_locations([ConfigLocation {
+            path: ConfigPath::System(SystemConfigPath::new(foreign.clone())),
+            layer: ConfigLayer::Tool,
+        }])
+    });
+    let config = result.unwrap();
+
+    assert!(config.loaded_from.is_empty());
+    assert_eq!(
+        warnings,
+        vec![format!(
+            "Ignoring system-wide configuration file: {} is owned by \
+             S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464, \
+             not by an administrator, SYSTEM, or the current user",
+            foreign.display()
+        )]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn system_file_writable_by_another_account_is_skipped() {
+    let dir = TempDir::new().unwrap();
+    let path = write_file(&dir, "config.toml", "tls-no-verify = true\n");
+    let load = || {
+        capture_warnings(|| {
+            ToolConfig::load_from_locations([ConfigLocation {
+                path: ConfigPath::System(SystemConfigPath::new(path.clone())),
+                layer: ConfigLayer::Tool,
+            }])
+        })
+    };
+
+    // Created by the current user without extra permissions: trusted.
+    let (result, warnings) = load();
+    assert_eq!(result.unwrap().tls_no_verify, Some(true));
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    // Let `Users` append to the file.
+    let status = Command::new("icacls")
+        .arg(&path)
+        .args(["/grant", "*S-1-5-32-545:(AD)"])
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success());
+
+    let (result, warnings) = load();
+    let config = result.unwrap();
+    assert_eq!(config.tls_no_verify, None);
+    assert!(config.loaded_from.is_empty());
+    assert_eq!(
+        warnings,
+        vec![format!(
+            "Ignoring system-wide configuration file: {} can be modified by S-1-5-32-545, \
+             which is not an administrator, SYSTEM, or the current user",
+            path.display()
+        )]
     );
 }
 
@@ -536,27 +614,31 @@ fn env_probe_search_paths_with_rattler_home() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let expected = vec![
             ConfigLocation {
-                path: PathBuf::from("/etc/rattler/config.toml"),
+                path: ConfigPath::System(SystemConfigPath::new(PathBuf::from(
+                    "/etc/rattler/config.toml",
+                ))),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: PathBuf::from("/etc/some-tool/config.toml"),
+                path: ConfigPath::System(SystemConfigPath::new(PathBuf::from(
+                    "/etc/some-tool/config.toml",
+                ))),
                 layer: ConfigLayer::Tool,
             },
             ConfigLocation {
-                path: xdg.join("rattler").join("config.toml"),
+                path: ConfigPath::User(xdg.join("rattler").join("config.toml")),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: rattler_home.join("config.toml"),
+                path: ConfigPath::User(rattler_home.join("config.toml")),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: xdg.join("some-tool").join("config.toml"),
+                path: ConfigPath::User(xdg.join("some-tool").join("config.toml")),
                 layer: ConfigLayer::Tool,
             },
             ConfigLocation {
-                path: home.join(".some-tool").join("config.toml"),
+                path: ConfigPath::User(home.join(".some-tool").join("config.toml")),
                 layer: ConfigLayer::Tool,
             },
         ];
@@ -566,7 +648,7 @@ fn env_probe_search_paths_with_rattler_home() {
     {
         let rattler_home_location = locations
             .iter()
-            .find(|l| l.path == rattler_home.join("config.toml"))
+            .find(|l| l.path.as_path() == rattler_home.join("config.toml"))
             .expect("RATTLER_HOME/config.toml must be a search path");
         assert_eq!(rattler_home_location.layer, ConfigLayer::Shared);
     }
@@ -587,13 +669,13 @@ fn env_probe_search_paths_without_rattler_home() {
     // No ~/.rattler path may appear anywhere.
     let dot_rattler = home.join(".rattler").join("config.toml");
     assert!(
-        locations.iter().all(|l| l.path != dot_rattler),
+        locations.iter().all(|l| l.path.as_path() != dot_rattler),
         "shared layer must have no ~/.rattler fallback, got: {locations:?}"
     );
     assert!(
         locations
             .iter()
-            .all(|l| !l.path.to_string_lossy().contains(".rattler")),
+            .all(|l| !l.path.as_path().to_string_lossy().contains(".rattler")),
         "no .rattler dotdir expected, got: {locations:?}"
     );
 
@@ -602,23 +684,27 @@ fn env_probe_search_paths_without_rattler_home() {
         let xdg = PathBuf::from(std::env::var("XDG_CONFIG_HOME").unwrap());
         let expected = vec![
             ConfigLocation {
-                path: PathBuf::from("/etc/rattler/config.toml"),
+                path: ConfigPath::System(SystemConfigPath::new(PathBuf::from(
+                    "/etc/rattler/config.toml",
+                ))),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: PathBuf::from("/etc/some-tool/config.toml"),
+                path: ConfigPath::System(SystemConfigPath::new(PathBuf::from(
+                    "/etc/some-tool/config.toml",
+                ))),
                 layer: ConfigLayer::Tool,
             },
             ConfigLocation {
-                path: xdg.join("rattler").join("config.toml"),
+                path: ConfigPath::User(xdg.join("rattler").join("config.toml")),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: xdg.join("some-tool").join("config.toml"),
+                path: ConfigPath::User(xdg.join("some-tool").join("config.toml")),
                 layer: ConfigLayer::Tool,
             },
             ConfigLocation {
-                path: home.join(".some-tool").join("config.toml"),
+                path: ConfigPath::User(home.join(".some-tool").join("config.toml")),
                 layer: ConfigLayer::Tool,
             },
         ];
@@ -672,7 +758,10 @@ fn env_probe_search_paths_dedup_on_layer_collision() {
 
     let locations = config_search_paths("some-tool");
 
-    let matches: Vec<&ConfigLocation> = locations.iter().filter(|l| l.path == colliding).collect();
+    let matches: Vec<&ConfigLocation> = locations
+        .iter()
+        .filter(|l| l.path.as_path() == colliding)
+        .collect();
     assert_eq!(
         matches.len(),
         1,
@@ -725,7 +814,10 @@ fn env_probe_search_paths_dedup_reverse_layer_collision() {
 
     let locations = config_search_paths("some-tool");
 
-    let matches: Vec<&ConfigLocation> = locations.iter().filter(|l| l.path == colliding).collect();
+    let matches: Vec<&ConfigLocation> = locations
+        .iter()
+        .filter(|l| l.path.as_path() == colliding)
+        .collect();
     assert_eq!(
         matches.len(),
         1,

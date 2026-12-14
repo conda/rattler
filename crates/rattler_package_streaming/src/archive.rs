@@ -938,8 +938,7 @@ fn describe_link(entry: &SectionEntry) -> Result<Option<String>, ExtractError> {
     }
     let target = entry
         .link_target()?
-        .map(|target| target.display().to_string())
-        .unwrap_or_default();
+        .map_or_default(|target| target.display().to_string());
     Ok(Some(format!(
         "'{}' (links to '{target}')",
         entry.path().display()
@@ -956,8 +955,7 @@ pub(crate) async fn read_raw_entry_contents<R: AsyncRead + Unpin>(
         let path = normalize(&entry.path()?)?.into_owned();
         let target = entry
             .link_name()?
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_default();
+            .map_or_default(std::borrow::Cow::into_owned);
         return Err(ExtractError::LinksNotFollowed(vec![format!(
             "'{}' (links to '{}')",
             path.display(),

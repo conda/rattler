@@ -24,7 +24,7 @@ test-debug = { cmd="npm run test:debug", depends-on = ["build-debug", "build-typ
 
 [dependencies]
 nodejs = ">=26.13,<26.14"
-rust = ">=1.99.0,<1.100"
+rust = ">=1.100.0,<1.101"
 rust-std-wasm32-unknown-unknown = ">=1.94.0,<2"
 wasm-pack = ">=0.15,<0.16"
 zstd = ">=1.5.7,<2"

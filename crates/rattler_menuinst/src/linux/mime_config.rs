@@ -90,8 +90,7 @@ impl MimeConfig {
     pub fn get_associations(&self, mime_type: &str) -> Vec<String> {
         self.config
             .get("Added Associations", mime_type)
-            .map(|s| s.split(';').map(String::from).collect())
-            .unwrap_or_default()
+            .map_or_default(|s| s.split(';').map(String::from).collect())
     }
 }
 

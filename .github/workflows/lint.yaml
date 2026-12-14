@@ -2,14 +2,12 @@ name: lint
 on:
   push:
     branches: ["main"]
-  pull_request:
-    types:
-      - labeled
-      - synchronize
-      - opened
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: lint-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

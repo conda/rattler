@@ -14,23 +14,28 @@ pub use consts::{EXEC_ENVS_DIR, PACKAGE_CACHE_DIR, REPODATA_CACHE_DIR, RUN_EXPOR
 
 /// Determines the default cache directory for rattler.
 /// It first checks the environment variable `RATTLER_CACHE_DIR`.
-/// If not set, it falls back to the standard cache directory provided by `dirs::cache_dir()/rattler/cache`.
+/// If unset or empty, it falls back to the standard cache directory provided by `dirs::cache_dir()/rattler/cache`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_cache_dir() -> anyhow::Result<PathBuf> {
-    std::env::var("RATTLER_CACHE_DIR")
-        .map(PathBuf::from)
-        .or_else(|_| {
-            dirs::cache_dir()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("could not determine cache directory for current platform")
-                })
-                // Append `rattler/cache` to the cache directory
-                .map(|mut p| {
-                    p.push("rattler");
-                    p.push("cache");
-                    p
-                })
-        })
+    if let Ok(path) = std::env::var("RATTLER_CACHE_DIR")
+        && !path.is_empty()
+    {
+        return Ok(PathBuf::from(path));
+    }
+    dirs::cache_dir()
+        .map(|p| p.join("rattler").join("cache"))
+        .ok_or_else(|| anyhow::anyhow!("could not determine cache directory for current platform"))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn empty_cache_dir_uses_platform_default() {
+    temp_env::with_var("RATTLER_CACHE_DIR", Some(""), || {
+        assert_eq!(
+            default_cache_dir().unwrap(),
+            dirs::cache_dir().unwrap().join("rattler").join("cache")
+        );
+    });
 }
 
 /// Creates the cache directory if it doesn't exist and excludes it from backups.

@@ -1,20 +1,14 @@
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - crates/rattler-bin/**
-      - crates/rattler_index/**
-      - crates/rattler_upload/**
-      - crates/rattler_networking/**
-      - pixi.toml
-      - pixi.lock
-      - .github/workflows/e2e-s3-tests.yml
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 name: E2E S3 Tests
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: e2e-s3-tests-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -77,7 +71,7 @@ jobs:
           submodules: recursive
 
       - name: Configure AWS (OIDC)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: arn:aws:iam::239378270001:role/conda-rattler-e2e-test

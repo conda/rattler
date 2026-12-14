@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fmt::Write,
     path::{Path, PathBuf},
@@ -430,10 +430,28 @@ impl Shell for Bash {
             } else {
                 completions_dir.to_string_lossy().to_string()
             };
-            writeln!(f, "for _pixi_f in {completions_dir_str}/*; do")?;
-            writeln!(f, "    [ -r \"$_pixi_f\" ] && . \"$_pixi_f\"")?;
-            writeln!(f, "done")?;
-            writeln!(f, "unset _pixi_f")?;
+            let scripts = unique_completion_scripts(completions_dir);
+            if scripts.is_empty() {
+                return Ok(());
+            }
+            let quoted_scripts = scripts
+                .iter()
+                .map(|name| {
+                    let path = format!("{completions_dir_str}/{name}");
+                    shlex::try_quote(&path).map(Cow::into_owned).unwrap_or(path)
+                })
+                .join(" ");
+
+            // bash-completion >= 2.12 (which defines `_comp_load`) lazily loads
+            // completions from `<prefix>/share/bash-completion/completions` for
+            // every `<prefix>/bin` on `PATH`, so sourcing them eagerly only slows
+            // down shell startup.
+            writeln!(f, "if ! declare -F _comp_load >/dev/null 2>&1; then")?;
+            writeln!(f, "    for _pixi_f in {quoted_scripts}; do")?;
+            writeln!(f, "        [ -r \"$_pixi_f\" ] && . \"$_pixi_f\"")?;
+            writeln!(f, "    done")?;
+            writeln!(f, "    unset _pixi_f")?;
+            writeln!(f, "fi")?;
         }
         Ok(())
     }
@@ -866,6 +884,33 @@ impl Shell for Fish {
             end"#
         )?)
     }
+}
+
+/// Returns the names of the completion scripts in `completions_dir`, sorted,
+/// keeping only the first name for each distinct file.
+///
+/// Symlinks in a bash-completion directory let the lazy loader find one
+/// script under each command name it covers (GDAL installs over 50). Such a
+/// script registers completions for all of those commands when sourced, so
+/// sourcing it once is enough. This assumes the script does not derive the
+/// command name from its own path (`BASH_SOURCE`); such a script would lose
+/// completions for its other names.
+fn unique_completion_scripts(completions_dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs_err::read_dir(completions_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+
+    let mut seen = HashSet::new();
+    names.retain(|name| match completions_dir.join(name).canonicalize() {
+        Ok(target) => target.is_file() && seen.insert(target),
+        Err(_) => false,
+    });
+    names
 }
 
 fn escape_backslashes(s: &str) -> String {
@@ -1552,6 +1597,35 @@ mod tests {
             .completion_script_location()
             .is_none()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_bash_source_completions_skips_duplicate_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let completions = dir.path().join("completions");
+        fs_err::create_dir(&completions).unwrap();
+        fs_err::write(completions.join("gdalinfo"), "").unwrap();
+        fs_err::write(completions.join("git"), "").unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("gdal")).unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("ogr2ogr")).unwrap();
+        std::os::unix::fs::symlink("missing", completions.join("dangling")).unwrap();
+        fs_err::create_dir(completions.join("subdir")).unwrap();
+
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
+        script.source_completions(&completions).unwrap();
+        let contents = script
+            .contents
+            .replace(&completions.to_string_lossy().into_owned(), "$DIR");
+
+        insta::assert_snapshot!(contents, @r#"
+        if ! declare -F _comp_load >/dev/null 2>&1; then
+            for _pixi_f in $DIR/gdal $DIR/git; do
+                [ -r "$_pixi_f" ] && . "$_pixi_f"
+            done
+            unset _pixi_f
+        fi
+        "#);
     }
 
     #[test]

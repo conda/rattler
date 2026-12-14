@@ -294,11 +294,10 @@ struct LinkPath {
 ///
 /// Fall back to `now()` if we can not detect a file time.
 fn modification_time(package_dir: &Path) -> filetime::FileTime {
-    if let Ok(info_metadata) = fs_err::symlink_metadata(package_dir.join(AboutJson::package_path()))
+    if let Ok(info_time) = fs_err::symlink_metadata(package_dir.join(AboutJson::package_path()))
+        .and_then(|metadata| metadata.modified())
     {
-        let info_time = filetime::FileTime::from_last_modification_time(&info_metadata);
-
-        filetime::FileTime::from_unix_time(info_time.unix_seconds() + 1, info_time.nanoseconds())
+        filetime::FileTime::from_system_time(info_time + std::time::Duration::from_secs(1))
     } else {
         filetime::FileTime::now()
     }

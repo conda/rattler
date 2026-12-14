@@ -78,7 +78,7 @@ pub async fn solve(opt: Opt, offline: bool) -> miette::Result<()> {
 
     let config = load_config()?;
     let channels = opt.solver.channels(&config, &channel_config)?;
-    let exclude_newer = opt.solver.exclude_newer(&channel_config)?;
+    let exclude_newer = opt.solver.exclude_newer(&config, &channel_config)?;
 
     let download_client = super::client::create_client_with_middleware(offline)?;
 

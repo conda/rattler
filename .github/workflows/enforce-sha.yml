@@ -1,12 +1,14 @@
 on:
   push:
     branches: [main]
-  pull_request:
+  # Pull requests run this through ci.yml.
+  workflow_call:
 
 name: Security
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Literal prefix: in a called workflow, `github.workflow` is the caller's name.
+  group: security-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

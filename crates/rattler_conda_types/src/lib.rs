@@ -40,7 +40,11 @@ mod record_traits;
 use std::path::{Path, PathBuf};
 
 pub use build_spec::{BuildNumber, BuildNumberSpec, OrdOperator, ParseBuildNumberSpecError};
-pub use channel::{Channel, ChannelConfig, ChannelUrl, NamedChannelOrUrl, ParseChannelError};
+pub use channel::{
+    Channel, ChannelConfig, ChannelOrMultiChannel, ChannelSpecifier, ChannelUrl, MultiChannel,
+    MultiChannelError, MultiChannels, NamedChannelOrUrl, ParseChannelError,
+    ParseChannelSpecifierError,
+};
 pub use channel_data::{ChannelData, ChannelDataPackage};
 pub use channel_notice::{ChannelNotice, ChannelNoticeLevel, ChannelNotices};
 pub use environment_yaml::{EnvironmentYaml, MatchSpecOrSubSection};
@@ -91,6 +95,7 @@ pub use repo_data::{
 pub use repo_data_record::{RepoDataRecord, SolverResult};
 pub use run_export::RunExportKind;
 pub use subdir::{Arch, ParseArchError, ParseSubdirError, Subdir};
+pub use utils::url_with_trailing_slash::UrlWithTrailingSlash;
 pub use virtual_package_demand::referenced_virtual_packages;
 pub use virtual_package_detector::{DetectorRegistrationMetadata, VirtualPackageName};
 

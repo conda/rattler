@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.19](https://github.com/conda/rattler/compare/rattler_pty-v0.2.18...rattler_pty-v0.2.19) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- *(ci)* Update Rust crate nix to 0.32 ([#3264](https://github.com/conda/rattler/pull/3264))
+
 ## [0.2.18](https://github.com/conda/rattler/compare/rattler_pty-v0.2.17...rattler_pty-v0.2.18) - 2026-10-05
 
 ### Added

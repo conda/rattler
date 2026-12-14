@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.2](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.1...rattler_package_streaming-v0.29.2) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_networking
+
+## [0.29.1](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.0...rattler_package_streaming-v0.29.1) - 2026-12-10
+
+### Fixed
+
+- only retry transient I/O errors in should_retry() ([#2317](https://github.com/conda/rattler/pull/2317))
+
+## [0.29.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.7...rattler_package_streaming-v0.29.0) - 2026-12-03
+
+### Other
+
+- [**breaking**] update jiff to 1.0 and sigstore-rust to 0.18.0 ([#3260](https://github.com/conda/rattler/pull/3260))
+
+## [0.28.7](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.6...rattler_package_streaming-v0.28.7) - 2026-12-02
+
+### Other
+
+- *(ci)* Lock file maintenance ([#3216](https://github.com/conda/rattler/pull/3216))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
 ## [0.28.6](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.28.5...rattler_package_streaming-v0.28.6) - 2026-11-12
 
 ### Other
