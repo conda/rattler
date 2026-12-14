@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use miette::IntoDiagnostic;
 use rattler_conda_types::utils::url_with_trailing_slash::UrlWithTrailingSlash;
 use reqwest::Client;
@@ -6,6 +8,7 @@ use serde::Deserialize;
 use tracing::{debug, info};
 
 use crate::tool_configuration::APP_USER_AGENT;
+use crate::upload::opt::SkipExisting;
 
 /// Chunk size for multi-part uploads (100 MB).
 pub const CHUNK_SIZE: usize = 1024 * 1024 * 100;
@@ -52,6 +55,15 @@ pub enum CloudsmithError {
         body: String,
     },
 
+    /// Failed to list packages.
+    #[error("failed to list packages (HTTP {status}): {body}")]
+    PackageListFailed {
+        /// The HTTP status code.
+        status: u16,
+        /// The response body.
+        body: String,
+    },
+
     /// Failed to create the package.
     #[error("failed to create package (HTTP {status}): {body}")]
     PackageCreationFailed {
@@ -80,7 +92,9 @@ pub struct UploadResponse {
     /// The pre-signed URL for uploading file data.
     pub upload_url: String,
     /// Form fields required for single-part upload (S3 pre-signed POST).
-    pub upload_fields: serde_json::Map<String, serde_json::Value>,
+    /// Null or omitted for multi-part (`put_parts`) uploads.
+    #[serde(default)]
+    pub upload_fields: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Response from the Cloudsmith package creation endpoint.
@@ -90,6 +104,32 @@ pub struct PackageResponse {
     pub slug_perm: String,
     /// The URL-friendly slug.
     pub slug: String,
+}
+
+/// Summary representation of a package from the Cloudsmith package list endpoint.
+#[derive(Deserialize, Debug)]
+pub struct CloudsmithPackageSummary {
+    /// The filename of the package.
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// The integer status code (4 = Completed).
+    #[serde(default)]
+    pub status: Option<u32>,
+    /// The string status representation ("Completed").
+    #[serde(default)]
+    pub status_str: Option<String>,
+    /// Whether package synchronization is completed.
+    #[serde(default)]
+    pub is_sync_completed: Option<bool>,
+}
+
+impl CloudsmithPackageSummary {
+    /// Returns true if the package synchronization has completed successfully.
+    pub fn is_completed(&self) -> bool {
+        self.is_sync_completed == Some(true)
+            || self.status == Some(4)
+            || self.status_str.as_deref() == Some("Completed")
+    }
 }
 
 pub struct Cloudsmith {
@@ -163,7 +203,12 @@ impl Cloudsmith {
             return Err(CloudsmithError::UploadRequestFailed { status, body });
         }
 
-        let upload_resp: UploadResponse = resp.json().await.into_diagnostic()?;
+        let body = resp.text().await.into_diagnostic()?;
+        let upload_resp: UploadResponse = serde_json::from_str(&body).map_err(|err| {
+            miette::miette!(
+                "failed to parse Cloudsmith upload slot response: {err}\nResponse body: {body}"
+            )
+        })?;
         debug!(
             "upload slot assigned for {filename}: identifier={}",
             upload_resp.identifier
@@ -176,7 +221,7 @@ impl Cloudsmith {
         &self,
         upload_url: &str,
         upload_fields: &serde_json::Map<String, serde_json::Value>,
-        file_path: &std::path::Path,
+        file_path: &Path,
     ) -> Result<(), CloudsmithError> {
         let filename = file_path
             .file_name()
@@ -216,7 +261,7 @@ impl Cloudsmith {
         &self,
         upload_url: &str,
         upload_id: &str,
-        file_path: &std::path::Path,
+        file_path: &Path,
     ) -> Result<(), CloudsmithError> {
         let filename = file_path
             .file_name()
@@ -231,18 +276,16 @@ impl Cloudsmith {
             "uploading {filename} ({} bytes, {total_chunks} chunks)",
             content.len()
         );
-        for (chunk_number, chunk) in content.chunks(CHUNK_SIZE).enumerate() {
-            debug!(
-                "uploading chunk {}/{total_chunks} for {filename}",
-                chunk_number + 1
-            );
+        for (chunk_index, chunk) in content.chunks(CHUNK_SIZE).enumerate() {
+            let part_number = chunk_index + 1;
+            debug!("uploading chunk {part_number}/{total_chunks} for {filename}");
 
             let resp = reqwest::Client::new()
                 .put(upload_url)
                 .header("X-Api-Key", &self.api_key)
                 .query(&[
                     ("upload_id", upload_id),
-                    ("part_number", &chunk_number.to_string()),
+                    ("part_number", &part_number.to_string()),
                 ])
                 .body(chunk.to_vec())
                 .send()
@@ -264,7 +307,10 @@ impl Cloudsmith {
     async fn complete_upload(&self, upload_id: &str) -> Result<(), CloudsmithError> {
         let url = self
             .url
-            .join(&format!("files/{}/{}/complete/", self.owner, self.repo))
+            .join(&format!(
+                "files/{}/{}/{}/complete/",
+                self.owner, self.repo, upload_id
+            ))
             .into_diagnostic()?;
 
         debug!("completing multi-part upload {upload_id}");
@@ -290,11 +336,45 @@ impl Cloudsmith {
         Ok(())
     }
 
+    /// Check whether a package with the given filename already exists in the repository
+    /// and has completed synchronization.
+    pub async fn package_exists(&self, filename: &str) -> Result<bool, CloudsmithError> {
+        let url = self
+            .url
+            .join(&format!("packages/{}/{}/", self.owner, self.repo))
+            .into_diagnostic()?;
+
+        debug!("checking if package exists: {filename}");
+
+        let resp = self
+            .client
+            .get(url)
+            .query(&[("query", format!("filename:{filename}"))])
+            .send()
+            .await
+            .map_err(CloudsmithError::UploadFailed)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.into_diagnostic()?;
+            return Err(CloudsmithError::PackageListFailed { status, body });
+        }
+
+        let packages: Vec<CloudsmithPackageSummary> = resp.json().await.into_diagnostic()?;
+        let exists = packages
+            .iter()
+            .any(|pkg| pkg.filename.as_deref() == Some(filename) && pkg.is_completed());
+
+        Ok(exists)
+    }
+
     /// Create a conda package from a previously uploaded file.
     pub async fn create_package(
         &self,
         file_identifier: &str,
-    ) -> Result<PackageResponse, CloudsmithError> {
+        republish: bool,
+        skip_existing: SkipExisting,
+    ) -> Result<Option<PackageResponse>, CloudsmithError> {
         let url = self
             .url
             .join(&format!(
@@ -310,10 +390,16 @@ impl Cloudsmith {
             .post(url)
             .json(&serde_json::json!({
                 "package_file": file_identifier,
+                "republish": republish,
             }))
             .send()
             .await
             .into_diagnostic()?;
+
+        if skip_existing.is_enabled() && resp.status() == reqwest::StatusCode::CONFLICT {
+            debug!("package already exists (HTTP 409 Conflict), skipping");
+            return Ok(None);
+        }
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -321,7 +407,8 @@ impl Cloudsmith {
             return Err(CloudsmithError::PackageCreationFailed { status, body });
         }
 
-        resp.json().await.into_diagnostic().map_err(Into::into)
+        let pkg: PackageResponse = resp.json().await.into_diagnostic()?;
+        Ok(Some(pkg))
     }
 }
 
@@ -329,10 +416,11 @@ impl Cloudsmith {
 mod test {
     use std::net::SocketAddr;
 
-    use axum::{Router, http::StatusCode, routing::post};
+    use axum::{Router, extract::Path as AxumPath, http::StatusCode, routing::post};
     use url::Url;
 
     use super::Cloudsmith;
+    use crate::upload::opt::SkipExisting;
 
     #[tokio::test]
     async fn test_cloudsmith_client_sends_api_key_header() {
@@ -386,7 +474,7 @@ mod test {
     #[tokio::test]
     async fn test_cloudsmith_multipart_upload_flow() {
         use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
         let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
@@ -398,19 +486,23 @@ mod test {
         let chunk_count = Arc::new(AtomicUsize::new(0));
         let chunk_count_clone = chunk_count.clone();
 
+        let completion_called_with_id = Arc::new(AtomicBool::new(false));
+        let completion_called_with_id_clone = completion_called_with_id.clone();
+
         let upload_handler = {
             let base_url = base_url.clone();
             move || {
                 let base_url = base_url.clone();
                 async move {
                     let upload_url = base_url.join("s3-upload").unwrap();
+                    // Real Cloudsmith put_parts returns upload_fields: null
                     (
                         StatusCode::OK,
                         [("content-type", "application/json")],
                         serde_json::json!({
                             "identifier": "multipart-test-id",
                             "upload_url": upload_url.to_string(),
-                            "upload_fields": {}
+                            "upload_fields": null
                         })
                         .to_string(),
                     )
@@ -424,18 +516,42 @@ mod test {
                 "/s3-upload",
                 axum::routing::put({
                     let chunk_count = chunk_count_clone;
-                    move || {
+                    move |uri: axum::http::Uri| {
                         let chunk_count = chunk_count.clone();
                         async move {
-                            chunk_count.fetch_add(1, Ordering::SeqCst);
+                            // Verify part_number starts at 1 from the query string
+                            let query = uri.query().unwrap_or_default();
+                            let mut part_number = None;
+                            for pair in query.split('&') {
+                                if let Some((k, v)) = pair.split_once('=')
+                                    && k == "part_number"
+                                {
+                                    part_number = Some(v);
+                                }
+                            }
+                            let current_count = chunk_count.fetch_add(1, Ordering::SeqCst);
+                            assert_eq!(part_number, Some((current_count + 1).to_string().as_str()));
                             StatusCode::OK
                         }
                     }
                 }),
             )
             .route(
-                "/files/{owner}/{repo}/complete/",
-                post(|| async { StatusCode::OK }),
+                "/files/{owner}/{repo}/{identifier}/complete/",
+                post(
+                    move |AxumPath((_owner, _repo, identifier)): AxumPath<(
+                        String,
+                        String,
+                        String,
+                    )>| {
+                        let completion_called = completion_called_with_id_clone.clone();
+                        async move {
+                            assert_eq!(identifier, "multipart-test-id");
+                            completion_called.store(true, Ordering::SeqCst);
+                            StatusCode::OK
+                        }
+                    },
+                ),
             )
             .route(
                 "/packages/{owner}/{repo}/upload/conda/",
@@ -471,6 +587,7 @@ mod test {
             .expect("request_upload failed");
 
         assert_eq!(upload_resp.identifier, "multipart-test-id");
+        assert!(upload_resp.upload_fields.is_none());
 
         let result = client
             .upload_file_multipart(
@@ -483,11 +600,180 @@ mod test {
 
         // The test package is small, so we expect exactly 1 chunk
         assert!(chunk_count.load(Ordering::SeqCst) >= 1);
+        assert!(completion_called_with_id.load(Ordering::SeqCst));
 
         let pkg = client
-            .create_package(&upload_resp.identifier)
+            .create_package(&upload_resp.identifier, false, SkipExisting(false))
+            .await
+            .expect("create_package failed")
+            .expect("expected package response");
+        assert_eq!(pkg.slug_perm, "mp-slug-perm");
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_create_package_republish() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let republish_seen = Arc::new(AtomicBool::new(false));
+        let republish_seen_clone = republish_seen.clone();
+
+        let router = Router::new().route(
+            "/packages/{owner}/{repo}/upload/conda/",
+            post(move |body: String| {
+                let republish_seen = republish_seen_clone.clone();
+                async move {
+                    let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(payload["package_file"], "test-file-id");
+                    republish_seen.store(payload["republish"].as_bool().unwrap(), Ordering::SeqCst);
+                    (
+                        StatusCode::OK,
+                        [("content-type", "application/json")],
+                        serde_json::json!({
+                            "slug_perm": "pkg-slug-perm",
+                            "slug": "pkg-slug"
+                        })
+                        .to_string(),
+                    )
+                }
+            }),
+        );
+
+        let url = crate::upload::test_utils::start_test_server(router).await;
+        let client = Cloudsmith::new(
+            "test-api-key".to_string(),
+            url.into(),
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+        );
+
+        let pkg = client
+            .create_package("test-file-id", true, SkipExisting(false))
+            .await
+            .expect("create_package failed")
+            .expect("expected package response");
+        assert_eq!(pkg.slug_perm, "pkg-slug-perm");
+        assert!(republish_seen.load(Ordering::SeqCst));
+
+        let _ = client
+            .create_package("test-file-id", false, SkipExisting(false))
             .await
             .expect("create_package failed");
-        assert_eq!(pkg.slug_perm, "mp-slug-perm");
+        assert!(!republish_seen.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_create_package_conflict_skip_existing() {
+        use super::CloudsmithError;
+
+        let router = Router::new().route(
+            "/packages/{owner}/{repo}/upload/conda/",
+            post(|| async {
+                (
+                    StatusCode::CONFLICT,
+                    [("content-type", "application/json")],
+                    serde_json::json!({
+                        "error": "Package already exists"
+                    })
+                    .to_string(),
+                )
+            }),
+        );
+
+        let url = crate::upload::test_utils::start_test_server(router).await;
+        let client = Cloudsmith::new(
+            "test-api-key".to_string(),
+            url.into(),
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+        );
+
+        // With skip_existing = false -> should fail with PackageCreationFailed 409
+        let err_result = client
+            .create_package("test-file-id", false, SkipExisting(false))
+            .await;
+        assert!(err_result.is_err());
+        assert!(matches!(
+            err_result.unwrap_err(),
+            CloudsmithError::PackageCreationFailed { status: 409, .. }
+        ));
+
+        // With skip_existing = true -> should succeed and return Ok(None)
+        let skip_result = client
+            .create_package("test-file-id", false, SkipExisting(true))
+            .await;
+        assert!(skip_result.is_ok());
+        assert!(skip_result.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_package_exists() {
+        use axum::routing::get;
+
+        let router = Router::new().route(
+            "/packages/{owner}/{repo}/",
+            get(
+                |axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
+                    let query = query.unwrap_or_default();
+                    if query.contains("test-existing.conda") {
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!([
+                                {
+                                    "filename": "test-existing.conda",
+                                    "status": 4,
+                                    "status_str": "Completed",
+                                    "is_sync_completed": true
+                                }
+                            ])
+                            .to_string(),
+                        )
+                    } else if query.contains("test-failed.conda") {
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!([
+                                {
+                                    "filename": "test-failed.conda",
+                                    "status": 5,
+                                    "status_str": "Failed",
+                                    "is_sync_completed": false
+                                }
+                            ])
+                            .to_string(),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!([]).to_string(),
+                        )
+                    }
+                },
+            ),
+        );
+
+        let url = crate::upload::test_utils::start_test_server(router).await;
+        let client = Cloudsmith::new(
+            "test-api-key".to_string(),
+            url.into(),
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+        );
+
+        // 1. Existing completed package -> returns Ok(true)
+        assert!(client.package_exists("test-existing.conda").await.unwrap());
+
+        // 2. Non-existent package -> returns Ok(false)
+        assert!(
+            !client
+                .package_exists("test-nonexistent.conda")
+                .await
+                .unwrap()
+        );
+
+        // 3. Package with failed sync -> returns Ok(false)
+        assert!(!client.package_exists("test-failed.conda").await.unwrap());
     }
 }

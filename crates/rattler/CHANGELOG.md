@@ -7,6 +7,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.13](https://github.com/conda/rattler/compare/rattler-v0.55.12...rattler-v0.55.13) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_cache, rattler_package_streaming
+
+## [0.55.12](https://github.com/conda/rattler/compare/rattler-v0.55.11...rattler-v0.55.12) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache, rattler_shell, rattler_menuinst, rattler_sigstore
+
+## [0.55.11](https://github.com/conda/rattler/compare/rattler-v0.55.10...rattler-v0.55.11) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.55.10](https://github.com/conda/rattler/compare/rattler-v0.55.9...rattler-v0.55.10) - 2026-12-02
+
+### Fixed
+
+- never render credentials in match specs ([#3239](https://github.com/conda/rattler/pull/3239))
+- reject python_site_packages_path outside the prefix ([#3231](https://github.com/conda/rattler/pull/3231))
+
+### Other
+
+- *(ci)* Lock file maintenance ([#3216](https://github.com/conda/rattler/pull/3216))
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.55.9](https://github.com/conda/rattler/compare/rattler-v0.55.8...rattler-v0.55.9) - 2026-11-16
+
+### Other
+
+- updated the following local packages: rattler_shell, rattler_menuinst
+
+## [0.55.8](https://github.com/conda/rattler/compare/rattler-v0.55.7...rattler-v0.55.8) - 2026-11-12
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_cache, rattler_shell, rattler_menuinst, rattler_config, rattler_networking, rattler_package_streaming, rattler_sigstore
+
+## [0.55.7](https://github.com/conda/rattler/compare/rattler-v0.55.6...rattler-v0.55.7) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.55.6](https://github.com/conda/rattler/compare/rattler-v0.55.5...rattler-v0.55.6) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_menuinst, rattler_config, rattler_networking, rattler_package_streaming, rattler_cache, rattler_shell, rattler_sigstore
+
+## [0.55.5](https://github.com/conda/rattler/compare/rattler-v0.55.4...rattler-v0.55.5) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_cache
+
+## [0.55.4](https://github.com/conda/rattler/compare/rattler-v0.55.3...rattler-v0.55.4) - 2026-10-30
+
+### Fixed
+
+- *(install)* do not record sha256_in_prefix for softlinks ([#2983](https://github.com/conda/rattler/pull/2983))
+
+## [0.55.3](https://github.com/conda/rattler/compare/rattler-v0.55.2...rattler-v0.55.3) - 2026-10-30
+
+### Fixed
+
+- support raw wheel script shebangs ([#3039](https://github.com/conda/rattler/pull/3039))
+
+## [0.55.2](https://github.com/conda/rattler/compare/rattler-v0.55.1...rattler-v0.55.2) - 2026-10-28
+
+### Added
+
+- *(cache)* download and cache wheels as extracted conda packages ([#2964](https://github.com/conda/rattler/pull/2964))
+
+## [0.55.1](https://github.com/conda/rattler/compare/rattler-v0.55.0...rattler-v0.55.1) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming, rattler_config, rattler_cache, rattler_shell, rattler_menuinst, rattler_sigstore
+
+## [0.55.0](https://github.com/conda/rattler/compare/rattler-v0.54.2...rattler-v0.55.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** `Installer::with_attestation_policy` takes a `rattler_sigstore` 0.3 `VerificationPolicy` ([#2977](https://github.com/conda/rattler/pull/2977))
+
+### Added
+
+- add rattler_vfs crate ([#2566](https://github.com/conda/rattler/pull/2566))
+
 ## [0.54.2](https://github.com/conda/rattler/compare/rattler-v0.54.1...rattler-v0.54.2) - 2026-10-16
 
 ### Other

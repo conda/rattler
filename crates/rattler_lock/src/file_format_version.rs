@@ -60,7 +60,7 @@ impl TryFrom<u64> for FileFormatVersion {
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         Ok(match value {
             0 => {
-                return Err(ParseCondaLockError::ParseError(serde_yaml::Error::custom(
+                return Err(ParseCondaLockError::ParseError(yaml_serde::Error::custom(
                     "`version` field in lock file is not an integer",
                 )));
             }

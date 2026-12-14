@@ -97,8 +97,8 @@ impl EnvironmentYaml {
     }
 
     /// Reads the contents of a string and parses it as an `environment.yaml`
-    pub fn from_yaml_str(contents: &str) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_str(contents)
+    pub fn from_yaml_str(contents: &str) -> Result<Self, yaml_serde::Error> {
+        yaml_serde::from_str(contents)
     }
 
     /// Write the contents of this `environment.yaml` file to the given path.
@@ -108,7 +108,7 @@ impl EnvironmentYaml {
 
     /// Converts the contents of this `environment.yaml` file to a string.
     pub fn to_yaml_string(&self) -> String {
-        serde_yaml::to_string(&self).expect("failed to serialize to a string")
+        yaml_serde::to_string(&self).expect("failed to serialize to a string")
     }
 }
 

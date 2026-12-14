@@ -288,9 +288,9 @@ impl SectionEntry {
         }
     }
 
-    /// Returns the declared entry size.
+    /// Returns the entry size, including any pax `size` override.
     pub fn size(&self) -> Result<u64, ExtractError> {
-        Ok(self.inner.header().size()?)
+        Ok(self.inner.effective_size())
     }
 
     /// Returns the raw link target for a symbolic or hard link.
@@ -938,8 +938,7 @@ fn describe_link(entry: &SectionEntry) -> Result<Option<String>, ExtractError> {
     }
     let target = entry
         .link_target()?
-        .map(|target| target.display().to_string())
-        .unwrap_or_default();
+        .map_or_default(|target| target.display().to_string());
     Ok(Some(format!(
         "'{}' (links to '{target}')",
         entry.path().display()
@@ -956,8 +955,7 @@ pub(crate) async fn read_raw_entry_contents<R: AsyncRead + Unpin>(
         let path = normalize(&entry.path()?)?.into_owned();
         let target = entry
             .link_name()?
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_default();
+            .map_or_default(std::borrow::Cow::into_owned);
         return Err(ExtractError::LinksNotFollowed(vec![format!(
             "'{}' (links to '{}')",
             path.display(),
@@ -965,7 +963,7 @@ pub(crate) async fn read_raw_entry_contents<R: AsyncRead + Unpin>(
         )]));
     }
 
-    let size = entry.header().size()?;
+    let size = entry.effective_size();
     let mut buf = Vec::with_capacity(size.min(MAX_PREALLOC) as usize);
     entry.read_to_end(&mut buf).await?;
     Ok(buf)

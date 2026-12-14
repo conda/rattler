@@ -7,6 +7,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.14](https://github.com/conda/rattler/compare/rattler_index-v0.34.13...rattler_index-v0.34.14) - 2026-12-10
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.34.13](https://github.com/conda/rattler/compare/rattler_index-v0.34.12...rattler_index-v0.34.13) - 2026-12-10
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.12](https://github.com/conda/rattler/compare/rattler_index-v0.34.11...rattler_index-v0.34.12) - 2026-12-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.11](https://github.com/conda/rattler/compare/rattler_index-v0.34.10...rattler_index-v0.34.11) - 2026-12-03
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.10](https://github.com/conda/rattler/compare/rattler_index-v0.34.9...rattler_index-v0.34.10) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.34.9](https://github.com/conda/rattler/compare/rattler_index-v0.34.8...rattler_index-v0.34.9) - 2026-11-16
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.8](https://github.com/conda/rattler/compare/rattler_index-v0.34.7...rattler_index-v0.34.8) - 2026-11-12
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.7](https://github.com/conda/rattler/compare/rattler_index-v0.34.6...rattler_index-v0.34.7) - 2026-11-06
+
+### Other
+
+- *(index)* read package archives in bulk ([#3089](https://github.com/conda/rattler/pull/3089))
+
+## [0.34.6](https://github.com/conda/rattler/compare/rattler_index-v0.34.5...rattler_index-v0.34.6) - 2026-11-04
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.5](https://github.com/conda/rattler/compare/rattler_index-v0.34.4...rattler_index-v0.34.5) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_config, rattler_networking, rattler_package_streaming, rattler_s3
+
+## [0.34.4](https://github.com/conda/rattler/compare/rattler_index-v0.34.3...rattler_index-v0.34.4) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.3](https://github.com/conda/rattler/compare/rattler_index-v0.34.2...rattler_index-v0.34.3) - 2026-10-30
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.2](https://github.com/conda/rattler/compare/rattler_index-v0.34.1...rattler_index-v0.34.2) - 2026-10-28
+
+### Other
+
+- update Cargo.lock dependencies
+
+## [0.34.1](https://github.com/conda/rattler/compare/rattler_index-v0.34.0...rattler_index-v0.34.1) - 2026-10-27
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.34.0](https://github.com/conda/rattler/compare/rattler_index-v0.33.5...rattler_index-v0.34.0) - 2026-10-23
+
+### Changed
+
+- **BREAKING:** `write_channel_notices` and `ensure_channel_initialized` take an `opendal` 0.59 `Operator`, and `RepodataFileMetadata::last_modified` is an `opendal` 0.59 `Timestamp` ([#2979](https://github.com/conda/rattler/pull/2979))
+
+### Other
+
+- bump opendal to 0.59 ([#2979](https://github.com/conda/rattler/pull/2979))
+
 ## [0.33.5](https://github.com/conda/rattler/compare/rattler_index-v0.33.4...rattler_index-v0.33.5) - 2026-10-16
 
 ### Fixed

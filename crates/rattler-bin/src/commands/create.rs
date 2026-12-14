@@ -75,7 +75,7 @@ pub async fn create(opt: Opt, offline: bool) -> miette::Result<()> {
     // Like matchspecs this also requires the use of the `channel_config` so we
     // have to do this manually.
     let channels = opt.solver.channels(&config, &channel_config)?;
-    let exclude_newer = opt.solver.exclude_newer(&channel_config)?;
+    let exclude_newer = opt.solver.exclude_newer(&config, &channel_config)?;
 
     // Determine the packages that are currently installed in the environment.
     let installed_packages =

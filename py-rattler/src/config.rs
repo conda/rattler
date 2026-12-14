@@ -5,7 +5,7 @@ use pythonize::pythonize;
 use rattler_config::{
     Config, ConfigBase,
     config::{run_post_link_scripts::RunPostLinkScripts, tls::TlsRootCerts},
-    locations::{ConfigLayer, ConfigLocation, config_search_paths},
+    locations::{ConfigLayer, ConfigLocation, ConfigPath, config_search_paths},
 };
 
 use crate::{channel::PyChannelConfig, error::PyRattlerError};
@@ -81,11 +81,14 @@ impl PyConfig {
 
     /// Load a configuration by merging the given `(path, is_shared)`
     /// locations, in order: later locations take precedence. Shared
-    /// locations accept only the common keys.
+    /// locations accept only the common keys. The files are read as given,
+    /// like [`Self::load_from_files`]; only
+    /// [`Self::load_from_default_locations`] checks who owns system-wide
+    /// files.
     #[staticmethod]
     fn load_from_locations(locations: Vec<(PathBuf, bool)>) -> PyResult<Self> {
         let locations = locations.into_iter().map(|(path, shared)| ConfigLocation {
-            path,
+            path: ConfigPath::User(path),
             layer: if shared {
                 ConfigLayer::Shared
             } else {
@@ -113,7 +116,12 @@ impl PyConfig {
     fn config_search_paths(tool: &str) -> Vec<(PathBuf, bool)> {
         config_search_paths(tool)
             .into_iter()
-            .map(|location| (location.path, location.layer == ConfigLayer::Shared))
+            .map(|location| {
+                (
+                    location.path.as_path().to_path_buf(),
+                    location.layer == ConfigLayer::Shared,
+                )
+            })
             .collect()
     }
 

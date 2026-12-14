@@ -4,6 +4,7 @@
 //! [`crate::challenge_middleware`] and [`check_trusted_publishing`] for
 //! uploads. The token exchange itself lives in [`crate::oidc_exchange`].
 
+use crate::LazyClient;
 use std::sync::Arc;
 
 use reqwest_middleware::ClientWithMiddleware;
@@ -72,7 +73,7 @@ pub async fn check_trusted_publishing(
 #[derive(Debug, Clone)]
 pub struct TrustedPublishingFlow {
     options: OidcExchangeOptions,
-    client: ClientWithMiddleware,
+    client: LazyClient<AuthFlowError>,
 }
 
 impl TrustedPublishingFlow {
@@ -84,19 +85,26 @@ impl TrustedPublishingFlow {
         {
             path.insert(0, '/');
         }
-        Self { options, client }
+        Self {
+            options,
+            client: client.into(),
+        }
     }
 
     /// Create a flow preconfigured for prefix.dev: audience `prefix.dev`,
     /// mint path `/api/oidc/mint_token`.
     pub fn for_prefix_dev(client: ClientWithMiddleware) -> Self {
+        Self::with_prefix_client(client.into())
+    }
+
+    fn with_prefix_client(client: LazyClient<AuthFlowError>) -> Self {
         let options = OidcExchangeOptions {
             audience: "prefix.dev".to_string(),
             exchange: ExchangeProtocol::PrefixMint {
                 path: DEFAULT_MINT_PATH.to_string(),
             },
         };
-        Self::new(options, client)
+        Self { options, client }
     }
 }
 
@@ -114,7 +122,8 @@ impl AuthFlow for TrustedPublishingFlow {
         {
             return Ok(None);
         }
-        get_token(&self.client, url, &self.options)
+        let client = self.client.try_client().map_err(AuthFlowError::new)?;
+        get_token(client, url, &self.options)
             .await
             .map_err(AuthFlowError::new)
     }
@@ -135,6 +144,12 @@ pub struct PrefixAuthAmbientFlow {
 }
 
 impl PrefixAuthAmbientFlow {
+    /// Create the middleware-free exchange transport on the first eligible
+    /// challenge. Clones share the initialization result, including errors.
+    pub fn with_lazy_client(client: LazyClient<AuthFlowError>) -> Self {
+        Self::wrapping(Arc::new(TrustedPublishingFlow::with_prefix_client(client)))
+    }
+
     /// Create the flow with `client` used for the mint exchange. The client
     /// must not itself layer in [`crate::AuthChallengeMiddleware`] or the
     /// mint call will recurse.
@@ -153,7 +168,12 @@ impl Default for PrefixAuthAmbientFlow {
     /// The flow with a plain (middleware-free) HTTP client for the mint
     /// exchange.
     fn default() -> Self {
-        Self::new(reqwest_middleware::ClientBuilder::new(reqwest::Client::new()).build())
+        Self::with_lazy_client(LazyClient::new_fallible(|| {
+            reqwest::Client::builder()
+                .build()
+                .map(ClientWithMiddleware::from)
+                .map_err(AuthFlowError::new)
+        }))
     }
 }
 
@@ -215,10 +235,13 @@ mod tests {
         // returns the minted bearer token as the raw response body.
         let router = axum::Router::new().route(
             "/api/oidc/mint_token",
-            post(|Json(body): Json<serde_json::Value>| async move {
-                assert_eq!(body["token"], "fake.oidc.token");
-                "pfx-jwt.minted"
-            }),
+            post(
+                |headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                    assert_eq!(headers["x-test-transport"], "injected");
+                    assert_eq!(body["token"], "fake.oidc.token");
+                    "pfx-jwt.minted"
+                },
+            ),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -228,7 +251,7 @@ mod tests {
         // Force the GitLab detector: GITLAB_CI on, every other provider off.
         // (rattler's own CI runs on GitHub Actions, so GITHUB_ACTIONS must be
         // explicitly unset.)
-        let token = temp_env::async_with_vars(
+        temp_env::async_with_vars(
             [
                 ("GITLAB_CI", Some("true")),
                 ("PREFIX_DEV_ID_TOKEN", Some("fake.oidc.token")),
@@ -237,21 +260,25 @@ mod tests {
                 ("CIRCLECI", None),
             ],
             async {
-                let flow = TrustedPublishingFlow::for_prefix_dev(plain_client());
-                flow.acquire_token(
-                    &server_url.join("/channel/repodata.json").unwrap(),
-                    &bearer_challenge(),
-                )
-                .await
-                .unwrap()
+                let flow = TrustedPublishingFlow::with_prefix_client(
+                    crate::LazyClient::new_fallible(|| {
+                        let mut headers = reqwest::header::HeaderMap::new();
+                        headers.insert("x-test-transport", "injected".parse().unwrap());
+                        reqwest::Client::builder()
+                            .default_headers(headers)
+                            .build()
+                            .map(ClientWithMiddleware::from)
+                            .map_err(AuthFlowError::new)
+                    }),
+                );
+                let url = server_url.join("/channel/repodata.json").unwrap();
+                for flow in [flow.clone(), flow] {
+                    let token = flow.acquire_token(&url, &bearer_challenge()).await.unwrap();
+                    assert_eq!(token.unwrap().secret(), "pfx-jwt.minted");
+                }
             },
         )
         .await;
-
-        assert_eq!(
-            token.expect("expected a minted token").secret(),
-            "pfx-jwt.minted"
-        );
     }
 
     #[tokio::test]
@@ -406,6 +433,35 @@ mod tests {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(Some(BearerToken::new("spy-token".to_string())))
         }
+    }
+
+    #[tokio::test]
+    async fn ambient_transport_is_only_initialized_for_an_eligible_challenge() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let flow =
+            PrefixAuthAmbientFlow::with_lazy_client(crate::LazyClient::new_fallible(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(AuthFlowError::new("could not initialize transport"))
+            }));
+        let prefix = Url::parse("https://prefix.dev").unwrap();
+        let other = Url::parse("https://example.org").unwrap();
+        assert!(
+            flow.acquire_token(&other, &bearer_challenge())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(flow.acquire_token(&prefix, &[]).await.unwrap().is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for flow in [flow.clone(), flow] {
+            assert!(
+                flow.acquire_token(&prefix, &bearer_challenge())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

@@ -17,8 +17,10 @@ use rattler_repodata_gateway::sparse::{PackageFormatSelection, SparseRepoData};
 use rattler_solve::{
     ChannelPriority, ExcludeNewer, SolveError, SolveStrategy, SolverImpl, SolverTask,
 };
+use rstest::rstest;
 use url::Url;
 
+mod channel_qualified_depends_tests;
 mod conditional_tests;
 mod extras_tests;
 mod helpers;
@@ -293,6 +295,26 @@ fn read_conda_forge_sparse_repo_data() -> &'static SparseRepoData {
     });
     &REPO_DATA
 }
+fn duplicate_test_record(filename: &str) -> RepoDataRecord {
+    let identifier = DistArchiveIdentifier::try_from_filename(filename).unwrap();
+    RepoDataRecord {
+        package_record: PackageRecord {
+            subdir: "noarch".into(),
+            sha256: Some(
+                rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(b"original"),
+            ),
+            ..PackageRecord::new(
+                identifier.identifier.name.parse().unwrap(),
+                identifier.identifier.version.parse::<Version>().unwrap(),
+                identifier.identifier.build_string.parse().unwrap(),
+            )
+        },
+        identifier,
+        url: Url::parse(&format!("https://example.com/noarch/{filename}")).unwrap(),
+        channel: Some("https://example.com".into()),
+    }
+}
+
 macro_rules! solver_backend_tests {
     ($T:path) => {
         use itertools::Itertools;
@@ -558,6 +580,16 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
+        fn test_min_age_exemption_until() {
+            crate::min_age_tests::solve_min_age_exemption_until::<$T>();
+        }
+
+        #[test]
+        fn test_min_age_exemption_until_combined() {
+            crate::min_age_tests::solve_min_age_exemption_until_combined::<$T>();
+        }
+
+        #[test]
         fn test_min_age_exemption_not_transitive() {
             crate::min_age_tests::solve_min_age_exemption_not_transitive::<$T>();
         }
@@ -583,18 +615,88 @@ macro_rules! solver_backend_tests {
         }
 
         #[test]
-        fn test_duplicate_record() {
-            use rattler_solve::SolverImpl;
+        fn test_identical_duplicate_records() {
+            use rattler_conda_types::MatchSpec;
+            use rattler_solve::{SolverImpl, SolverTask};
+            for filename in [
+                "duplicate-probe-1.0-0.conda",
+                "duplicate_probe-1.0-py3-none-any.whl",
+            ] {
+                let record = super::duplicate_test_record(filename);
+                let records = vec![record.clone(), record.clone(), record.clone()];
+                let task = SolverTask {
+                    specs: vec![
+                        MatchSpec::from_str(
+                            record.package_record.name.as_normalized(),
+                            ParseStrictness::Strict,
+                        )
+                        .unwrap(),
+                    ],
+                    ..SolverTask::from_iter([&records])
+                };
+                let result = <$T>::default().solve(task).unwrap();
+                assert_eq!(result.records, vec![record]);
+            }
+        }
 
-            let mut records = super::read_repodata(&dummy_channel_json_path());
-            records.push(records[0].clone());
+        #[test]
+        fn test_conflicting_duplicate_records() {
+            use rattler_solve::{SolverImpl, SolverTask};
+            for filename in [
+                "duplicate-probe-1.0-0.conda",
+                "duplicate_probe-1.0-py3-none-any.whl",
+            ] {
+                let original = super::duplicate_test_record(filename);
+                for field in ["dependencies", "checksum", "url", "channel"] {
+                    let mut conflicting = original.clone();
+                    match field {
+                        "dependencies" => conflicting
+                            .package_record
+                            .depends
+                            .push("different-dependency".into()),
+                        "checksum" => {
+                            conflicting.package_record.sha256 = Some(
+                                rattler_digest::compute_bytes_digest::<rattler_digest::Sha256>(
+                                    b"different",
+                                ),
+                            )
+                        }
+                        "url" => conflicting.url = "https://other.example/package".parse().unwrap(),
+                        "channel" => conflicting.channel = Some("https://other.example".into()),
+                        _ => unreachable!(),
+                    }
+                    for records in [
+                        vec![original.clone(), conflicting.clone()],
+                        vec![conflicting.clone(), original.clone()],
+                    ] {
+                        let result = <$T>::default().solve(SolverTask::from_iter([&records]));
+                        assert!(
+                            matches!(&result, Err(SolveError::DuplicateRecords(_))),
+                            "expected duplicate conflict for {field}: {result:?}"
+                        );
+                    }
+                }
+            }
+        }
 
-            let task = rattler_solve::SolverTask::from_iter([&records]);
-
-            let result = <$T>::default().solve(task);
-            match result {
-                Err(rattler_solve::SolveError::DuplicateRecords(_)) => {}
-                _ => panic!("expected a DuplicateRecord error"),
+        #[test]
+        fn test_identical_duplicates_preserve_archive_preference() {
+            use rattler_conda_types::MatchSpec;
+            use rattler_solve::{SolverImpl, SolverTask};
+            let conda = super::duplicate_test_record("duplicate-probe-1.0-0.conda");
+            let tar = super::duplicate_test_record("duplicate-probe-1.0-0.tar.bz2");
+            for records in [
+                vec![tar.clone(), conda.clone(), conda.clone()],
+                vec![conda.clone(), tar, conda.clone()],
+            ] {
+                let task = SolverTask {
+                    specs: vec![
+                        MatchSpec::from_str("duplicate-probe", ParseStrictness::Strict).unwrap(),
+                    ],
+                    ..SolverTask::from_iter([&records])
+                };
+                let result = <$T>::default().solve(task).unwrap();
+                assert_eq!(result.records, vec![conda.clone()]);
             }
         }
 
@@ -684,6 +786,11 @@ macro_rules! solver_backend_tests {
         #[test]
         fn test_indexed_timestamp_cutoffs() {
             crate::timestamp_policy_tests::indexed_timestamp_cutoffs::<$T>();
+        }
+
+        #[test]
+        fn test_exemption_cutoffs() {
+            crate::timestamp_policy_tests::exemption_cutoffs::<$T>();
         }
 
         #[test]
@@ -835,6 +942,11 @@ mod libsolv_c {
     }
 
     #[test]
+    fn test_additional_packages() {
+        crate::solver_case_tests::solve_additional_packages::<rattler_solve::libsolv_c::Solver>();
+    }
+
+    #[test]
     #[cfg(target_family = "unix")]
     fn test_solve_with_cached_solv_file_install_new() {
         use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, RepoDataRecord};
@@ -873,6 +985,7 @@ mod libsolv_c {
                 specs,
                 constraints: Vec::new(),
                 pinned_packages: Vec::new(),
+                additional_packages: Vec::new(),
                 timeout: None,
                 channel_priority: ChannelPriority::default(),
                 exclude_newer: None,
@@ -949,24 +1062,53 @@ mod resolvo {
     solver_backend_tests!(rattler_solve::resolvo::Solver);
 
     #[test]
+    fn test_channel_qualified_depends() {
+        crate::channel_qualified_depends_tests::channel_qualified_depends::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_conditional_root_requirement_binds_channel() {
+        crate::conditional_tests::solve_conditional_root_requirement_binds_channel::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
     fn test_multichannel_channel_specific_specs() {
         crate::multichannel_tests::multichannel_channel_specific_specs::<
             rattler_solve::resolvo::Solver,
         >();
     }
 
-    /// When a single node in the conflict merges many versions, the version list
-    /// is abbreviated with an ellipsis instead of printing every version.
+    /// Not part of `solver_backend_tests!` because libsolv does not support
+    /// version-first channel priority.
+    #[test]
+    fn test_multichannel_version_first_ties() {
+        crate::multichannel_tests::multichannel_version_first_ties::<rattler_solve::resolvo::Solver>(
+        );
+    }
+
+    /// When a node in the conflict merges many versions, consecutive versions
+    /// are shown as a range and a list with gaps is abbreviated with an
+    /// ellipsis instead of printing every version.
     #[test]
     fn test_unsat_merged_versions_are_abbreviated() {
-        // Eight versions of `foo`, all depending on a `bar` that does not exist.
-        // They merge into a single node in the conflict graph.
-        let repo_data: Vec<RepoDataRecord> = (1..=8)
+        // Twelve versions of `foo`: the odd ones depend on a `bar` that does not
+        // exist and the even ones on a `baz` that does not exist. Each group
+        // merges into one node, and each group has gaps where the other one is.
+        let repo_data: Vec<RepoDataRecord> = (1..=12)
             .map(|major| {
                 let version = format!("{major}.0");
+                let dependency = if major % 2 == 1 {
+                    "bar ==1.0"
+                } else {
+                    "baz ==1.0"
+                };
                 let mut record = PackageBuilder::new("foo")
                     .version(&version)
-                    .depends(["bar ==1.0"])
+                    .depends([dependency])
                     .build();
                 // Give each build a unique identifier so they are not deduplicated.
                 record.identifier.identifier.version = version;
@@ -983,9 +1125,80 @@ mod resolvo {
         let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
         insta::assert_snapshot!(err, @r###"
         Cannot solve the request because of: foo * cannot be installed because there are no viable options:
-        └─ foo 1.0 | 2.0 | ... | 8.0 would require
+        ├─ foo 2.0 | 4.0 | ... | 12.0 would require
+        │  └─ baz ==1.0, for which no candidates were found.
+        └─ foo 1.0 | 3.0 | ... | 11.0 would require
            └─ bar ==1.0, for which no candidates were found.
         "###);
+
+        // Consecutive versions collapse into a range.
+        let repo_data: Vec<RepoDataRecord> = (1..=8)
+            .map(|major| {
+                let version = format!("{major}.0");
+                let mut record = PackageBuilder::new("foo")
+                    .version(&version)
+                    .depends(["bar ==1.0"])
+                    .build();
+                record.identifier.identifier.version = version;
+                record.identifier.identifier.build_string = format!("h{major}_0");
+                record
+            })
+            .collect();
+        let task = SolverTask {
+            specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+            ..SolverTask::from_iter([&repo_data])
+        };
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @r###"
+        Cannot solve the request because of: foo * cannot be installed because there are no viable options:
+        └─ foo >=1.0,<=8.0 would require
+           └─ bar ==1.0, for which no candidates were found.
+        "###);
+    }
+
+    /// Two builds of the same version that clash would print identically, so
+    /// their build strings are shown; lines that don't collide stay short.
+    #[test]
+    fn test_unsat_identical_versions_show_build_strings() {
+        let record = |name: &str, version: &str, build: &str, depends: &[&str]| {
+            let mut record = PackageBuilder::new(name)
+                .version(version)
+                .build_string(build)
+                .depends(depends.iter().copied())
+                .build();
+            record.identifier.identifier.version = version.to_string();
+            record.identifier.identifier.build_string = build.to_string();
+            record
+        };
+        let repo_data = vec![
+            record("mpi", "1.0", "mpich", &[]),
+            record("mpi", "1.0", "openmpi", &[]),
+            record("mpich", "4.3.0", "h1_0", &["mpi 1.0 mpich"]),
+            record("openmpi", "5.0.8", "h2_0", &["mpi 1.0 openmpi"]),
+        ];
+
+        let task = SolverTask {
+            specs: ["mpich", "openmpi"]
+                .iter()
+                .map(|s| MatchSpec::from_str(s, ParseStrictness::Lenient).unwrap())
+                .collect(),
+            ..SolverTask::from_iter([&repo_data])
+        };
+
+        let err = rattler_solve::resolvo::Solver.solve(task).unwrap_err();
+        insta::assert_snapshot!(err, @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of mpi
+        ├─ mpich * can be installed with any of the following options:
+        │  └─ mpich 4.3.0 would require
+        │     └─ (A) mpi ==1.0 mpich, which can be installed with any of the following options:
+        │        └─ mpi 1.0 mpich
+        └─ openmpi * cannot be installed because there are no viable options:
+           └─ openmpi 5.0.8 would require
+              └─ mpi ==1.0 openmpi, which cannot be installed because there are no viable options:
+                 └─ mpi 1.0 openmpi, which conflicts with mpi ==1.0 mpich (A)
+        The conflict comes from these requested packages:
+        └─ openmpi * conflicts with mpich *
+        ");
     }
 
     #[test]
@@ -1423,19 +1636,21 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        insta::assert_snapshot!(result.unwrap_err(), @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
         ├─ conflicting-extras[extra2] can be installed with any of the following options:
         │  └─ conflicting-extras[extra2]
         └─ conflicting-extras [extras=[extra1, extra2]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              ├─ bar >=2, which can be installed with any of the following options:
+              ├─ (A) bar >=2; if conflicting-extras[extra2], which can be installed with any of the following options:
               │  └─ bar 2
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
-        "###);
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1, extra2]] conflicts with conflicting-extras[extra1] and conflicting-extras[extra2]
+        ");
     }
 
     /// A test that checks that extras can cause conflicts with other package
@@ -1450,17 +1665,19 @@ mod resolvo {
             },
         );
 
-        insta::assert_snapshot!(result.unwrap_err(), @r###"
-        Cannot solve the request because of: The following packages are incompatible
+        insta::assert_snapshot!(result.unwrap_err(), @"
+        Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of bar
         ├─ conflicting-extras[extra1] can be installed with any of the following options:
         │  └─ conflicting-extras[extra1]
-        ├─ bar >=2 can be installed with any of the following options:
+        ├─ (A) bar >=2 can be installed with any of the following options:
         │  └─ bar 2
         └─ conflicting-extras [extras=[extra1]] cannot be installed because there are no viable options:
            └─ conflicting-extras 1 would require
-              └─ bar <2, which cannot be installed because there are no viable options:
-                 └─ bar 1, which conflicts with the versions reported above.
-        "###);
+              └─ bar <2; if conflicting-extras[extra1], which cannot be installed because there are no viable options:
+                 └─ bar 1, which conflicts with bar >=2 (A)
+        The conflict comes from these requested packages:
+        └─ conflicting-extras [extras=[extra1]] conflicts with conflicting-extras[extra1] and bar >=2
+        ");
     }
 
     #[test]
@@ -1557,6 +1774,20 @@ mod resolvo {
     #[test]
     fn test_dependency_override_multiple() {
         crate::solver_case_tests::solve_dependency_override_multiple::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
+    fn test_additional_packages() {
+        crate::solver_case_tests::solve_additional_packages::<rattler_solve::resolvo::Solver>();
+    }
+
+    /// Not part of `solver_backend_tests!` because libsolv does not support
+    /// version-first channel priority.
+    #[test]
+    fn test_additional_packages_version_first() {
+        crate::solver_case_tests::solve_additional_packages_version_first::<
             rattler_solve::resolvo::Solver,
         >();
     }
@@ -1888,6 +2119,85 @@ fn channel_priority_disabled() {
         repodata,
         ChannelPriority::Disabled,
     );
+}
+
+fn version_tie_channels() -> (Vec<RepoDataRecord>, Vec<RepoDataRecord>) {
+    // Both channels carry foo 1.0, the lower-priority channel with a higher
+    // build number.
+    let channel_a = vec![
+        PackageBuilder::new("foo")
+            .version("1.0")
+            .build_string("0")
+            .build_number(0)
+            .channel("channel-a")
+            .build(),
+    ];
+    let channel_b = vec![
+        PackageBuilder::new("foo")
+            .version("1.0")
+            .build_string("3")
+            .build_number(3)
+            .channel("channel-b")
+            .build(),
+    ];
+    (channel_a, channel_b)
+}
+
+/// - Disabled channel priority doesn't consult the channel, so the version tie
+/// goes to the higher build number from the lower-priority channel.
+/// - Version-first channel priority breaks the tie by the channel order before
+/// the build number, matching conda's sort order for disabled channel
+/// priority. A higher version wins under both modes regardless of the channel
+/// order.
+#[rstest]
+#[case::disabled(ChannelPriority::Disabled, "channel-b")]
+#[case::version_first(ChannelPriority::VersionFirst, "channel-a")]
+fn channel_priority_version_tie(
+    #[case] channel_priority: ChannelPriority,
+    #[case] tie_winner: &str,
+) {
+    let (channel_a, channel_b) = version_tie_channels();
+
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority,
+        ..SolverTask::from_iter([&channel_a, &channel_b])
+    };
+    let records = rattler_solve::resolvo::Solver.solve(task).unwrap().records;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].channel.as_deref(), Some(tie_winner));
+
+    let channel_b_newer = vec![
+        PackageBuilder::new("foo")
+            .version("2.0")
+            .channel("channel-b")
+            .build(),
+    ];
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority,
+        ..SolverTask::from_iter([&channel_a, &channel_b_newer])
+    };
+    let records = rattler_solve::resolvo::Solver.solve(task).unwrap().records;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].channel.as_deref(), Some("channel-b"));
+}
+
+#[cfg(feature = "libsolv_c")]
+#[test]
+fn channel_priority_version_first_unsupported_by_libsolv() {
+    let (channel_a, channel_b) = version_tie_channels();
+
+    let task = SolverTask {
+        specs: vec![MatchSpec::from_str("foo", ParseStrictness::Lenient).unwrap()],
+        channel_priority: ChannelPriority::VersionFirst,
+        ..SolverTask::from_iter([&channel_a, &channel_b])
+    };
+    let result = rattler_solve::libsolv_c::Solver.solve(task);
+    assert!(matches!(
+        result,
+        Err(rattler_solve::SolveError::UnsupportedOperations(_))
+    ));
 }
 
 fn execute_dependency_driven_fall_back_test<AbstractSolver: SolverImpl + Default>() {

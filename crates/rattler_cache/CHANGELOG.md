@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.8](https://github.com/conda/rattler/compare/rattler_cache-v0.12.7...rattler_cache-v0.12.8) - 2026-12-10
+
+### Added
+
+- *(config)* configure package cache layers ([#3219](https://github.com/conda/rattler/pull/3219))
+
+## [0.12.7](https://github.com/conda/rattler/compare/rattler_cache-v0.12.6...rattler_cache-v0.12.7) - 2026-12-10
+
+### Fixed
+
+- Ignore an empty RATTLER_CACHE_DIR ([#3326](https://github.com/conda/rattler/pull/3326))
+- only retry transient I/O errors in should_retry() ([#2317](https://github.com/conda/rattler/pull/2317))
+- respect umask for persisted prefix records and caches ([#3205](https://github.com/conda/rattler/pull/3205))
+
+## [0.12.6](https://github.com/conda/rattler/compare/rattler_cache-v0.12.5...rattler_cache-v0.12.6) - 2026-12-03
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_package_streaming, rattler_networking
+
+## [0.12.5](https://github.com/conda/rattler/compare/rattler_cache-v0.12.4...rattler_cache-v0.12.5) - 2026-12-02
+
+### Fixed
+
+- *(cache)* start every download retry from an empty directory ([#3232](https://github.com/conda/rattler/pull/3232))
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+- remove unused dependencies ([#3217](https://github.com/conda/rattler/pull/3217))
+
+## [0.12.4](https://github.com/conda/rattler/compare/rattler_cache-v0.12.3...rattler_cache-v0.12.4) - 2026-11-12
+
+### Other
+
+- *(exec)* faster `--dematerialized` environments with a writable overlay ([#3139](https://github.com/conda/rattler/pull/3139))
+
+## [0.12.3](https://github.com/conda/rattler/compare/rattler_cache-v0.12.2...rattler_cache-v0.12.3) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [0.12.2](https://github.com/conda/rattler/compare/rattler_cache-v0.12.1...rattler_cache-v0.12.2) - 2026-11-04
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming
+
+## [0.12.1](https://github.com/conda/rattler/compare/rattler_cache-v0.12.0...rattler_cache-v0.12.1) - 2026-11-02
+
+### Other
+
+- updated the following local packages: rattler_networking, rattler_package_streaming
+
+## [0.12.0](https://github.com/conda/rattler/compare/rattler_cache-v0.11.1...rattler_cache-v0.12.0) - 2026-10-30
+
+### Fixed
+
+- *(cache)* [**breaking**] record the sha256 of fetched packages and don't reuse unhashed entries ([#2959](https://github.com/conda/rattler/pull/2959))
+
+## [0.11.1](https://github.com/conda/rattler/compare/rattler_cache-v0.11.0...rattler_cache-v0.11.1) - 2026-10-30
+
+### Other
+
+- updated the following local packages: rattler_package_streaming
+
+## [0.11.0](https://github.com/conda/rattler/compare/rattler_cache-v0.10.21...rattler_cache-v0.11.0) - 2026-10-28
+
+### Added
+
+- *(cache)* download and cache wheels as extracted conda packages ([#2964](https://github.com/conda/rattler/pull/2964))
+
+## [0.10.21](https://github.com/conda/rattler/compare/rattler_cache-v0.10.20...rattler_cache-v0.10.21) - 2026-10-27
+
+### Other
+
+- updated the following local packages: rattler_conda_types, rattler_networking, rattler_package_streaming
+
 ## [0.10.20](https://github.com/conda/rattler/compare/rattler_cache-v0.10.19...rattler_cache-v0.10.20) - 2026-10-16
 
 ### Added
