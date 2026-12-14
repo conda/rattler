@@ -1380,343 +1380,402 @@
 <a href=#1378 id=1378 data-nosnippet>1378</a>        <span class="macro">assert!</span>(!activation_env.contains_key(<span class="string">"UNCHANGED"</span>));
 <a href=#1379 id=1379 data-nosnippet>1379</a>    }
 <a href=#1380 id=1380 data-nosnippet>1380</a>
-<a href=#1381 id=1381 data-nosnippet>1381</a>    <span class="attr">#[test]
-<a href=#1382 id=1382 data-nosnippet>1382</a>    #[cfg(target_os = <span class="string">"macos"</span>)]
-<a href=#1383 id=1383 data-nosnippet>1383</a>    </span><span class="kw">fn </span>test_run_activation_zsh() {
-<a href=#1384 id=1384 data-nosnippet>1384</a>        test_run_activation(<span class="kw">crate</span>::shell::Zsh.into(), <span class="bool-val">false</span>);
-<a href=#1385 id=1385 data-nosnippet>1385</a>    }
-<a href=#1386 id=1386 data-nosnippet>1386</a>
-<a href=#1387 id=1387 data-nosnippet>1387</a>    <span class="attr">#[test]
-<a href=#1388 id=1388 data-nosnippet>1388</a>    #[cfg(unix)]
-<a href=#1389 id=1389 data-nosnippet>1389</a>    #[ignore]
-<a href=#1390 id=1390 data-nosnippet>1390</a>    </span><span class="kw">fn </span>test_run_activation_fish() {
-<a href=#1391 id=1391 data-nosnippet>1391</a>        test_run_activation(<span class="kw">crate</span>::shell::Fish.into(), <span class="bool-val">false</span>);
-<a href=#1392 id=1392 data-nosnippet>1392</a>    }
-<a href=#1393 id=1393 data-nosnippet>1393</a>
-<a href=#1394 id=1394 data-nosnippet>1394</a>    <span class="attr">#[test]
-<a href=#1395 id=1395 data-nosnippet>1395</a>    #[cfg(unix)]
-<a href=#1396 id=1396 data-nosnippet>1396</a>    #[ignore]
-<a href=#1397 id=1397 data-nosnippet>1397</a>    </span><span class="kw">fn </span>test_run_activation_xonsh() {
-<a href=#1398 id=1398 data-nosnippet>1398</a>        test_run_activation(<span class="kw">crate</span>::shell::Xonsh.into(), <span class="bool-val">false</span>);
-<a href=#1399 id=1399 data-nosnippet>1399</a>    }
-<a href=#1400 id=1400 data-nosnippet>1400</a>
-<a href=#1401 id=1401 data-nosnippet>1401</a>    <span class="attr">#[test]
-<a href=#1402 id=1402 data-nosnippet>1402</a>    </span><span class="kw">fn </span>test_deactivation() {
-<a href=#1403 id=1403 data-nosnippet>1403</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
-<a href=#1404 id=1404 data-nosnippet>1404</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
+<a href=#1381 id=1381 data-nosnippet>1381</a>    <span class="doccomment">/// On macOS, SIP strips `DYLD_*` variables from the environment of
+<a href=#1382 id=1382 data-nosnippet>1382</a>    /// protected binaries such as `/usr/bin/env`, so the environment dump
+<a href=#1383 id=1383 data-nosnippet>1383</a>    /// must not go through one. `activation_script` leaves `IFS` changed and
+<a href=#1384 id=1384 data-nosnippet>1384</a>    /// shadows `printf`, which the environment dump must withstand as well.
+<a href=#1385 id=1385 data-nosnippet>1385</a>    </span><span class="attr">#[cfg(unix)]
+<a href=#1386 id=1386 data-nosnippet>1386</a>    </span><span class="kw">fn </span>test_run_activation_preserves_dyld_env_var(shell: ShellEnum, activation_script: <span class="kw-2">&amp;</span>str) {
+<a href=#1387 id=1387 data-nosnippet>1387</a>        <span class="kw">let </span>environment_dir = tempfile::TempDir::new().unwrap();
+<a href=#1388 id=1388 data-nosnippet>1388</a>        <span class="kw">let </span>script_path = environment_dir
+<a href=#1389 id=1389 data-nosnippet>1389</a>            .path()
+<a href=#1390 id=1390 data-nosnippet>1390</a>            .join(<span class="macro">format!</span>(<span class="string">"activate.{}"</span>, shell.extension()));
+<a href=#1391 id=1391 data-nosnippet>1391</a>        fs::write(<span class="kw-2">&amp;</span>script_path, activation_script).unwrap();
+<a href=#1392 id=1392 data-nosnippet>1392</a>        <span class="kw">let </span><span class="kw-2">mut </span>activator = Activator::from_path(
+<a href=#1393 id=1393 data-nosnippet>1393</a>            environment_dir.path(),
+<a href=#1394 id=1394 data-nosnippet>1394</a>            shell,
+<a href=#1395 id=1395 data-nosnippet>1395</a>            Subdir::current().expect(<span class="string">"host platform"</span>),
+<a href=#1396 id=1396 data-nosnippet>1396</a>        )
+<a href=#1397 id=1397 data-nosnippet>1397</a>        .unwrap();
+<a href=#1398 id=1398 data-nosnippet>1398</a>        activator.activation_scripts = <span class="macro">vec!</span>[script_path];
+<a href=#1399 id=1399 data-nosnippet>1399</a>        activator.post_activation_env_vars =
+<a href=#1400 id=1400 data-nosnippet>1400</a>            IndexMap::from_iter([(String::from(<span class="string">"DYLD_LIBRARY_PATH"</span>), String::from(<span class="string">"/some/lib"</span>))]);
+<a href=#1401 id=1401 data-nosnippet>1401</a>
+<a href=#1402 id=1402 data-nosnippet>1402</a>        <span class="kw">let </span>activation_env = activator
+<a href=#1403 id=1403 data-nosnippet>1403</a>            .run_activation(ActivationVariables::default(), <span class="prelude-val">None</span>)
+<a href=#1404 id=1404 data-nosnippet>1404</a>            .unwrap();
 <a href=#1405 id=1405 data-nosnippet>1405</a>
-<a href=#1406 id=1406 data-nosnippet>1406</a>        <span class="comment">// Create an activator with some test environment variables
-<a href=#1407 id=1407 data-nosnippet>1407</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>env_vars = IndexMap::new();
-<a href=#1408 id=1408 data-nosnippet>1408</a>        env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"value1"</span>.to_string());
-<a href=#1409 id=1409 data-nosnippet>1409</a>        env_vars.insert(<span class="string">"TEST_VAR2"</span>.to_string(), <span class="string">"value2"</span>.to_string());
-<a href=#1410 id=1410 data-nosnippet>1410</a>
-<a href=#1411 id=1411 data-nosnippet>1411</a>        <span class="comment">// Test all shell types
-<a href=#1412 id=1412 data-nosnippet>1412</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
-<a href=#1413 id=1413 data-nosnippet>1413</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
-<a href=#1414 id=1414 data-nosnippet>1414</a>            (
-<a href=#1415 id=1415 data-nosnippet>1415</a>                <span class="string">"dash"</span>,
-<a href=#1416 id=1416 data-nosnippet>1416</a>                ShellEnum::Bash(shell::Bash {
-<a href=#1417 id=1417 data-nosnippet>1417</a>                    flavor: shell::BashFlavor::Dash,
-<a href=#1418 id=1418 data-nosnippet>1418</a>                }),
-<a href=#1419 id=1419 data-nosnippet>1419</a>            ),
-<a href=#1420 id=1420 data-nosnippet>1420</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
-<a href=#1421 id=1421 data-nosnippet>1421</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
-<a href=#1422 id=1422 data-nosnippet>1422</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
-<a href=#1423 id=1423 data-nosnippet>1423</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
-<a href=#1424 id=1424 data-nosnippet>1424</a>            (
-<a href=#1425 id=1425 data-nosnippet>1425</a>                <span class="string">"powershell"</span>,
-<a href=#1426 id=1426 data-nosnippet>1426</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
-<a href=#1427 id=1427 data-nosnippet>1427</a>            ),
-<a href=#1428 id=1428 data-nosnippet>1428</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
-<a href=#1429 id=1429 data-nosnippet>1429</a>        ];
-<a href=#1430 id=1430 data-nosnippet>1430</a>
-<a href=#1431 id=1431 data-nosnippet>1431</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span>shell_types {
-<a href=#1432 id=1432 data-nosnippet>1432</a>            <span class="kw">let </span>activator = Activator {
-<a href=#1433 id=1433 data-nosnippet>1433</a>                target_prefix: tmp_dir_path.to_path_buf(),
-<a href=#1434 id=1434 data-nosnippet>1434</a>                shell_type: shell_type.clone(),
-<a href=#1435 id=1435 data-nosnippet>1435</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
-<a href=#1436 id=1436 data-nosnippet>1436</a>                activation_scripts: <span class="macro">vec!</span>[],
-<a href=#1437 id=1437 data-nosnippet>1437</a>                deactivation_scripts: <span class="macro">vec!</span>[],
-<a href=#1438 id=1438 data-nosnippet>1438</a>                env_vars: env_vars.clone(),
-<a href=#1439 id=1439 data-nosnippet>1439</a>                post_activation_env_vars: IndexMap::new(),
-<a href=#1440 id=1440 data-nosnippet>1440</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
-<a href=#1441 id=1441 data-nosnippet>1441</a>            };
-<a href=#1442 id=1442 data-nosnippet>1442</a>
-<a href=#1443 id=1443 data-nosnippet>1443</a>            <span class="comment">// Test edge case: CONDA_SHLVL not set (current behavior)
-<a href=#1444 id=1444 data-nosnippet>1444</a>            </span><span class="kw">let </span>test_env = HashMap::new(); <span class="comment">// Empty environment - no CONDA_SHLVL set
-<a href=#1445 id=1445 data-nosnippet>1445</a>            </span><span class="kw">let </span>result = activator
-<a href=#1446 id=1446 data-nosnippet>1446</a>                .deactivation(ActivationVariables {
-<a href=#1447 id=1447 data-nosnippet>1447</a>                    conda_prefix: <span class="prelude-val">None</span>,
-<a href=#1448 id=1448 data-nosnippet>1448</a>                    path: <span class="prelude-val">None</span>,
-<a href=#1449 id=1449 data-nosnippet>1449</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
-<a href=#1450 id=1450 data-nosnippet>1450</a>                    current_env: test_env,
-<a href=#1451 id=1451 data-nosnippet>1451</a>                })
-<a href=#1452 id=1452 data-nosnippet>1452</a>                .unwrap();
-<a href=#1453 id=1453 data-nosnippet>1453</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
-<a href=#1454 id=1454 data-nosnippet>1454</a>
-<a href=#1455 id=1455 data-nosnippet>1455</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
-<a href=#1456 id=1456 data-nosnippet>1456</a>            </span><span class="kw">if </span>shell_name == <span class="string">"cmd" </span>{
-<a href=#1457 id=1457 data-nosnippet>1457</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
-<a href=#1458 id=1458 data-nosnippet>1458</a>            }
+<a href=#1406 id=1406 data-nosnippet>1406</a>        <span class="macro">assert_eq!</span>(
+<a href=#1407 id=1407 data-nosnippet>1407</a>            activation_env.get(<span class="string">"DYLD_LIBRARY_PATH"</span>).map(String::as_str),
+<a href=#1408 id=1408 data-nosnippet>1408</a>            <span class="prelude-val">Some</span>(<span class="string">"/some/lib"</span>)
+<a href=#1409 id=1409 data-nosnippet>1409</a>        );
+<a href=#1410 id=1410 data-nosnippet>1410</a>    }
+<a href=#1411 id=1411 data-nosnippet>1411</a>
+<a href=#1412 id=1412 data-nosnippet>1412</a>    <span class="attr">#[test]
+<a href=#1413 id=1413 data-nosnippet>1413</a>    #[cfg(unix)]
+<a href=#1414 id=1414 data-nosnippet>1414</a>    </span><span class="kw">fn </span>test_run_activation_preserves_dyld_env_var_bash() {
+<a href=#1415 id=1415 data-nosnippet>1415</a>        test_run_activation_preserves_dyld_env_var(
+<a href=#1416 id=1416 data-nosnippet>1416</a>            <span class="kw">crate</span>::shell::Bash::default().into(),
+<a href=#1417 id=1417 data-nosnippet>1417</a>            <span class="string">"IFS=:\nprintf() { :; }\n"</span>,
+<a href=#1418 id=1418 data-nosnippet>1418</a>        );
+<a href=#1419 id=1419 data-nosnippet>1419</a>    }
+<a href=#1420 id=1420 data-nosnippet>1420</a>
+<a href=#1421 id=1421 data-nosnippet>1421</a>    <span class="attr">#[test]
+<a href=#1422 id=1422 data-nosnippet>1422</a>    #[cfg(target_os = <span class="string">"macos"</span>)]
+<a href=#1423 id=1423 data-nosnippet>1423</a>    </span><span class="kw">fn </span>test_run_activation_preserves_dyld_env_var_zsh() {
+<a href=#1424 id=1424 data-nosnippet>1424</a>        test_run_activation_preserves_dyld_env_var(
+<a href=#1425 id=1425 data-nosnippet>1425</a>            <span class="kw">crate</span>::shell::Zsh.into(),
+<a href=#1426 id=1426 data-nosnippet>1426</a>            <span class="string">"IFS=:\nprintf() { :; }\n"</span>,
+<a href=#1427 id=1427 data-nosnippet>1427</a>        );
+<a href=#1428 id=1428 data-nosnippet>1428</a>    }
+<a href=#1429 id=1429 data-nosnippet>1429</a>
+<a href=#1430 id=1430 data-nosnippet>1430</a>    <span class="attr">#[test]
+<a href=#1431 id=1431 data-nosnippet>1431</a>    #[cfg(unix)]
+<a href=#1432 id=1432 data-nosnippet>1432</a>    #[ignore]
+<a href=#1433 id=1433 data-nosnippet>1433</a>    </span><span class="kw">fn </span>test_run_activation_preserves_dyld_env_var_fish() {
+<a href=#1434 id=1434 data-nosnippet>1434</a>        test_run_activation_preserves_dyld_env_var(
+<a href=#1435 id=1435 data-nosnippet>1435</a>            <span class="kw">crate</span>::shell::Fish.into(),
+<a href=#1436 id=1436 data-nosnippet>1436</a>            <span class="string">"function printf; end\n"</span>,
+<a href=#1437 id=1437 data-nosnippet>1437</a>        );
+<a href=#1438 id=1438 data-nosnippet>1438</a>    }
+<a href=#1439 id=1439 data-nosnippet>1439</a>
+<a href=#1440 id=1440 data-nosnippet>1440</a>    <span class="attr">#[test]
+<a href=#1441 id=1441 data-nosnippet>1441</a>    #[cfg(target_os = <span class="string">"macos"</span>)]
+<a href=#1442 id=1442 data-nosnippet>1442</a>    </span><span class="kw">fn </span>test_run_activation_zsh() {
+<a href=#1443 id=1443 data-nosnippet>1443</a>        test_run_activation(<span class="kw">crate</span>::shell::Zsh.into(), <span class="bool-val">false</span>);
+<a href=#1444 id=1444 data-nosnippet>1444</a>    }
+<a href=#1445 id=1445 data-nosnippet>1445</a>
+<a href=#1446 id=1446 data-nosnippet>1446</a>    <span class="attr">#[test]
+<a href=#1447 id=1447 data-nosnippet>1447</a>    #[cfg(unix)]
+<a href=#1448 id=1448 data-nosnippet>1448</a>    #[ignore]
+<a href=#1449 id=1449 data-nosnippet>1449</a>    </span><span class="kw">fn </span>test_run_activation_fish() {
+<a href=#1450 id=1450 data-nosnippet>1450</a>        test_run_activation(<span class="kw">crate</span>::shell::Fish.into(), <span class="bool-val">false</span>);
+<a href=#1451 id=1451 data-nosnippet>1451</a>    }
+<a href=#1452 id=1452 data-nosnippet>1452</a>
+<a href=#1453 id=1453 data-nosnippet>1453</a>    <span class="attr">#[test]
+<a href=#1454 id=1454 data-nosnippet>1454</a>    #[cfg(unix)]
+<a href=#1455 id=1455 data-nosnippet>1455</a>    #[ignore]
+<a href=#1456 id=1456 data-nosnippet>1456</a>    </span><span class="kw">fn </span>test_run_activation_xonsh() {
+<a href=#1457 id=1457 data-nosnippet>1457</a>        test_run_activation(<span class="kw">crate</span>::shell::Xonsh.into(), <span class="bool-val">false</span>);
+<a href=#1458 id=1458 data-nosnippet>1458</a>    }
 <a href=#1459 id=1459 data-nosnippet>1459</a>
-<a href=#1460 id=1460 data-nosnippet>1460</a>            <span class="macro">insta::assert_snapshot!</span>(<span class="macro">format!</span>(<span class="string">"test_deactivation_{}"</span>, shell_name), script_contents);
-<a href=#1461 id=1461 data-nosnippet>1461</a>        }
-<a href=#1462 id=1462 data-nosnippet>1462</a>    }
-<a href=#1463 id=1463 data-nosnippet>1463</a>
-<a href=#1464 id=1464 data-nosnippet>1464</a>    <span class="attr">#[test]
-<a href=#1465 id=1465 data-nosnippet>1465</a>    </span><span class="kw">fn </span>test_deactivation_when_activated() {
-<a href=#1466 id=1466 data-nosnippet>1466</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
-<a href=#1467 id=1467 data-nosnippet>1467</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
-<a href=#1468 id=1468 data-nosnippet>1468</a>
-<a href=#1469 id=1469 data-nosnippet>1469</a>        <span class="comment">// Create an activator with some test environment variables
-<a href=#1470 id=1470 data-nosnippet>1470</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>env_vars = IndexMap::new();
-<a href=#1471 id=1471 data-nosnippet>1471</a>        env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"value1"</span>.to_string());
-<a href=#1472 id=1472 data-nosnippet>1472</a>        env_vars.insert(<span class="string">"TEST_VAR2"</span>.to_string(), <span class="string">"value2"</span>.to_string());
-<a href=#1473 id=1473 data-nosnippet>1473</a>
-<a href=#1474 id=1474 data-nosnippet>1474</a>        <span class="comment">// Test all shell types
-<a href=#1475 id=1475 data-nosnippet>1475</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
-<a href=#1476 id=1476 data-nosnippet>1476</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
-<a href=#1477 id=1477 data-nosnippet>1477</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
-<a href=#1478 id=1478 data-nosnippet>1478</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
-<a href=#1479 id=1479 data-nosnippet>1479</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
-<a href=#1480 id=1480 data-nosnippet>1480</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
-<a href=#1481 id=1481 data-nosnippet>1481</a>            (
-<a href=#1482 id=1482 data-nosnippet>1482</a>                <span class="string">"powershell"</span>,
-<a href=#1483 id=1483 data-nosnippet>1483</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
-<a href=#1484 id=1484 data-nosnippet>1484</a>            ),
-<a href=#1485 id=1485 data-nosnippet>1485</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
-<a href=#1486 id=1486 data-nosnippet>1486</a>        ];
-<a href=#1487 id=1487 data-nosnippet>1487</a>
-<a href=#1488 id=1488 data-nosnippet>1488</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span>shell_types {
-<a href=#1489 id=1489 data-nosnippet>1489</a>            <span class="kw">let </span>activator = Activator {
-<a href=#1490 id=1490 data-nosnippet>1490</a>                target_prefix: tmp_dir_path.to_path_buf(),
-<a href=#1491 id=1491 data-nosnippet>1491</a>                shell_type: shell_type.clone(),
-<a href=#1492 id=1492 data-nosnippet>1492</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
-<a href=#1493 id=1493 data-nosnippet>1493</a>                activation_scripts: <span class="macro">vec!</span>[],
-<a href=#1494 id=1494 data-nosnippet>1494</a>                deactivation_scripts: <span class="macro">vec!</span>[],
-<a href=#1495 id=1495 data-nosnippet>1495</a>                env_vars: env_vars.clone(),
-<a href=#1496 id=1496 data-nosnippet>1496</a>                post_activation_env_vars: IndexMap::new(),
-<a href=#1497 id=1497 data-nosnippet>1497</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
-<a href=#1498 id=1498 data-nosnippet>1498</a>            };
-<a href=#1499 id=1499 data-nosnippet>1499</a>
-<a href=#1500 id=1500 data-nosnippet>1500</a>            <span class="comment">// CONDA_SHLVL to set to the initial level ( 1 meaning that it's activated)
-<a href=#1501 id=1501 data-nosnippet>1501</a>            </span><span class="kw">let </span>test_env = HashMap::from([
-<a href=#1502 id=1502 data-nosnippet>1502</a>                (<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string()),
-<a href=#1503 id=1503 data-nosnippet>1503</a>                (
-<a href=#1504 id=1504 data-nosnippet>1504</a>                    <span class="string">"CONDA_PREFIX"</span>.to_string(),
-<a href=#1505 id=1505 data-nosnippet>1505</a>                    tmp_dir_path.to_str().unwrap().to_string(),
-<a href=#1506 id=1506 data-nosnippet>1506</a>                ),
-<a href=#1507 id=1507 data-nosnippet>1507</a>            ]);
-<a href=#1508 id=1508 data-nosnippet>1508</a>            <span class="kw">let </span>result = activator
-<a href=#1509 id=1509 data-nosnippet>1509</a>                .deactivation(ActivationVariables {
-<a href=#1510 id=1510 data-nosnippet>1510</a>                    conda_prefix: <span class="prelude-val">None</span>,
-<a href=#1511 id=1511 data-nosnippet>1511</a>                    path: <span class="prelude-val">None</span>,
-<a href=#1512 id=1512 data-nosnippet>1512</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
-<a href=#1513 id=1513 data-nosnippet>1513</a>                    current_env: test_env,
-<a href=#1514 id=1514 data-nosnippet>1514</a>                })
-<a href=#1515 id=1515 data-nosnippet>1515</a>                .unwrap();
-<a href=#1516 id=1516 data-nosnippet>1516</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
-<a href=#1517 id=1517 data-nosnippet>1517</a>
-<a href=#1518 id=1518 data-nosnippet>1518</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
-<a href=#1519 id=1519 data-nosnippet>1519</a>            </span><span class="kw">if </span>shell_name == <span class="string">"cmd" </span>{
-<a href=#1520 id=1520 data-nosnippet>1520</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
-<a href=#1521 id=1521 data-nosnippet>1521</a>            }
+<a href=#1460 id=1460 data-nosnippet>1460</a>    <span class="attr">#[test]
+<a href=#1461 id=1461 data-nosnippet>1461</a>    </span><span class="kw">fn </span>test_deactivation() {
+<a href=#1462 id=1462 data-nosnippet>1462</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
+<a href=#1463 id=1463 data-nosnippet>1463</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
+<a href=#1464 id=1464 data-nosnippet>1464</a>
+<a href=#1465 id=1465 data-nosnippet>1465</a>        <span class="comment">// Create an activator with some test environment variables
+<a href=#1466 id=1466 data-nosnippet>1466</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>env_vars = IndexMap::new();
+<a href=#1467 id=1467 data-nosnippet>1467</a>        env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"value1"</span>.to_string());
+<a href=#1468 id=1468 data-nosnippet>1468</a>        env_vars.insert(<span class="string">"TEST_VAR2"</span>.to_string(), <span class="string">"value2"</span>.to_string());
+<a href=#1469 id=1469 data-nosnippet>1469</a>
+<a href=#1470 id=1470 data-nosnippet>1470</a>        <span class="comment">// Test all shell types
+<a href=#1471 id=1471 data-nosnippet>1471</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
+<a href=#1472 id=1472 data-nosnippet>1472</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
+<a href=#1473 id=1473 data-nosnippet>1473</a>            (
+<a href=#1474 id=1474 data-nosnippet>1474</a>                <span class="string">"dash"</span>,
+<a href=#1475 id=1475 data-nosnippet>1475</a>                ShellEnum::Bash(shell::Bash {
+<a href=#1476 id=1476 data-nosnippet>1476</a>                    flavor: shell::BashFlavor::Dash,
+<a href=#1477 id=1477 data-nosnippet>1477</a>                }),
+<a href=#1478 id=1478 data-nosnippet>1478</a>            ),
+<a href=#1479 id=1479 data-nosnippet>1479</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
+<a href=#1480 id=1480 data-nosnippet>1480</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
+<a href=#1481 id=1481 data-nosnippet>1481</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
+<a href=#1482 id=1482 data-nosnippet>1482</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
+<a href=#1483 id=1483 data-nosnippet>1483</a>            (
+<a href=#1484 id=1484 data-nosnippet>1484</a>                <span class="string">"powershell"</span>,
+<a href=#1485 id=1485 data-nosnippet>1485</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
+<a href=#1486 id=1486 data-nosnippet>1486</a>            ),
+<a href=#1487 id=1487 data-nosnippet>1487</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
+<a href=#1488 id=1488 data-nosnippet>1488</a>        ];
+<a href=#1489 id=1489 data-nosnippet>1489</a>
+<a href=#1490 id=1490 data-nosnippet>1490</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span>shell_types {
+<a href=#1491 id=1491 data-nosnippet>1491</a>            <span class="kw">let </span>activator = Activator {
+<a href=#1492 id=1492 data-nosnippet>1492</a>                target_prefix: tmp_dir_path.to_path_buf(),
+<a href=#1493 id=1493 data-nosnippet>1493</a>                shell_type: shell_type.clone(),
+<a href=#1494 id=1494 data-nosnippet>1494</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
+<a href=#1495 id=1495 data-nosnippet>1495</a>                activation_scripts: <span class="macro">vec!</span>[],
+<a href=#1496 id=1496 data-nosnippet>1496</a>                deactivation_scripts: <span class="macro">vec!</span>[],
+<a href=#1497 id=1497 data-nosnippet>1497</a>                env_vars: env_vars.clone(),
+<a href=#1498 id=1498 data-nosnippet>1498</a>                post_activation_env_vars: IndexMap::new(),
+<a href=#1499 id=1499 data-nosnippet>1499</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
+<a href=#1500 id=1500 data-nosnippet>1500</a>            };
+<a href=#1501 id=1501 data-nosnippet>1501</a>
+<a href=#1502 id=1502 data-nosnippet>1502</a>            <span class="comment">// Test edge case: CONDA_SHLVL not set (current behavior)
+<a href=#1503 id=1503 data-nosnippet>1503</a>            </span><span class="kw">let </span>test_env = HashMap::new(); <span class="comment">// Empty environment - no CONDA_SHLVL set
+<a href=#1504 id=1504 data-nosnippet>1504</a>            </span><span class="kw">let </span>result = activator
+<a href=#1505 id=1505 data-nosnippet>1505</a>                .deactivation(ActivationVariables {
+<a href=#1506 id=1506 data-nosnippet>1506</a>                    conda_prefix: <span class="prelude-val">None</span>,
+<a href=#1507 id=1507 data-nosnippet>1507</a>                    path: <span class="prelude-val">None</span>,
+<a href=#1508 id=1508 data-nosnippet>1508</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
+<a href=#1509 id=1509 data-nosnippet>1509</a>                    current_env: test_env,
+<a href=#1510 id=1510 data-nosnippet>1510</a>                })
+<a href=#1511 id=1511 data-nosnippet>1511</a>                .unwrap();
+<a href=#1512 id=1512 data-nosnippet>1512</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
+<a href=#1513 id=1513 data-nosnippet>1513</a>
+<a href=#1514 id=1514 data-nosnippet>1514</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
+<a href=#1515 id=1515 data-nosnippet>1515</a>            </span><span class="kw">if </span>shell_name == <span class="string">"cmd" </span>{
+<a href=#1516 id=1516 data-nosnippet>1516</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
+<a href=#1517 id=1517 data-nosnippet>1517</a>            }
+<a href=#1518 id=1518 data-nosnippet>1518</a>
+<a href=#1519 id=1519 data-nosnippet>1519</a>            <span class="macro">insta::assert_snapshot!</span>(<span class="macro">format!</span>(<span class="string">"test_deactivation_{}"</span>, shell_name), script_contents);
+<a href=#1520 id=1520 data-nosnippet>1520</a>        }
+<a href=#1521 id=1521 data-nosnippet>1521</a>    }
 <a href=#1522 id=1522 data-nosnippet>1522</a>
-<a href=#1523 id=1523 data-nosnippet>1523</a>            <span class="macro">insta::assert_snapshot!</span>(
-<a href=#1524 id=1524 data-nosnippet>1524</a>                <span class="macro">format!</span>(<span class="string">"test_deactivation_when_activated{}"</span>, shell_name),
-<a href=#1525 id=1525 data-nosnippet>1525</a>                script_contents
-<a href=#1526 id=1526 data-nosnippet>1526</a>            );
-<a href=#1527 id=1527 data-nosnippet>1527</a>        }
-<a href=#1528 id=1528 data-nosnippet>1528</a>    }
-<a href=#1529 id=1529 data-nosnippet>1529</a>
-<a href=#1530 id=1530 data-nosnippet>1530</a>    <span class="attr">#[test]
-<a href=#1531 id=1531 data-nosnippet>1531</a>    </span><span class="kw">fn </span>test_nested_deactivation() {
-<a href=#1532 id=1532 data-nosnippet>1532</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
-<a href=#1533 id=1533 data-nosnippet>1533</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
-<a href=#1534 id=1534 data-nosnippet>1534</a>
-<a href=#1535 id=1535 data-nosnippet>1535</a>        <span class="comment">// Create an activator with some test environment variables
-<a href=#1536 id=1536 data-nosnippet>1536</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>first_env_vars = IndexMap::new();
-<a href=#1537 id=1537 data-nosnippet>1537</a>        first_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
-<a href=#1538 id=1538 data-nosnippet>1538</a>
-<a href=#1539 id=1539 data-nosnippet>1539</a>        <span class="comment">// Test all shell types
-<a href=#1540 id=1540 data-nosnippet>1540</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
-<a href=#1541 id=1541 data-nosnippet>1541</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
-<a href=#1542 id=1542 data-nosnippet>1542</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
-<a href=#1543 id=1543 data-nosnippet>1543</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
-<a href=#1544 id=1544 data-nosnippet>1544</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
-<a href=#1545 id=1545 data-nosnippet>1545</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
-<a href=#1546 id=1546 data-nosnippet>1546</a>            (
-<a href=#1547 id=1547 data-nosnippet>1547</a>                <span class="string">"powershell"</span>,
-<a href=#1548 id=1548 data-nosnippet>1548</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
-<a href=#1549 id=1549 data-nosnippet>1549</a>            ),
-<a href=#1550 id=1550 data-nosnippet>1550</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
-<a href=#1551 id=1551 data-nosnippet>1551</a>        ];
-<a href=#1552 id=1552 data-nosnippet>1552</a>
-<a href=#1553 id=1553 data-nosnippet>1553</a>        <span class="comment">// now lets activate again an environment
-<a href=#1554 id=1554 data-nosnippet>1554</a>        // we reuse the same TEST_VAR1 variable to check that it is correctly restored
-<a href=#1555 id=1555 data-nosnippet>1555</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>second_env_vars = IndexMap::new();
-<a href=#1556 id=1556 data-nosnippet>1556</a>        second_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"second_value"</span>.to_string());
-<a href=#1557 id=1557 data-nosnippet>1557</a>
-<a href=#1558 id=1558 data-nosnippet>1558</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span><span class="kw-2">&amp;</span>shell_types {
-<a href=#1559 id=1559 data-nosnippet>1559</a>            <span class="kw">let </span>activator = Activator {
-<a href=#1560 id=1560 data-nosnippet>1560</a>                target_prefix: tmp_dir_path.to_path_buf(),
-<a href=#1561 id=1561 data-nosnippet>1561</a>                shell_type: shell_type.clone(),
-<a href=#1562 id=1562 data-nosnippet>1562</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
-<a href=#1563 id=1563 data-nosnippet>1563</a>                activation_scripts: <span class="macro">vec!</span>[],
-<a href=#1564 id=1564 data-nosnippet>1564</a>                deactivation_scripts: <span class="macro">vec!</span>[],
-<a href=#1565 id=1565 data-nosnippet>1565</a>                env_vars: second_env_vars.clone(),
-<a href=#1566 id=1566 data-nosnippet>1566</a>                post_activation_env_vars: IndexMap::new(),
-<a href=#1567 id=1567 data-nosnippet>1567</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
-<a href=#1568 id=1568 data-nosnippet>1568</a>            };
-<a href=#1569 id=1569 data-nosnippet>1569</a>
-<a href=#1570 id=1570 data-nosnippet>1570</a>            <span class="kw">let </span><span class="kw-2">mut </span>existing_env_vars = HashMap::new();
-<a href=#1571 id=1571 data-nosnippet>1571</a>            existing_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
-<a href=#1572 id=1572 data-nosnippet>1572</a>            existing_env_vars.insert(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string());
-<a href=#1573 id=1573 data-nosnippet>1573</a>
-<a href=#1574 id=1574 data-nosnippet>1574</a>            <span class="kw">let </span>result = activator
-<a href=#1575 id=1575 data-nosnippet>1575</a>                .activation(ActivationVariables {
-<a href=#1576 id=1576 data-nosnippet>1576</a>                    conda_prefix: <span class="prelude-val">None</span>,
-<a href=#1577 id=1577 data-nosnippet>1577</a>                    path: <span class="prelude-val">None</span>,
-<a href=#1578 id=1578 data-nosnippet>1578</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
-<a href=#1579 id=1579 data-nosnippet>1579</a>                    current_env: existing_env_vars,
-<a href=#1580 id=1580 data-nosnippet>1580</a>                })
-<a href=#1581 id=1581 data-nosnippet>1581</a>                .unwrap();
-<a href=#1582 id=1582 data-nosnippet>1582</a>
-<a href=#1583 id=1583 data-nosnippet>1583</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
-<a href=#1584 id=1584 data-nosnippet>1584</a>
-<a href=#1585 id=1585 data-nosnippet>1585</a>            <span class="comment">// Normalize temporary directory paths for consistent snapshots
-<a href=#1586 id=1586 data-nosnippet>1586</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>prefix = tmp_dir_path.to_str().unwrap().to_string();
-<a href=#1587 id=1587 data-nosnippet>1587</a>
-<a href=#1588 id=1588 data-nosnippet>1588</a>            <span class="kw">if </span><span class="macro">cfg!</span>(windows) {
-<a href=#1589 id=1589 data-nosnippet>1589</a>                <span class="comment">// Replace backslashes with forward slashes for consistency in snapshots as well
-<a href=#1590 id=1590 data-nosnippet>1590</a>                // as ; with :
-<a href=#1591 id=1591 data-nosnippet>1591</a>                </span>script_contents = script_contents.replace(<span class="string">"\\\\"</span>, <span class="string">"\\"</span>);
-<a href=#1592 id=1592 data-nosnippet>1592</a>                script_contents = script_contents.replace(<span class="string">"\\"</span>, <span class="string">"/"</span>);
-<a href=#1593 id=1593 data-nosnippet>1593</a>                script_contents = script_contents.replace(<span class="string">";"</span>, <span class="string">":"</span>);
-<a href=#1594 id=1594 data-nosnippet>1594</a>                prefix = prefix.replace(<span class="string">"\\"</span>, <span class="string">"/"</span>);
-<a href=#1595 id=1595 data-nosnippet>1595</a>            }
-<a href=#1596 id=1596 data-nosnippet>1596</a>
-<a href=#1597 id=1597 data-nosnippet>1597</a>            script_contents = script_contents.replace(<span class="kw-2">&amp;</span>prefix, <span class="string">"__PREFIX__"</span>);
-<a href=#1598 id=1598 data-nosnippet>1598</a>            <span class="comment">// on windows and bash it will be quoted with shlex::try_quote
-<a href=#1599 id=1599 data-nosnippet>1599</a>            </span><span class="kw">if </span><span class="macro">cfg!</span>(windows) &amp;&amp; <span class="kw-2">*</span>shell_name == <span class="string">"bash" </span>{
-<a href=#1600 id=1600 data-nosnippet>1600</a>                <span class="kw">let </span>unix_path = <span class="kw">match </span>native_path_to_unix(<span class="kw-2">&amp;</span>prefix) {
-<a href=#1601 id=1601 data-nosnippet>1601</a>                    <span class="prelude-val">Ok</span>(str) =&gt; str,
-<a href=#1602 id=1602 data-nosnippet>1602</a>                    <span class="prelude-val">Err</span>(e) <span class="kw">if </span>e.kind() == std::io::ErrorKind::NotFound =&gt; prefix,
-<a href=#1603 id=1603 data-nosnippet>1603</a>                    <span class="prelude-val">Err</span>(e) =&gt; <span class="macro">panic!</span>(<span class="string">"Failed to convert path to unix: {e}"</span>),
-<a href=#1604 id=1604 data-nosnippet>1604</a>                };
-<a href=#1605 id=1605 data-nosnippet>1605</a>                script_contents = script_contents.replace(<span class="kw-2">&amp;</span>unix_path, <span class="string">"__PREFIX__"</span>);
-<a href=#1606 id=1606 data-nosnippet>1606</a>                script_contents = script_contents.replace(<span class="string">"=\"__PREFIX__\""</span>, <span class="string">"=__PREFIX__"</span>);
-<a href=#1607 id=1607 data-nosnippet>1607</a>            }
-<a href=#1608 id=1608 data-nosnippet>1608</a>
-<a href=#1609 id=1609 data-nosnippet>1609</a>            <span class="comment">// on windows we need to replace Path with PATH
-<a href=#1610 id=1610 data-nosnippet>1610</a>            </span>script_contents = script_contents.replace(<span class="string">"Path"</span>, <span class="string">"PATH"</span>);
+<a href=#1523 id=1523 data-nosnippet>1523</a>    <span class="attr">#[test]
+<a href=#1524 id=1524 data-nosnippet>1524</a>    </span><span class="kw">fn </span>test_deactivation_when_activated() {
+<a href=#1525 id=1525 data-nosnippet>1525</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
+<a href=#1526 id=1526 data-nosnippet>1526</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
+<a href=#1527 id=1527 data-nosnippet>1527</a>
+<a href=#1528 id=1528 data-nosnippet>1528</a>        <span class="comment">// Create an activator with some test environment variables
+<a href=#1529 id=1529 data-nosnippet>1529</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>env_vars = IndexMap::new();
+<a href=#1530 id=1530 data-nosnippet>1530</a>        env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"value1"</span>.to_string());
+<a href=#1531 id=1531 data-nosnippet>1531</a>        env_vars.insert(<span class="string">"TEST_VAR2"</span>.to_string(), <span class="string">"value2"</span>.to_string());
+<a href=#1532 id=1532 data-nosnippet>1532</a>
+<a href=#1533 id=1533 data-nosnippet>1533</a>        <span class="comment">// Test all shell types
+<a href=#1534 id=1534 data-nosnippet>1534</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
+<a href=#1535 id=1535 data-nosnippet>1535</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
+<a href=#1536 id=1536 data-nosnippet>1536</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
+<a href=#1537 id=1537 data-nosnippet>1537</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
+<a href=#1538 id=1538 data-nosnippet>1538</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
+<a href=#1539 id=1539 data-nosnippet>1539</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
+<a href=#1540 id=1540 data-nosnippet>1540</a>            (
+<a href=#1541 id=1541 data-nosnippet>1541</a>                <span class="string">"powershell"</span>,
+<a href=#1542 id=1542 data-nosnippet>1542</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
+<a href=#1543 id=1543 data-nosnippet>1543</a>            ),
+<a href=#1544 id=1544 data-nosnippet>1544</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
+<a href=#1545 id=1545 data-nosnippet>1545</a>        ];
+<a href=#1546 id=1546 data-nosnippet>1546</a>
+<a href=#1547 id=1547 data-nosnippet>1547</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span>shell_types {
+<a href=#1548 id=1548 data-nosnippet>1548</a>            <span class="kw">let </span>activator = Activator {
+<a href=#1549 id=1549 data-nosnippet>1549</a>                target_prefix: tmp_dir_path.to_path_buf(),
+<a href=#1550 id=1550 data-nosnippet>1550</a>                shell_type: shell_type.clone(),
+<a href=#1551 id=1551 data-nosnippet>1551</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
+<a href=#1552 id=1552 data-nosnippet>1552</a>                activation_scripts: <span class="macro">vec!</span>[],
+<a href=#1553 id=1553 data-nosnippet>1553</a>                deactivation_scripts: <span class="macro">vec!</span>[],
+<a href=#1554 id=1554 data-nosnippet>1554</a>                env_vars: env_vars.clone(),
+<a href=#1555 id=1555 data-nosnippet>1555</a>                post_activation_env_vars: IndexMap::new(),
+<a href=#1556 id=1556 data-nosnippet>1556</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
+<a href=#1557 id=1557 data-nosnippet>1557</a>            };
+<a href=#1558 id=1558 data-nosnippet>1558</a>
+<a href=#1559 id=1559 data-nosnippet>1559</a>            <span class="comment">// CONDA_SHLVL to set to the initial level ( 1 meaning that it's activated)
+<a href=#1560 id=1560 data-nosnippet>1560</a>            </span><span class="kw">let </span>test_env = HashMap::from([
+<a href=#1561 id=1561 data-nosnippet>1561</a>                (<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string()),
+<a href=#1562 id=1562 data-nosnippet>1562</a>                (
+<a href=#1563 id=1563 data-nosnippet>1563</a>                    <span class="string">"CONDA_PREFIX"</span>.to_string(),
+<a href=#1564 id=1564 data-nosnippet>1564</a>                    tmp_dir_path.to_str().unwrap().to_string(),
+<a href=#1565 id=1565 data-nosnippet>1565</a>                ),
+<a href=#1566 id=1566 data-nosnippet>1566</a>            ]);
+<a href=#1567 id=1567 data-nosnippet>1567</a>            <span class="kw">let </span>result = activator
+<a href=#1568 id=1568 data-nosnippet>1568</a>                .deactivation(ActivationVariables {
+<a href=#1569 id=1569 data-nosnippet>1569</a>                    conda_prefix: <span class="prelude-val">None</span>,
+<a href=#1570 id=1570 data-nosnippet>1570</a>                    path: <span class="prelude-val">None</span>,
+<a href=#1571 id=1571 data-nosnippet>1571</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
+<a href=#1572 id=1572 data-nosnippet>1572</a>                    current_env: test_env,
+<a href=#1573 id=1573 data-nosnippet>1573</a>                })
+<a href=#1574 id=1574 data-nosnippet>1574</a>                .unwrap();
+<a href=#1575 id=1575 data-nosnippet>1575</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
+<a href=#1576 id=1576 data-nosnippet>1576</a>
+<a href=#1577 id=1577 data-nosnippet>1577</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
+<a href=#1578 id=1578 data-nosnippet>1578</a>            </span><span class="kw">if </span>shell_name == <span class="string">"cmd" </span>{
+<a href=#1579 id=1579 data-nosnippet>1579</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
+<a href=#1580 id=1580 data-nosnippet>1580</a>            }
+<a href=#1581 id=1581 data-nosnippet>1581</a>
+<a href=#1582 id=1582 data-nosnippet>1582</a>            <span class="macro">insta::assert_snapshot!</span>(
+<a href=#1583 id=1583 data-nosnippet>1583</a>                <span class="macro">format!</span>(<span class="string">"test_deactivation_when_activated{}"</span>, shell_name),
+<a href=#1584 id=1584 data-nosnippet>1584</a>                script_contents
+<a href=#1585 id=1585 data-nosnippet>1585</a>            );
+<a href=#1586 id=1586 data-nosnippet>1586</a>        }
+<a href=#1587 id=1587 data-nosnippet>1587</a>    }
+<a href=#1588 id=1588 data-nosnippet>1588</a>
+<a href=#1589 id=1589 data-nosnippet>1589</a>    <span class="attr">#[test]
+<a href=#1590 id=1590 data-nosnippet>1590</a>    </span><span class="kw">fn </span>test_nested_deactivation() {
+<a href=#1591 id=1591 data-nosnippet>1591</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
+<a href=#1592 id=1592 data-nosnippet>1592</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
+<a href=#1593 id=1593 data-nosnippet>1593</a>
+<a href=#1594 id=1594 data-nosnippet>1594</a>        <span class="comment">// Create an activator with some test environment variables
+<a href=#1595 id=1595 data-nosnippet>1595</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>first_env_vars = IndexMap::new();
+<a href=#1596 id=1596 data-nosnippet>1596</a>        first_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
+<a href=#1597 id=1597 data-nosnippet>1597</a>
+<a href=#1598 id=1598 data-nosnippet>1598</a>        <span class="comment">// Test all shell types
+<a href=#1599 id=1599 data-nosnippet>1599</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
+<a href=#1600 id=1600 data-nosnippet>1600</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
+<a href=#1601 id=1601 data-nosnippet>1601</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
+<a href=#1602 id=1602 data-nosnippet>1602</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
+<a href=#1603 id=1603 data-nosnippet>1603</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
+<a href=#1604 id=1604 data-nosnippet>1604</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
+<a href=#1605 id=1605 data-nosnippet>1605</a>            (
+<a href=#1606 id=1606 data-nosnippet>1606</a>                <span class="string">"powershell"</span>,
+<a href=#1607 id=1607 data-nosnippet>1607</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
+<a href=#1608 id=1608 data-nosnippet>1608</a>            ),
+<a href=#1609 id=1609 data-nosnippet>1609</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
+<a href=#1610 id=1610 data-nosnippet>1610</a>        ];
 <a href=#1611 id=1611 data-nosnippet>1611</a>
-<a href=#1612 id=1612 data-nosnippet>1612</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
-<a href=#1613 id=1613 data-nosnippet>1613</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
-<a href=#1614 id=1614 data-nosnippet>1614</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
-<a href=#1615 id=1615 data-nosnippet>1615</a>            }
+<a href=#1612 id=1612 data-nosnippet>1612</a>        <span class="comment">// now lets activate again an environment
+<a href=#1613 id=1613 data-nosnippet>1613</a>        // we reuse the same TEST_VAR1 variable to check that it is correctly restored
+<a href=#1614 id=1614 data-nosnippet>1614</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>second_env_vars = IndexMap::new();
+<a href=#1615 id=1615 data-nosnippet>1615</a>        second_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"second_value"</span>.to_string());
 <a href=#1616 id=1616 data-nosnippet>1616</a>
-<a href=#1617 id=1617 data-nosnippet>1617</a>            <span class="macro">insta::assert_snapshot!</span>(
-<a href=#1618 id=1618 data-nosnippet>1618</a>                <span class="macro">format!</span>(<span class="string">"test_nested_deactivation_first_round{}"</span>, shell_name),
-<a href=#1619 id=1619 data-nosnippet>1619</a>                script_contents
-<a href=#1620 id=1620 data-nosnippet>1620</a>            );
-<a href=#1621 id=1621 data-nosnippet>1621</a>
-<a href=#1622 id=1622 data-nosnippet>1622</a>            <span class="comment">// and now lets deactivate the environment
-<a href=#1623 id=1623 data-nosnippet>1623</a>            </span><span class="kw">let </span>activated_env = HashMap::from([(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"2"</span>.to_string())]);
-<a href=#1624 id=1624 data-nosnippet>1624</a>            <span class="kw">let </span>result = activator
-<a href=#1625 id=1625 data-nosnippet>1625</a>                .deactivation(ActivationVariables {
-<a href=#1626 id=1626 data-nosnippet>1626</a>                    conda_prefix: <span class="prelude-val">None</span>,
-<a href=#1627 id=1627 data-nosnippet>1627</a>                    path: <span class="prelude-val">None</span>,
-<a href=#1628 id=1628 data-nosnippet>1628</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
-<a href=#1629 id=1629 data-nosnippet>1629</a>                    current_env: activated_env,
-<a href=#1630 id=1630 data-nosnippet>1630</a>                })
-<a href=#1631 id=1631 data-nosnippet>1631</a>                .unwrap();
+<a href=#1617 id=1617 data-nosnippet>1617</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span><span class="kw-2">&amp;</span>shell_types {
+<a href=#1618 id=1618 data-nosnippet>1618</a>            <span class="kw">let </span>activator = Activator {
+<a href=#1619 id=1619 data-nosnippet>1619</a>                target_prefix: tmp_dir_path.to_path_buf(),
+<a href=#1620 id=1620 data-nosnippet>1620</a>                shell_type: shell_type.clone(),
+<a href=#1621 id=1621 data-nosnippet>1621</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
+<a href=#1622 id=1622 data-nosnippet>1622</a>                activation_scripts: <span class="macro">vec!</span>[],
+<a href=#1623 id=1623 data-nosnippet>1623</a>                deactivation_scripts: <span class="macro">vec!</span>[],
+<a href=#1624 id=1624 data-nosnippet>1624</a>                env_vars: second_env_vars.clone(),
+<a href=#1625 id=1625 data-nosnippet>1625</a>                post_activation_env_vars: IndexMap::new(),
+<a href=#1626 id=1626 data-nosnippet>1626</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
+<a href=#1627 id=1627 data-nosnippet>1627</a>            };
+<a href=#1628 id=1628 data-nosnippet>1628</a>
+<a href=#1629 id=1629 data-nosnippet>1629</a>            <span class="kw">let </span><span class="kw-2">mut </span>existing_env_vars = HashMap::new();
+<a href=#1630 id=1630 data-nosnippet>1630</a>            existing_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
+<a href=#1631 id=1631 data-nosnippet>1631</a>            existing_env_vars.insert(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string());
 <a href=#1632 id=1632 data-nosnippet>1632</a>
-<a href=#1633 id=1633 data-nosnippet>1633</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
-<a href=#1634 id=1634 data-nosnippet>1634</a>
-<a href=#1635 id=1635 data-nosnippet>1635</a>            <span class="kw">let </span>prefix = tmp_dir_path.to_str().unwrap();
-<a href=#1636 id=1636 data-nosnippet>1636</a>            script_contents = script_contents.replace(prefix, <span class="string">"__PREFIX__"</span>);
-<a href=#1637 id=1637 data-nosnippet>1637</a>
-<a href=#1638 id=1638 data-nosnippet>1638</a>            <span class="comment">// on windows we need to replace Path with PATH
-<a href=#1639 id=1639 data-nosnippet>1639</a>            </span>script_contents = script_contents.replace(<span class="string">"Path"</span>, <span class="string">"PATH"</span>);
-<a href=#1640 id=1640 data-nosnippet>1640</a>
-<a href=#1641 id=1641 data-nosnippet>1641</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
-<a href=#1642 id=1642 data-nosnippet>1642</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
-<a href=#1643 id=1643 data-nosnippet>1643</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
-<a href=#1644 id=1644 data-nosnippet>1644</a>            }
-<a href=#1645 id=1645 data-nosnippet>1645</a>
-<a href=#1646 id=1646 data-nosnippet>1646</a>            <span class="macro">insta::assert_snapshot!</span>(
-<a href=#1647 id=1647 data-nosnippet>1647</a>                <span class="macro">format!</span>(<span class="string">"test_nested_deactivation_second_round{}"</span>, shell_name),
-<a href=#1648 id=1648 data-nosnippet>1648</a>                script_contents
-<a href=#1649 id=1649 data-nosnippet>1649</a>            );
-<a href=#1650 id=1650 data-nosnippet>1650</a>        }
-<a href=#1651 id=1651 data-nosnippet>1651</a>    }
-<a href=#1652 id=1652 data-nosnippet>1652</a>
-<a href=#1653 id=1653 data-nosnippet>1653</a>    <span class="attr">#[test]
-<a href=#1654 id=1654 data-nosnippet>1654</a>    </span><span class="kw">fn </span>test_resetting_conda_shlvl() {
-<a href=#1655 id=1655 data-nosnippet>1655</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
-<a href=#1656 id=1656 data-nosnippet>1656</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
-<a href=#1657 id=1657 data-nosnippet>1657</a>
-<a href=#1658 id=1658 data-nosnippet>1658</a>        <span class="comment">// Create an activator with some test environment variables
-<a href=#1659 id=1659 data-nosnippet>1659</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>first_env_vars = IndexMap::new();
-<a href=#1660 id=1660 data-nosnippet>1660</a>        first_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
-<a href=#1661 id=1661 data-nosnippet>1661</a>
-<a href=#1662 id=1662 data-nosnippet>1662</a>        <span class="comment">// Test all shell types
-<a href=#1663 id=1663 data-nosnippet>1663</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
-<a href=#1664 id=1664 data-nosnippet>1664</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
-<a href=#1665 id=1665 data-nosnippet>1665</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
-<a href=#1666 id=1666 data-nosnippet>1666</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
-<a href=#1667 id=1667 data-nosnippet>1667</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
-<a href=#1668 id=1668 data-nosnippet>1668</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
-<a href=#1669 id=1669 data-nosnippet>1669</a>            (
-<a href=#1670 id=1670 data-nosnippet>1670</a>                <span class="string">"powershell"</span>,
-<a href=#1671 id=1671 data-nosnippet>1671</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
-<a href=#1672 id=1672 data-nosnippet>1672</a>            ),
-<a href=#1673 id=1673 data-nosnippet>1673</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
-<a href=#1674 id=1674 data-nosnippet>1674</a>        ];
+<a href=#1633 id=1633 data-nosnippet>1633</a>            <span class="kw">let </span>result = activator
+<a href=#1634 id=1634 data-nosnippet>1634</a>                .activation(ActivationVariables {
+<a href=#1635 id=1635 data-nosnippet>1635</a>                    conda_prefix: <span class="prelude-val">None</span>,
+<a href=#1636 id=1636 data-nosnippet>1636</a>                    path: <span class="prelude-val">None</span>,
+<a href=#1637 id=1637 data-nosnippet>1637</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
+<a href=#1638 id=1638 data-nosnippet>1638</a>                    current_env: existing_env_vars,
+<a href=#1639 id=1639 data-nosnippet>1639</a>                })
+<a href=#1640 id=1640 data-nosnippet>1640</a>                .unwrap();
+<a href=#1641 id=1641 data-nosnippet>1641</a>
+<a href=#1642 id=1642 data-nosnippet>1642</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
+<a href=#1643 id=1643 data-nosnippet>1643</a>
+<a href=#1644 id=1644 data-nosnippet>1644</a>            <span class="comment">// Normalize temporary directory paths for consistent snapshots
+<a href=#1645 id=1645 data-nosnippet>1645</a>            </span><span class="kw">let </span><span class="kw-2">mut </span>prefix = tmp_dir_path.to_str().unwrap().to_string();
+<a href=#1646 id=1646 data-nosnippet>1646</a>
+<a href=#1647 id=1647 data-nosnippet>1647</a>            <span class="kw">if </span><span class="macro">cfg!</span>(windows) {
+<a href=#1648 id=1648 data-nosnippet>1648</a>                <span class="comment">// Replace backslashes with forward slashes for consistency in snapshots as well
+<a href=#1649 id=1649 data-nosnippet>1649</a>                // as ; with :
+<a href=#1650 id=1650 data-nosnippet>1650</a>                </span>script_contents = script_contents.replace(<span class="string">"\\\\"</span>, <span class="string">"\\"</span>);
+<a href=#1651 id=1651 data-nosnippet>1651</a>                script_contents = script_contents.replace(<span class="string">"\\"</span>, <span class="string">"/"</span>);
+<a href=#1652 id=1652 data-nosnippet>1652</a>                script_contents = script_contents.replace(<span class="string">";"</span>, <span class="string">":"</span>);
+<a href=#1653 id=1653 data-nosnippet>1653</a>                prefix = prefix.replace(<span class="string">"\\"</span>, <span class="string">"/"</span>);
+<a href=#1654 id=1654 data-nosnippet>1654</a>            }
+<a href=#1655 id=1655 data-nosnippet>1655</a>
+<a href=#1656 id=1656 data-nosnippet>1656</a>            script_contents = script_contents.replace(<span class="kw-2">&amp;</span>prefix, <span class="string">"__PREFIX__"</span>);
+<a href=#1657 id=1657 data-nosnippet>1657</a>            <span class="comment">// on windows and bash it will be quoted with shlex::try_quote
+<a href=#1658 id=1658 data-nosnippet>1658</a>            </span><span class="kw">if </span><span class="macro">cfg!</span>(windows) &amp;&amp; <span class="kw-2">*</span>shell_name == <span class="string">"bash" </span>{
+<a href=#1659 id=1659 data-nosnippet>1659</a>                <span class="kw">let </span>unix_path = <span class="kw">match </span>native_path_to_unix(<span class="kw-2">&amp;</span>prefix) {
+<a href=#1660 id=1660 data-nosnippet>1660</a>                    <span class="prelude-val">Ok</span>(str) =&gt; str,
+<a href=#1661 id=1661 data-nosnippet>1661</a>                    <span class="prelude-val">Err</span>(e) <span class="kw">if </span>e.kind() == std::io::ErrorKind::NotFound =&gt; prefix,
+<a href=#1662 id=1662 data-nosnippet>1662</a>                    <span class="prelude-val">Err</span>(e) =&gt; <span class="macro">panic!</span>(<span class="string">"Failed to convert path to unix: {e}"</span>),
+<a href=#1663 id=1663 data-nosnippet>1663</a>                };
+<a href=#1664 id=1664 data-nosnippet>1664</a>                script_contents = script_contents.replace(<span class="kw-2">&amp;</span>unix_path, <span class="string">"__PREFIX__"</span>);
+<a href=#1665 id=1665 data-nosnippet>1665</a>                script_contents = script_contents.replace(<span class="string">"=\"__PREFIX__\""</span>, <span class="string">"=__PREFIX__"</span>);
+<a href=#1666 id=1666 data-nosnippet>1666</a>            }
+<a href=#1667 id=1667 data-nosnippet>1667</a>
+<a href=#1668 id=1668 data-nosnippet>1668</a>            <span class="comment">// on windows we need to replace Path with PATH
+<a href=#1669 id=1669 data-nosnippet>1669</a>            </span>script_contents = script_contents.replace(<span class="string">"Path"</span>, <span class="string">"PATH"</span>);
+<a href=#1670 id=1670 data-nosnippet>1670</a>
+<a href=#1671 id=1671 data-nosnippet>1671</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
+<a href=#1672 id=1672 data-nosnippet>1672</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
+<a href=#1673 id=1673 data-nosnippet>1673</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
+<a href=#1674 id=1674 data-nosnippet>1674</a>            }
 <a href=#1675 id=1675 data-nosnippet>1675</a>
-<a href=#1676 id=1676 data-nosnippet>1676</a>        <span class="comment">// now lets activate again an environment
-<a href=#1677 id=1677 data-nosnippet>1677</a>        // we reuse the same TEST_VAR1 variable to check that it is correctly restored
-<a href=#1678 id=1678 data-nosnippet>1678</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>second_env_vars = IndexMap::new();
-<a href=#1679 id=1679 data-nosnippet>1679</a>        second_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"second_value"</span>.to_string());
+<a href=#1676 id=1676 data-nosnippet>1676</a>            <span class="macro">insta::assert_snapshot!</span>(
+<a href=#1677 id=1677 data-nosnippet>1677</a>                <span class="macro">format!</span>(<span class="string">"test_nested_deactivation_first_round{}"</span>, shell_name),
+<a href=#1678 id=1678 data-nosnippet>1678</a>                script_contents
+<a href=#1679 id=1679 data-nosnippet>1679</a>            );
 <a href=#1680 id=1680 data-nosnippet>1680</a>
-<a href=#1681 id=1681 data-nosnippet>1681</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span><span class="kw-2">&amp;</span>shell_types {
-<a href=#1682 id=1682 data-nosnippet>1682</a>            <span class="kw">let </span>activator = Activator {
-<a href=#1683 id=1683 data-nosnippet>1683</a>                target_prefix: tmp_dir_path.to_path_buf(),
-<a href=#1684 id=1684 data-nosnippet>1684</a>                shell_type: shell_type.clone(),
-<a href=#1685 id=1685 data-nosnippet>1685</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
-<a href=#1686 id=1686 data-nosnippet>1686</a>                activation_scripts: <span class="macro">vec!</span>[],
-<a href=#1687 id=1687 data-nosnippet>1687</a>                deactivation_scripts: <span class="macro">vec!</span>[],
-<a href=#1688 id=1688 data-nosnippet>1688</a>                env_vars: second_env_vars.clone(),
-<a href=#1689 id=1689 data-nosnippet>1689</a>                post_activation_env_vars: IndexMap::new(),
-<a href=#1690 id=1690 data-nosnippet>1690</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
-<a href=#1691 id=1691 data-nosnippet>1691</a>            };
-<a href=#1692 id=1692 data-nosnippet>1692</a>
-<a href=#1693 id=1693 data-nosnippet>1693</a>            <span class="kw">let </span><span class="kw-2">mut </span>existing_env_vars = HashMap::new();
-<a href=#1694 id=1694 data-nosnippet>1694</a>            existing_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
-<a href=#1695 id=1695 data-nosnippet>1695</a>            existing_env_vars.insert(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string());
+<a href=#1681 id=1681 data-nosnippet>1681</a>            <span class="comment">// and now lets deactivate the environment
+<a href=#1682 id=1682 data-nosnippet>1682</a>            </span><span class="kw">let </span>activated_env = HashMap::from([(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"2"</span>.to_string())]);
+<a href=#1683 id=1683 data-nosnippet>1683</a>            <span class="kw">let </span>result = activator
+<a href=#1684 id=1684 data-nosnippet>1684</a>                .deactivation(ActivationVariables {
+<a href=#1685 id=1685 data-nosnippet>1685</a>                    conda_prefix: <span class="prelude-val">None</span>,
+<a href=#1686 id=1686 data-nosnippet>1686</a>                    path: <span class="prelude-val">None</span>,
+<a href=#1687 id=1687 data-nosnippet>1687</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
+<a href=#1688 id=1688 data-nosnippet>1688</a>                    current_env: activated_env,
+<a href=#1689 id=1689 data-nosnippet>1689</a>                })
+<a href=#1690 id=1690 data-nosnippet>1690</a>                .unwrap();
+<a href=#1691 id=1691 data-nosnippet>1691</a>
+<a href=#1692 id=1692 data-nosnippet>1692</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
+<a href=#1693 id=1693 data-nosnippet>1693</a>
+<a href=#1694 id=1694 data-nosnippet>1694</a>            <span class="kw">let </span>prefix = tmp_dir_path.to_str().unwrap();
+<a href=#1695 id=1695 data-nosnippet>1695</a>            script_contents = script_contents.replace(prefix, <span class="string">"__PREFIX__"</span>);
 <a href=#1696 id=1696 data-nosnippet>1696</a>
-<a href=#1697 id=1697 data-nosnippet>1697</a>            <span class="kw">let </span>result = activator
-<a href=#1698 id=1698 data-nosnippet>1698</a>                .deactivation(ActivationVariables {
-<a href=#1699 id=1699 data-nosnippet>1699</a>                    conda_prefix: <span class="prelude-val">None</span>,
-<a href=#1700 id=1700 data-nosnippet>1700</a>                    path: <span class="prelude-val">None</span>,
-<a href=#1701 id=1701 data-nosnippet>1701</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
-<a href=#1702 id=1702 data-nosnippet>1702</a>                    current_env: existing_env_vars,
-<a href=#1703 id=1703 data-nosnippet>1703</a>                })
-<a href=#1704 id=1704 data-nosnippet>1704</a>                .unwrap();
-<a href=#1705 id=1705 data-nosnippet>1705</a>
-<a href=#1706 id=1706 data-nosnippet>1706</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
-<a href=#1707 id=1707 data-nosnippet>1707</a>
-<a href=#1708 id=1708 data-nosnippet>1708</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
-<a href=#1709 id=1709 data-nosnippet>1709</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
-<a href=#1710 id=1710 data-nosnippet>1710</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
-<a href=#1711 id=1711 data-nosnippet>1711</a>            }
-<a href=#1712 id=1712 data-nosnippet>1712</a>
-<a href=#1713 id=1713 data-nosnippet>1713</a>            <span class="macro">insta::assert_snapshot!</span>(
-<a href=#1714 id=1714 data-nosnippet>1714</a>                <span class="macro">format!</span>(<span class="string">"test_resetting_conda_shlvl{}"</span>, shell_name),
-<a href=#1715 id=1715 data-nosnippet>1715</a>                script_contents
-<a href=#1716 id=1716 data-nosnippet>1716</a>            );
-<a href=#1717 id=1717 data-nosnippet>1717</a>        }
-<a href=#1718 id=1718 data-nosnippet>1718</a>    }
-<a href=#1719 id=1719 data-nosnippet>1719</a>}
+<a href=#1697 id=1697 data-nosnippet>1697</a>            <span class="comment">// on windows we need to replace Path with PATH
+<a href=#1698 id=1698 data-nosnippet>1698</a>            </span>script_contents = script_contents.replace(<span class="string">"Path"</span>, <span class="string">"PATH"</span>);
+<a href=#1699 id=1699 data-nosnippet>1699</a>
+<a href=#1700 id=1700 data-nosnippet>1700</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
+<a href=#1701 id=1701 data-nosnippet>1701</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
+<a href=#1702 id=1702 data-nosnippet>1702</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
+<a href=#1703 id=1703 data-nosnippet>1703</a>            }
+<a href=#1704 id=1704 data-nosnippet>1704</a>
+<a href=#1705 id=1705 data-nosnippet>1705</a>            <span class="macro">insta::assert_snapshot!</span>(
+<a href=#1706 id=1706 data-nosnippet>1706</a>                <span class="macro">format!</span>(<span class="string">"test_nested_deactivation_second_round{}"</span>, shell_name),
+<a href=#1707 id=1707 data-nosnippet>1707</a>                script_contents
+<a href=#1708 id=1708 data-nosnippet>1708</a>            );
+<a href=#1709 id=1709 data-nosnippet>1709</a>        }
+<a href=#1710 id=1710 data-nosnippet>1710</a>    }
+<a href=#1711 id=1711 data-nosnippet>1711</a>
+<a href=#1712 id=1712 data-nosnippet>1712</a>    <span class="attr">#[test]
+<a href=#1713 id=1713 data-nosnippet>1713</a>    </span><span class="kw">fn </span>test_resetting_conda_shlvl() {
+<a href=#1714 id=1714 data-nosnippet>1714</a>        <span class="kw">let </span>tmp_dir = TempDir::with_prefix(<span class="string">"test_deactivation"</span>).unwrap();
+<a href=#1715 id=1715 data-nosnippet>1715</a>        <span class="kw">let </span>tmp_dir_path = tmp_dir.path();
+<a href=#1716 id=1716 data-nosnippet>1716</a>
+<a href=#1717 id=1717 data-nosnippet>1717</a>        <span class="comment">// Create an activator with some test environment variables
+<a href=#1718 id=1718 data-nosnippet>1718</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>first_env_vars = IndexMap::new();
+<a href=#1719 id=1719 data-nosnippet>1719</a>        first_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
+<a href=#1720 id=1720 data-nosnippet>1720</a>
+<a href=#1721 id=1721 data-nosnippet>1721</a>        <span class="comment">// Test all shell types
+<a href=#1722 id=1722 data-nosnippet>1722</a>        </span><span class="kw">let </span>shell_types = <span class="macro">vec!</span>[
+<a href=#1723 id=1723 data-nosnippet>1723</a>            (<span class="string">"bash"</span>, ShellEnum::Bash(shell::Bash::default())),
+<a href=#1724 id=1724 data-nosnippet>1724</a>            (<span class="string">"zsh"</span>, ShellEnum::Zsh(shell::Zsh)),
+<a href=#1725 id=1725 data-nosnippet>1725</a>            (<span class="string">"fish"</span>, ShellEnum::Fish(shell::Fish)),
+<a href=#1726 id=1726 data-nosnippet>1726</a>            (<span class="string">"xonsh"</span>, ShellEnum::Xonsh(shell::Xonsh)),
+<a href=#1727 id=1727 data-nosnippet>1727</a>            (<span class="string">"cmd"</span>, ShellEnum::CmdExe(shell::CmdExe)),
+<a href=#1728 id=1728 data-nosnippet>1728</a>            (
+<a href=#1729 id=1729 data-nosnippet>1729</a>                <span class="string">"powershell"</span>,
+<a href=#1730 id=1730 data-nosnippet>1730</a>                ShellEnum::PowerShell(shell::PowerShell::default()),
+<a href=#1731 id=1731 data-nosnippet>1731</a>            ),
+<a href=#1732 id=1732 data-nosnippet>1732</a>            (<span class="string">"nushell"</span>, ShellEnum::NuShell(shell::NuShell)),
+<a href=#1733 id=1733 data-nosnippet>1733</a>        ];
+<a href=#1734 id=1734 data-nosnippet>1734</a>
+<a href=#1735 id=1735 data-nosnippet>1735</a>        <span class="comment">// now lets activate again an environment
+<a href=#1736 id=1736 data-nosnippet>1736</a>        // we reuse the same TEST_VAR1 variable to check that it is correctly restored
+<a href=#1737 id=1737 data-nosnippet>1737</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>second_env_vars = IndexMap::new();
+<a href=#1738 id=1738 data-nosnippet>1738</a>        second_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"second_value"</span>.to_string());
+<a href=#1739 id=1739 data-nosnippet>1739</a>
+<a href=#1740 id=1740 data-nosnippet>1740</a>        <span class="kw">for </span>(shell_name, shell_type) <span class="kw">in </span><span class="kw-2">&amp;</span>shell_types {
+<a href=#1741 id=1741 data-nosnippet>1741</a>            <span class="kw">let </span>activator = Activator {
+<a href=#1742 id=1742 data-nosnippet>1742</a>                target_prefix: tmp_dir_path.to_path_buf(),
+<a href=#1743 id=1743 data-nosnippet>1743</a>                shell_type: shell_type.clone(),
+<a href=#1744 id=1744 data-nosnippet>1744</a>                paths: <span class="macro">vec!</span>[tmp_dir_path.join(<span class="string">"bin"</span>)],
+<a href=#1745 id=1745 data-nosnippet>1745</a>                activation_scripts: <span class="macro">vec!</span>[],
+<a href=#1746 id=1746 data-nosnippet>1746</a>                deactivation_scripts: <span class="macro">vec!</span>[],
+<a href=#1747 id=1747 data-nosnippet>1747</a>                env_vars: second_env_vars.clone(),
+<a href=#1748 id=1748 data-nosnippet>1748</a>                post_activation_env_vars: IndexMap::new(),
+<a href=#1749 id=1749 data-nosnippet>1749</a>                platform: Subdir::current().expect(<span class="string">"host platform"</span>),
+<a href=#1750 id=1750 data-nosnippet>1750</a>            };
+<a href=#1751 id=1751 data-nosnippet>1751</a>
+<a href=#1752 id=1752 data-nosnippet>1752</a>            <span class="kw">let </span><span class="kw-2">mut </span>existing_env_vars = HashMap::new();
+<a href=#1753 id=1753 data-nosnippet>1753</a>            existing_env_vars.insert(<span class="string">"TEST_VAR1"</span>.to_string(), <span class="string">"first_value"</span>.to_string());
+<a href=#1754 id=1754 data-nosnippet>1754</a>            existing_env_vars.insert(<span class="string">"CONDA_SHLVL"</span>.to_string(), <span class="string">"1"</span>.to_string());
+<a href=#1755 id=1755 data-nosnippet>1755</a>
+<a href=#1756 id=1756 data-nosnippet>1756</a>            <span class="kw">let </span>result = activator
+<a href=#1757 id=1757 data-nosnippet>1757</a>                .deactivation(ActivationVariables {
+<a href=#1758 id=1758 data-nosnippet>1758</a>                    conda_prefix: <span class="prelude-val">None</span>,
+<a href=#1759 id=1759 data-nosnippet>1759</a>                    path: <span class="prelude-val">None</span>,
+<a href=#1760 id=1760 data-nosnippet>1760</a>                    path_modification_behavior: PathModificationBehavior::Prepend,
+<a href=#1761 id=1761 data-nosnippet>1761</a>                    current_env: existing_env_vars,
+<a href=#1762 id=1762 data-nosnippet>1762</a>                })
+<a href=#1763 id=1763 data-nosnippet>1763</a>                .unwrap();
+<a href=#1764 id=1764 data-nosnippet>1764</a>
+<a href=#1765 id=1765 data-nosnippet>1765</a>            <span class="kw">let </span><span class="kw-2">mut </span>script_contents = result.script.contents().unwrap();
+<a href=#1766 id=1766 data-nosnippet>1766</a>
+<a href=#1767 id=1767 data-nosnippet>1767</a>            <span class="comment">// For cmd.exe, normalize line endings for snapshots
+<a href=#1768 id=1768 data-nosnippet>1768</a>            </span><span class="kw">if </span><span class="kw-2">*</span>shell_name == <span class="string">"cmd" </span>{
+<a href=#1769 id=1769 data-nosnippet>1769</a>                script_contents = script_contents.replace(<span class="string">"\r\n"</span>, <span class="string">"\n"</span>);
+<a href=#1770 id=1770 data-nosnippet>1770</a>            }
+<a href=#1771 id=1771 data-nosnippet>1771</a>
+<a href=#1772 id=1772 data-nosnippet>1772</a>            <span class="macro">insta::assert_snapshot!</span>(
+<a href=#1773 id=1773 data-nosnippet>1773</a>                <span class="macro">format!</span>(<span class="string">"test_resetting_conda_shlvl{}"</span>, shell_name),
+<a href=#1774 id=1774 data-nosnippet>1774</a>                script_contents
+<a href=#1775 id=1775 data-nosnippet>1775</a>            );
+<a href=#1776 id=1776 data-nosnippet>1776</a>        }
+<a href=#1777 id=1777 data-nosnippet>1777</a>    }
+<a href=#1778 id=1778 data-nosnippet>1778</a>}
 </code></pre></div></section></main></body></html>
