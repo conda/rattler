@@ -1405,6 +1405,7 @@ mod tests {
     /// Deactivation exercises both outcomes of restoring a variable: one with
     /// a backup from the level below, and one without a backup that must be
     /// unset.
+    #[cfg(unix)]
     fn test_run_nested_deactivation(shell: ShellEnum) {
         let platform = Subdir::current().expect("host platform");
         let outer_prefix = TempDir::with_prefix("outer").unwrap();
