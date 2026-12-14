@@ -2,8 +2,8 @@
 
 # E2E test for environment activation through real shells.
 #
-# Usage:
-#   pixi run -e rattler-shell e2e-rattler-shell
+# Usage, from the repository root with a built `rattler` on PATH:
+#   pixi exec -s nushell -s fish -s zsh -- nu scripts/e2e/rattler-shell-activation.nu
 #
 # `rattler run` picks the activation shell from $SHELL, sources the prefix's
 # activation scripts in it, and starts the command with the environment that
