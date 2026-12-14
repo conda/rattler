@@ -193,13 +193,22 @@ jobs:
         run: >
           cargo test --doc
 
-      # The activation tests for shells the runners lack are ignored by
-      # default; run them here with those shells installed.
+      # Activation through real shells, using the `rattler` binary built above.
+      # On macOS this goes through the SIP-protected /bin/bash and /bin/zsh.
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         if: ${{ !matrix.skip-tests && runner.os != 'Windows' }}
         with:
           run-install: false
 
+      - name: Run shell activation e2e test
+        if: ${{ !matrix.skip-tests && runner.os != 'Windows' }}
+        timeout-minutes: 5
+        run: |
+          export PATH="$PWD/target/${{ matrix.target }}/debug:$PATH"
+          pixi exec -s 'nushell>=0.117,<0.118' -s 'fish>=4,<5' -s 'zsh>=5.9,<6' -- nu scripts/e2e/rattler-shell-activation.nu
+
+      # The activation tests for shells the runners lack are ignored by
+      # default; run them here with those shells installed.
       - name: Run activation tests in real shells
         if: ${{ !matrix.skip-tests && runner.os != 'Windows' }}
         timeout-minutes: 10

@@ -42,6 +42,7 @@ jobs:
               - test-data/**
               - crates/**
               - Cargo.*
+              - scripts/e2e/rattler-shell-activation.nu
               - .github/workflows/rust-compile.yml
               - .github/workflows/ci.yml
             python:
