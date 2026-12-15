@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-15
+
+### Highlights
+
+**Stricter checks on `.conda` archives.** A `.conda` file is a ZIP with one `info-` and one `pkg-` member. Before, a crafted archive could carry extra or duplicate members, so different readers could see different package contents. `install()`, `extract()` and `download_and_extract()` now reject such archives. Packages built by conda-build or rattler-build are not affected. See [GHSA-pfr5-c4rw-gq5h](https://github.com/conda/rattler/security/advisories/GHSA-pfr5-c4rw-gq5h).
+
+**Faster solves.** The bundled solver, resolvo 0.13.2, encodes transitive dependencies more compactly, and solutions don't change. On the conda-forge benchmarks `solve()` got 12% to 65% faster: `python=3.9, numpy` went from 10.9 ms to 5.5 ms, `quetz` from 115 ms to 43 ms and `geopandas` from 295 ms to 103 ms. It also allocates roughly half as much memory.
+
+### Fixed
+
+- `Version` treats a trailing `_` after letters as part of those letters, as CEP 33 specifies, so `Version("3.7b_") > Version("3.7b")`, `solve()` picks `tmux 3.7b_` for `tmux >=3.7b,<3.7c`, and `Version("1.0dev_").segments()` returns `[[1], [0, "dev_"]]` instead of `[[1], [0, "dev", "_"]]`, in [#3199](https://github.com/conda/rattler/pull/3199)
+- `MatchSpec` and `NamelessMatchSpec` keep bracket attributes such as `sha256`, `md5` and `license` on a URL spec like `https://example.com/foo-1.0-0.conda[sha256=...]` instead of dropping them, in [#3138](https://github.com/conda/rattler/pull/3138)
+- `Gateway.query()` and `solve()` apply every glob or regex spec that matches a package name instead of only the first, so records that only match a later pattern are returned, in [#3360](https://github.com/conda/rattler/pull/3360)
+- `index_fs()` and `index_s3()` re-index a package overwritten with a file of a different size under the same name, instead of keeping the old `sha256`, `md5` and `size` in `repodata.json`, in [#2963](https://github.com/conda/rattler/pull/2963)
+- `AuthenticationMiddleware` reads a host's credentials once for concurrent requests, so `install()` from an authenticated channel shows at most one macOS keychain prompt instead of one per download, in [#3361](https://github.com/conda/rattler/pull/3361)
+- `S3Middleware` uses path-style requests when `AWS_ENDPOINT_URL` points at a Cloudflare R2 endpoint, in [#3345](https://github.com/conda/rattler/pull/3345)
+
+### Performance
+
+- `solve()` and `solve_with_sparse_repodata()` use resolvo 0.13.2, in [#3376](https://github.com/conda/rattler/pull/3376)
+
+### Security
+
+- `install()`, `extract()` and `download_and_extract()` reject a `.conda` archive that has more than one `info-` or `pkg-` member, whose `info-` and `pkg-` member names don't match, or that repeats a member name, for [GHSA-pfr5-c4rw-gq5h](https://github.com/conda/rattler/security/advisories/GHSA-pfr5-c4rw-gq5h), in [#3298](https://github.com/conda/rattler/pull/3298)
+
 ## [0.30.0] - 2026-12-10
 
 ### Highlights
