@@ -12,6 +12,7 @@ use std::{
 use conda_sorting::SolvableSorter;
 use itertools::Itertools;
 use rattler_conda_types::MatchSpecCondition;
+use rattler_conda_types::match_spec::parse::validate_flag_matcher;
 use rattler_conda_types::{
     Channel, Flag, GenericVirtualPackage, MatchSpec, Matches, NamelessMatchSpec, PackageName,
     PackageNameMatcher, ParseMatchSpecError, ParseMatchSpecOptions, RepoDataRecord,
@@ -1339,6 +1340,11 @@ impl super::SolverImpl for Solver {
                 override_spec,
             })
             .collect();
+
+        for preference in &task.flag_preferences {
+            let (FlagPreference::Prefer(matcher) | FlagPreference::Avoid(matcher)) = preference;
+            validate_flag_matcher(matcher)?;
+        }
 
         let provider = CondaDependencyProvider::new(
             task.available_packages.into_iter().map(|r| r.into()),

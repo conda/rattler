@@ -1231,6 +1231,13 @@ mod resolvo {
     }
 
     #[test]
+    fn test_invalid_flag_preferences_are_rejected() {
+        crate::variant_flags_tests::solve_invalid_flag_preferences_are_rejected::<
+            rattler_solve::resolvo::Solver,
+        >();
+    }
+
+    #[test]
     fn test_solve_locked() {
         let result = solve::<rattler_solve::resolvo::Solver>(
             &[dummy_channel_json_path()],

@@ -750,12 +750,8 @@ impl<'r, I: IntoIterator<Item = &'r RepoDataRecord>> FromIterator<ChannelRepoDat
 ///
 /// Flags are matched like the `[flags=[...]]` key of a match spec, so a
 /// preference can name a flag exactly (`debug`, `blas:mkl`) or use a glob
-/// (`cuda:*` for any `cuda` flag value).
-///
-/// Unlike a match spec, a preference does not validate its matcher: it also
-/// accepts regexes and characters a flag can never contain. A matcher that
-/// fits no flag, such as `"debug "` with a trailing space, silently matches
-/// nothing.
+/// (`cuda:*` for any `cuda` flag value). A solve rejects a matcher that a
+/// match spec would not accept, such as `Debug` or a regex.
 ///
 /// See [`SolverTask::flag_preferences`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

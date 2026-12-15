@@ -1,12 +1,12 @@
 //! Tests for V3 package variant flags.
 
 use super::helpers::{PackageBuilder, SolverCase, run_solver_cases};
-use rattler_conda_types::StringMatcher;
 #[cfg(feature = "libsolv_c")]
 use rattler_conda_types::{MatchSpec, MatchSpecCondition, ParseMatchSpecOptions, RepodataRevision};
-use rattler_solve::{ChannelPriority, FlagPreference, SolveStrategy, SolverImpl};
-#[cfg(feature = "libsolv_c")]
-use rattler_solve::{SolveError, SolverTask};
+use rattler_conda_types::{ParseMatchSpecError, StringMatcher};
+use rattler_solve::{
+    ChannelPriority, FlagPreference, SolveError, SolveStrategy, SolverImpl, SolverTask,
+};
 
 pub(super) fn solve_flags_select_matching_variant<T: SolverImpl + Default>() {
     let cpu_pkg = PackageBuilder::new("torch")
@@ -335,6 +335,35 @@ pub(super) fn solve_flag_preferences_order_variants<T: SolverImpl + Default>() {
             .expect_present([&release])
             .expect_absent([&debug_tracked]),
     ]);
+}
+
+pub(super) fn solve_invalid_flag_preferences_are_rejected<T: SolverImpl + Default>() {
+    let pkg = PackageBuilder::new("foo")
+        .version("1.0.0")
+        .flags(["debug"])
+        .build();
+    let repository = vec![pkg];
+    let invalid = [
+        StringMatcher::Exact("Debug".to_string()),
+        StringMatcher::Exact("debug ".to_string()),
+        StringMatcher::Exact("cu*da".to_string()),
+        "^(debug|release)$".parse().unwrap(),
+        "a:b:c".parse().unwrap(),
+    ];
+    for matcher in invalid {
+        let text = matcher.to_string();
+        let task = SolverTask {
+            specs: vec!["foo".parse().unwrap()],
+            flag_preferences: vec![FlagPreference::Avoid(matcher)],
+            ..SolverTask::from_iter([&repository])
+        };
+        match T::default().solve(task).unwrap_err() {
+            SolveError::ParseMatchSpecError(ParseMatchSpecError::InvalidFlagMatcher(flag)) => {
+                assert_eq!(flag, text);
+            }
+            other => panic!("expected {text:?} to be rejected, got {other}"),
+        }
+    }
 }
 
 #[cfg(feature = "libsolv_c")]
