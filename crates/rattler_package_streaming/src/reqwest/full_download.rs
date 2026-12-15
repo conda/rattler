@@ -41,15 +41,9 @@ pub async fn fetch_file_from_remote_full_download(
         .map_err(|e| ExtractError::ReqwestError(e.into()))?;
 
     // Convert the response body into an AsyncRead stream (same pattern as reqwest/tokio.rs)
-    let byte_stream = response.bytes_stream().map_err(|err| {
-        if err.is_body() {
-            std::io::Error::new(std::io::ErrorKind::Interrupted, err)
-        } else if err.is_decode() {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, err)
-        } else {
-            std::io::Error::other(err)
-        }
-    });
+    let byte_stream = response
+        .bytes_stream()
+        .map_err(super::body_stream_error_to_io);
     let stream_reader = StreamReader::new(byte_stream);
 
     let content = match archive_type {

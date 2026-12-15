@@ -73,17 +73,9 @@ async fn get_reader(
         });
 
         // Get the response as a stream
-        Ok(Either::Right(StreamReader::new(byte_stream.map_err(
-            |err| {
-                if err.is_body() {
-                    std::io::Error::new(std::io::ErrorKind::Interrupted, err)
-                } else if err.is_decode() {
-                    std::io::Error::new(std::io::ErrorKind::InvalidData, err)
-                } else {
-                    std::io::Error::other(err)
-                }
-            },
-        ))))
+        Ok(Either::Right(StreamReader::new(
+            byte_stream.map_err(super::body_stream_error_to_io),
+        )))
     }
 }
 
