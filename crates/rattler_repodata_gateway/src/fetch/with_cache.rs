@@ -1277,6 +1277,9 @@ mod test {
         )
         .await
         .unwrap();
+        // Outlive the TTL below, so only a refresh by the `304` keeps the cache
+        // fresh afterwards.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
         let revalidated = fetch_repo_data(
             server.url(),
             LazyClient::default(),
@@ -1297,7 +1300,7 @@ mod test {
             LazyClient::default(),
             cache_dir.path().to_owned(),
             FetchRepoDataOptions {
-                cache_freshness: CacheFreshness::Override(Duration::from_secs(3600)),
+                cache_freshness: CacheFreshness::Override(Duration::from_secs(1)),
                 ..FetchRepoDataOptions::default()
             },
             None,

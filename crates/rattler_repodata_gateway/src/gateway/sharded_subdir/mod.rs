@@ -338,8 +338,9 @@ mod tests {
     use std::str::FromStr;
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+    use std::time::Duration;
     use tokio::sync::oneshot;
     use url::Url;
 
@@ -348,10 +349,12 @@ mod tests {
     /// A mock server that serves a sharded repodata index but returns
     /// configurable responses for shard requests. A revalidation of the index
     /// (`If-None-Match`) is answered with a `304` that keeps it fresh for an
-    /// hour.
+    /// hour. The index can be made to answer `404` instead.
     struct MockShardedServer {
         local_addr: SocketAddr,
+        index_missing: Arc<AtomicBool>,
         index_requests: Arc<AtomicUsize>,
+        index_revalidations: Arc<AtomicUsize>,
         shard_requests: Arc<AtomicUsize>,
         _shutdown_sender: oneshot::Sender<()>,
     }
@@ -394,16 +397,27 @@ mod tests {
             let index_bytes = rmp_serde::to_vec_named(&sharded_index).unwrap();
             let compressed_index = zstd::encode_all(index_bytes.as_slice(), 3).unwrap();
 
+            let index_missing = Arc::new(AtomicBool::new(false));
             let index_requests = Arc::new(AtomicUsize::new(0));
+            let index_revalidations = Arc::new(AtomicUsize::new(0));
             let shard_requests = Arc::new(AtomicUsize::new(0));
             let app = Router::new()
                 .route(
                     "/linux-64/repodata_shards.msgpack.zst",
                     get({
+                        let index_missing = Arc::clone(&index_missing);
                         let index_requests = Arc::clone(&index_requests);
+                        let index_revalidations = Arc::clone(&index_revalidations);
                         move |headers: HeaderMap| {
                             index_requests.fetch_add(1, Ordering::SeqCst);
-                            let response = if headers.contains_key("if-none-match") {
+                            let response = if index_missing.load(Ordering::SeqCst) {
+                                Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .header("Cache-Control", index_cache_control)
+                                    .body(Body::empty())
+                                    .unwrap()
+                            } else if headers.contains_key("if-none-match") {
+                                index_revalidations.fetch_add(1, Ordering::SeqCst);
                                 Response::builder()
                                     .status(StatusCode::NOT_MODIFIED)
                                     .header("Cache-Control", "max-age=3600")
@@ -461,7 +475,9 @@ mod tests {
 
             Self {
                 local_addr,
+                index_missing,
                 index_requests,
+                index_revalidations,
                 shard_requests,
                 _shutdown_sender: tx,
             }
@@ -479,6 +495,16 @@ mod tests {
         /// revalidations.
         fn index_request_count(&self) -> usize {
             self.index_requests.load(Ordering::SeqCst)
+        }
+
+        /// How many index requests were revalidations answered with a `304`.
+        fn index_revalidation_count(&self) -> usize {
+            self.index_revalidations.load(Ordering::SeqCst)
+        }
+
+        /// Makes the index answer `404`, or serves it again.
+        fn set_index_missing(&self, missing: bool) {
+            self.index_missing.store(missing, Ordering::SeqCst);
         }
 
         /// Where the index served by this server is cached inside
@@ -545,6 +571,8 @@ mod tests {
         }
     }
 
+    /// A zero TTL revalidates an index the server keeps fresh for an hour,
+    /// with a conditional request.
     #[tokio::test]
     async fn shard_index_freshness_can_force_revalidation() {
         let server = MockShardedServer::new(MockShardResponse::Empty).await;
@@ -553,26 +581,72 @@ mod tests {
         for freshness in [
             CacheFreshness::HttpCacheControl,
             CacheFreshness::AlwaysRevalidate,
+            CacheFreshness::Override(Duration::ZERO),
         ] {
-            ShardedSubdir::new(
-                server.channel(),
-                "linux-64".to_string(),
-                rattler_networking::LazyClient::default(),
-                cache_dir.path().to_path_buf(),
-                ShardCachePolicy {
-                    action: CacheAction::CacheOrFetch,
-                    freshness,
-                    missing_shards_are_empty: false,
-                },
-                None,
-                None,
-                None,
-            )
-            .await
-            .unwrap();
+            load_index_with_freshness(&server, cache_dir.path(), freshness)
+                .await
+                .unwrap();
         }
 
+        assert_eq!(server.index_request_count(), 3);
+        assert_eq!(server.index_revalidation_count(), 2);
+    }
+
+    /// An overridden TTL keeps the index fresh whatever the server says, then
+    /// revalidates it, which starts the TTL again.
+    #[tokio::test]
+    async fn shard_index_freshness_override_ignores_max_age() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let ttl = CacheFreshness::Override(Duration::from_secs(1));
+
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
+        assert_eq!(server.index_request_count(), 1);
+
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
         assert_eq!(server.index_request_count(), 2);
+        assert_eq!(server.index_revalidation_count(), 1);
+    }
+
+    /// A cached `404` that has gone stale is fetched again, so an index
+    /// published since is found.
+    #[tokio::test]
+    async fn stale_missing_index_is_fetched_again() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        server.set_index_missing(true);
+        let err = load_index(&server, cache_dir.path()).await.err().unwrap();
+        assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
+
+        server.set_index_missing(false);
+        load_index(&server, cache_dir.path()).await.unwrap();
+        assert_eq!(server.index_request_count(), 2);
+    }
+
+    /// A cached `404` that is still fresh is used without asking the server.
+    #[tokio::test]
+    async fn fresh_missing_index_is_not_fetched_again() {
+        let server = MockShardedServer::new(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        server.set_index_missing(true);
+        for _ in 0..2 {
+            let err = load_index(&server, cache_dir.path()).await.err().unwrap();
+            assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
+        }
+        assert_eq!(server.index_request_count(), 1);
     }
 
     #[tokio::test]
@@ -824,6 +898,15 @@ mod tests {
         server: &MockShardedServer,
         cache_dir: &Path,
     ) -> Result<ShardedSubdir, GatewayError> {
+        load_index_with_freshness(server, cache_dir, CacheFreshness::default()).await
+    }
+
+    /// Like [`load_index`], with the given freshness.
+    async fn load_index_with_freshness(
+        server: &MockShardedServer,
+        cache_dir: &Path,
+        freshness: CacheFreshness,
+    ) -> Result<ShardedSubdir, GatewayError> {
         ShardedSubdir::new(
             server.channel(),
             "linux-64".to_string(),
@@ -831,7 +914,7 @@ mod tests {
             cache_dir.to_path_buf(),
             ShardCachePolicy {
                 action: CacheAction::CacheOrFetch,
-                freshness: CacheFreshness::default(),
+                freshness,
                 missing_shards_are_empty: false,
             },
             None,
