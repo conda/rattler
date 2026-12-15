@@ -47,17 +47,17 @@ impl PyRunExportsJson {
         strong_constrains: Vec<String>,
         flags_from_build: Vec<String>,
         flags_from_host: Vec<String>,
-    ) -> PyResult<Self> {
+    ) -> Self {
         let inner = RunExportsJson {
             weak,
             strong,
             noarch,
             weak_constrains,
             strong_constrains,
-            flags_from_build: parse_flags(flags_from_build)?,
-            flags_from_host: parse_flags(flags_from_host)?,
+            flags_from_build: to_flags(flags_from_build),
+            flags_from_host: to_flags(flags_from_host),
         };
-        Ok(Self { inner })
+        Self { inner }
     }
 
     /// Parses the package file from archive.
@@ -226,9 +226,8 @@ impl PyRunExportsJson {
 
     /// Set the flags exported from the build environment
     #[setter]
-    pub fn set_flags_from_build(&mut self, flags: Vec<String>) -> PyResult<()> {
-        self.inner.flags_from_build = parse_flags(flags)?;
-        Ok(())
+    pub fn set_flags_from_build(&mut self, flags: Vec<String>) {
+        self.inner.flags_from_build = to_flags(flags);
     }
 
     /// Flags added to any package that has this package as a direct host
@@ -240,19 +239,15 @@ impl PyRunExportsJson {
 
     /// Set the flags exported from the host environment
     #[setter]
-    pub fn set_flags_from_host(&mut self, flags: Vec<String>) -> PyResult<()> {
-        self.inner.flags_from_host = parse_flags(flags)?;
-        Ok(())
+    pub fn set_flags_from_host(&mut self, flags: Vec<String>) {
+        self.inner.flags_from_host = to_flags(flags);
     }
 }
 
-/// Validates user provided flags, so that invalid flags are rejected instead
-/// of being written to `run_exports.json`.
-fn parse_flags(flags: Vec<String>) -> PyResult<Vec<Flag>> {
-    flags
-        .into_iter()
-        .map(|flag| Flag::try_from(flag).map_err(|e| PyValueError::new_err(e.to_string())))
-        .collect()
+/// Like `IndexJson.flags` and `PackageRecord.flags`, flags are not validated,
+/// so flags introduced by newer repodata revisions round-trip.
+fn to_flags(flags: Vec<String>) -> Vec<Flag> {
+    flags.into_iter().map(Flag::new_unchecked).collect()
 }
 
 fn flags_to_strings(flags: &[Flag]) -> Vec<String> {

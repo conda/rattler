@@ -291,6 +291,9 @@ class RunExportsJson:
         This is independent of `flags_from_host`: a package that exports a
         flag from both environments lists it in both.
 
+        Rattler preserves unrecognized flags so applications can round-trip
+        flags introduced by newer repodata revisions.
+
         Examples
         --------
         ```python
@@ -300,9 +303,6 @@ class RunExportsJson:
         >>> run_exports.flags_from_build = ["debug"]
         >>> run_exports.flags_from_build
         ['debug']
-        >>> run_exports.flags_from_build = ["Not A Flag"]
-        Traceback (most recent call last):
-        ValueError: 'Not A Flag' is not a valid flag. Flags must match ^[a-z0-9_]+(:[a-z0-9_]+)?$
         >>>
         ```
         """
