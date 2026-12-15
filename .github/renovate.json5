@@ -7,6 +7,10 @@
   labels: ["dependencies"],
   schedule: ["before 4am"],
   prHourlyLimit: 10,
+  // .github/workflows/renovate-lockfiles.yml commits the py-rattler and
+  // js-rattler lockfiles as this author. Without this, Renovate treats its
+  // branches as modified and stops rebasing and updating them.
+  gitIgnoredAuthors: ["157150467+octo-sts[bot]@users.noreply.github.com"],
   lockFileMaintenance: {
     enabled: true,
     schedule: ["before 4am"],
