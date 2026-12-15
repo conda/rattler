@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/octo-sts/app/refs/heads/main/pkg/octosts/octosts.TrustPolicy.json
+# Lets renovate-lockfiles.yml push updated py-rattler and js-rattler lockfiles to
+# the branches of Renovate's pull requests. A push with this token, unlike one
+# with GITHUB_TOKEN, starts CI for the new commit.
+issuer: https://token.actions.githubusercontent.com
+subject_pattern: ^repo:conda@6392739/rattler@432671463:ref:refs/heads/renovate/.+$
+claim_pattern:
+  event_name: ^push$
+  job_workflow_ref: ^conda/rattler/\.github/workflows/renovate-lockfiles\.yml@refs/heads/renovate/.+$
+
+permissions:
+  contents: write
