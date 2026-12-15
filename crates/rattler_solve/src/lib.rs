@@ -679,6 +679,12 @@ pub struct SolverTask<'a, TAvailablePackagesIterator> {
     ///
     /// Earlier preferences take precedence over later ones.
     ///
+    /// Two other criteria rank above a preference. A candidate with
+    /// `track_features` stays below one without, even when only the tracked
+    /// candidate satisfies a preference. And unless channel priority is
+    /// [`ChannelPriority::Disabled`], a preference never picks a variant from
+    /// a lower-priority channel over one from a higher-priority channel.
+    ///
     /// Like any other ordering criterion, a preference does not replace a
     /// package from [`Self::locked_packages`]: a locked variant stays
     /// favored until something else forces the solver to move away from it.
@@ -745,6 +751,11 @@ impl<'r, I: IntoIterator<Item = &'r RepoDataRecord>> FromIterator<ChannelRepoDat
 /// Flags are matched like the `[flags=[...]]` key of a match spec, so a
 /// preference can name a flag exactly (`debug`, `blas:mkl`) or use a glob
 /// (`cuda:*` for any `cuda` flag value).
+///
+/// Unlike a match spec, a preference does not validate its matcher: it also
+/// accepts regexes and characters a flag can never contain. A matcher that
+/// fits no flag, such as `"debug "` with a trailing space, silently matches
+/// nothing.
 ///
 /// See [`SolverTask::flag_preferences`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

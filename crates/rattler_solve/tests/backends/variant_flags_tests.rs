@@ -256,6 +256,85 @@ pub(super) fn solve_flag_preferences_order_variants<T: SolverImpl + Default>() {
             .expect_present([&debug_low])
             .expect_absent([&release_high]),
     ]);
+
+    // Preferences apply wherever a variant is chosen, not only to the specs.
+    let consumer = PackageBuilder::new("consumer")
+        .version("1.0.0")
+        .depends(["foo"])
+        .build();
+    let bar1 = PackageBuilder::new("bar").version("1.0.0").build();
+    let bar2 = PackageBuilder::new("bar").version("2.0.0").build();
+    let debug_bar1 = PackageBuilder::new("foo")
+        .version("1.0.0")
+        .build_string("debug_0")
+        .flags(["debug"])
+        .depends(["bar 1.*"])
+        .build();
+    let release_bar2 = PackageBuilder::new("foo")
+        .version("1.0.0")
+        .build_string("release_0")
+        .flags(["release"])
+        .depends(["bar 2.*"])
+        .build();
+    let debug_extra = PackageBuilder::new("foo")
+        .version("1.0.0")
+        .build_string("debug_0")
+        .flags(["debug"])
+        .extra_depends("x", ["bar"])
+        .build();
+    let release_extra = PackageBuilder::new("foo")
+        .version("1.0.0")
+        .build_string("release_1")
+        .build_number(1)
+        .flags(["release"])
+        .extra_depends("x", ["bar"])
+        .build();
+    let mut debug_tracked = debug.clone();
+    debug_tracked.package_record.track_features = vec!["debug".to_string()];
+    run_solver_cases::<T>(&[
+        SolverCase::new("a preference applies to a transitive dependency")
+            .repository(vec![consumer.clone(), release.clone(), debug.clone()])
+            .specs(["consumer"])
+            .flag_preferences([prefer("debug")])
+            .expect_present([&consumer, &debug])
+            .expect_absent([&release]),
+        SolverCase::new("a preference applies to a package requested with extras")
+            .repository(vec![
+                debug_extra.clone(),
+                release_extra.clone(),
+                bar1.clone(),
+            ])
+            .specs(["foo[extras=[x]]"])
+            .flag_preferences([prefer("debug")])
+            .expect_present([&debug_extra, &bar1])
+            .expect_absent([&release_extra]),
+        SolverCase::new("without preferences newer dependencies break the tie")
+            .repository(vec![
+                debug_bar1.clone(),
+                release_bar2.clone(),
+                bar1.clone(),
+                bar2.clone(),
+            ])
+            .specs(["foo"])
+            .expect_present([&release_bar2, &bar2]),
+        SolverCase::new("a preference outranks newer dependencies")
+            .repository(vec![
+                debug_bar1.clone(),
+                release_bar2.clone(),
+                bar1.clone(),
+                bar2.clone(),
+            ])
+            .specs(["foo"])
+            .flag_preferences([prefer("debug")])
+            .expect_present([&debug_bar1, &bar1])
+            .expect_absent([&release_bar2, &bar2]),
+        SolverCase::new("track_features outrank a preferred flag")
+            .repository(vec![debug_tracked.clone(), release.clone()])
+            .specs(["foo"])
+            .flag_preferences([prefer("debug")])
+            .expect_present([&release])
+            .expect_absent([&debug_tracked]),
+    ]);
 }
 
 #[cfg(feature = "libsolv_c")]
