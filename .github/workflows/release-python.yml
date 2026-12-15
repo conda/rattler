@@ -18,6 +18,8 @@ on:
     paths:
       # When we change pyproject.toml, we want to ensure that the maturin builds still work
       - py-rattler/pyproject.toml
+      # Cargo.toml holds the release profile the wheels are built with
+      - py-rattler/Cargo.toml
       # And when we change this workflow itself...
       - .github/workflows/release-python.yml
 

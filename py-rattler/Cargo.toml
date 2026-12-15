@@ -102,3 +102,10 @@ pyo3-build-config = "0.30"
 
 # Prevent package from thinking it's in the workspace
 [workspace]
+
+# Every release uploads about 18 wheels to PyPI, which caps the total size of a
+# project, so release builds optimize for wheel size.
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
