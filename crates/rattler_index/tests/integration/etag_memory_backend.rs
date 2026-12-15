@@ -29,7 +29,7 @@ use std::{
 
 use bytes::Bytes;
 use opendal::{
-    Buffer, Builder, BytesRange, Capability, Error, ErrorKind, Metadata, MetadataBuilder,
+    Buffer, Builder, BytesRange, Capability, Error, ErrorKind, Hints, Metadata, MetadataBuilder,
     OperationContext, Operator, Result, raw::*,
 };
 use rattler_digest::compute_bytes_digest;
@@ -388,23 +388,25 @@ impl Service for ETagMemoryBackend {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            read: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            write: true,
-            write_can_empty: true,
-            write_with_if_match: true,
-            write_with_if_none_match: true,
-            write_with_if_not_exists: true,
-            delete: true,
-            list: true,
-            create_dir: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_with_if_match(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_create_dir(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn stat(&self, _: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

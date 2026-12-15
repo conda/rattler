@@ -5,11 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use aws_credential_types::provider::{ProvideCredentials, SharedCredentialsProvider};
 use opendal::{
-    Configurator, HttpTransporter, Operator,
-    services::{S3, S3Config},
+    Configurator, Executor, HttpTransporter, Operator,
+    reqsign_core::{self, time::Timestamp},
+    services::{S3, S3Config, reqsign_aws_v4},
 };
+use opendal_executor_tokio::TokioExecutor;
 use opendal_http_transport_reqwest::ReqwestTransport;
-use reqsign_core::{ProvideCredentialChain, time::Timestamp};
 
 use crate::{S3AddressingStyle, S3CredentialSource};
 
@@ -31,23 +32,26 @@ impl S3CredentialSource {
         // configuration a second time.
         config.disable_config_load = true;
 
-        config.into_builder().credential_provider_chain(
-            ProvideCredentialChain::new()
-                .push(AwsSdkCredentialProvider(self.credentials_provider.clone())),
-        )
+        config
+            .into_builder()
+            .credential_provider(AwsSdkCredentialProvider(self.credentials_provider.clone()))
     }
 
     /// Create an `opendal` S3 operator for `bucket`, rooted at `root`, see
     /// [`Self::opendal_builder`].
     ///
-    /// `opendal` has no HTTP transport unless one is installed, and installing
-    /// it process-wide would take that choice away from the application, so
-    /// the operator gets its own `reqwest` transport.
+    /// `opendal` has no HTTP transport or executor unless one is installed, and
+    /// installing them process-wide would take that choice away from the
+    /// application, so the operator gets its own `reqwest` transport and Tokio
+    /// executor. The executor runs concurrent multipart uploads and the backoff
+    /// of `opendal`'s retry layer, so the operator must be used from within a
+    /// Tokio runtime.
     pub fn opendal_operator(&self, bucket: &str, root: &str) -> opendal::Result<Operator> {
         let operator = Operator::new(self.opendal_builder(bucket, root))?;
         let context = operator
             .context()
-            .with_http_transport(HttpTransporter::new(ReqwestTransport::default()));
+            .with_http_transport(HttpTransporter::new(ReqwestTransport::default()))
+            .with_executor(Executor::with(TokioExecutor::default()));
         Ok(operator.with_context(context))
     }
 }
@@ -98,7 +102,7 @@ mod tests {
     use std::time::Duration;
 
     use aws_credential_types::Credentials;
-    use reqsign_core::{ProvideCredential, SigningCredential};
+    use opendal::reqsign_core::{ProvideCredential, SigningCredential};
 
     use super::*;
 
