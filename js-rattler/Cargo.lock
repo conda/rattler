@@ -2203,7 +2203,7 @@ dependencies = [
  "toml",
  "tracing",
  "url",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2367,7 +2367,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasmtimer",
  "web-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zstd",
 ]
 
