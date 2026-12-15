@@ -81,9 +81,10 @@ impl From<TransportArg> for Transport {
     }
 }
 
-/// Convert any `anyhow::Error` (used by `rattler_vfs`) into a miette diagnostic.
+/// Convert any `anyhow::Error` (used by `rattler_vfs`) into a miette diagnostic,
+/// keeping its chain of causes in the message.
 fn anyhow_to_miette(e: anyhow::Error) -> miette::Report {
-    miette::miette!("{e}")
+    miette::miette!("{e:?}")
 }
 
 pub async fn mount(opt: Opt) -> Result<()> {
