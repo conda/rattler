@@ -1307,6 +1307,50 @@ async fn large_files_extract_intact() {
     }
 }
 
+/// A connection that drops partway through the response body is a transient
+/// failure, so callers such as the package cache retry the download.
+#[cfg(feature = "reqwest")]
+#[tokio::test]
+async fn interrupted_download_is_retryable() {
+    use reqwest::Client;
+    use reqwest_middleware::ClientWithMiddleware;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 4096];
+        let _ = socket.read(&mut request).await.unwrap();
+        // Promise more bytes than are sent, then close the connection.
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+            .await
+            .unwrap();
+        socket.write_all(&[0u8; 1000]).await.unwrap();
+    });
+    let url = Url::parse(&format!("http://{addr}/package-1.0-0.tar.bz2")).unwrap();
+
+    let dest = fresh_dir("interrupted_download");
+    let result = tokio::time::timeout(
+        TEST_TIMEOUT,
+        rattler_package_streaming::reqwest::tokio::extract(
+            ClientWithMiddleware::from(Client::new()),
+            url,
+            &dest,
+            None,
+            None,
+        ),
+    )
+    .await
+    .expect("hung");
+    let err = result.expect_err("a truncated download extracted without error");
+    assert!(
+        err.should_retry(),
+        "expected a retryable error, got {err:?}"
+    );
+}
+
 /// `reqwest::tokio::extract` retries with buffering when streaming fails on
 /// a package that uses data descriptors.
 #[cfg(feature = "reqwest")]
