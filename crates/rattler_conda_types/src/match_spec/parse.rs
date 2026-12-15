@@ -605,6 +605,18 @@ pub fn parse_flags(input: &str) -> Result<Vec<StringMatcher>, ParseMatchSpecErro
         .collect()
 }
 
+/// Checks that `matcher` is a flag matcher a `[flags=[...]]` match spec
+/// could hold: its text is a valid flag or flag glob and parses back to the
+/// same matcher.
+pub fn validate_flag_matcher(matcher: &StringMatcher) -> Result<(), ParseMatchSpecError> {
+    let text = matcher.to_string();
+    if parse_flag(&text)? == *matcher {
+        Ok(())
+    } else {
+        Err(ParseMatchSpecError::InvalidFlagMatcher(text))
+    }
+}
+
 /// Parses a single variant flag matcher, such as `cuda` or `blas:*`.
 fn parse_flag(flag: &str) -> Result<StringMatcher, ParseMatchSpecError> {
     if !is_valid_matchspec_flag(flag) {
