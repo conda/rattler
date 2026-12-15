@@ -24,7 +24,7 @@ rustls = [
   "rattler_package_streaming/rustls",
   "rattler_networking/rustls",
   "rattler_s3?/rustls",
-  "opendal/reqwest-rustls-tls",
+  "opendal/http-transport-reqwest",
 ]
 s3 = ["opendal/services-s3", "dep:rattler_s3", "rattler_s3/opendal"]
 

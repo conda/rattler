@@ -16,16 +16,15 @@ default = ["rustls"]
 native-tls = ["rustls"]
 rustls = [
   "aws-smithy-http-client/rustls-aws-lc",
-  "opendal?/reqwest-rustls-tls",
+  "opendal?/http-transport-reqwest",
   "opendal-http-transport-reqwest?/rustls",
 ]
 # Build `opendal` S3 operators that sign their requests with credentials of this
 # crate, see `S3CredentialSource::opendal_builder`.
 opendal = [
   "dep:opendal",
+  "dep:opendal-executor-tokio",
   "dep:opendal-http-transport-reqwest",
-  "dep:reqsign-aws-v4",
-  "dep:reqsign-core",
 ]
 
 [dependencies]
@@ -46,10 +45,9 @@ aws-credential-types = { workspace = true }
 
 rattler_networking = { workspace = true, default-features = false, features = ["s3"] }
 
-opendal = { workspace = true, optional = true, features = ["services-s3"] }
+opendal = { workspace = true, optional = true, features = ["services-s3", "reqsign-rustcrypto"] }
+opendal-executor-tokio = { workspace = true, optional = true }
 opendal-http-transport-reqwest = { workspace = true, optional = true }
-reqsign-aws-v4 = { workspace = true, optional = true }
-reqsign-core = { workspace = true, optional = true }
 
 serde = { workspace = true, optional = true }
 

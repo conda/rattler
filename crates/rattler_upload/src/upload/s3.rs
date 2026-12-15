@@ -287,7 +287,10 @@ async fn upload_single_package(
 
 #[cfg(test)]
 mod tests {
-    use opendal::services::Fs;
+    use std::path::Path;
+
+    use opendal::{Executor, Operator, services::Fs};
+    use opendal_executor_tokio::TokioExecutor;
     use url::Url;
 
     use super::{
@@ -296,6 +299,16 @@ mod tests {
     };
     use crate::upload::opt::{ForceOverwrite, S3Data, SkipExisting};
     use crate::upload::package::ExtractedPackage;
+
+    /// Create a filesystem operator with the Tokio executor that the S3
+    /// operators of `rattler_s3` have, which concurrent multipart uploads need.
+    fn fs_operator(root: &Path) -> Operator {
+        let op = Operator::new(Fs::default().root(root.to_str().unwrap())).unwrap();
+        let context = op
+            .context()
+            .with_executor(Executor::with(TokioExecutor::default()));
+        op.with_context(context)
+    }
 
     #[test]
     fn validates_attestation_sidecar_container() {
@@ -308,8 +321,7 @@ mod tests {
     #[tokio::test]
     async fn publishes_immutable_and_mutable_sidecars_with_identical_bytes() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let op =
-            opendal::Operator::new(Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+        let op = fs_operator(temp_dir.path());
         let mutable_key = "noarch/test-1.0-0.conda.sigs";
         let bytes = br#"[{"bundle":1}]"#.to_vec();
         let hash =
@@ -335,8 +347,7 @@ mod tests {
     #[tokio::test]
     async fn test_upload_single_package_skip_existing() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let op =
-            opendal::Operator::new(Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+        let op = fs_operator(temp_dir.path());
         let channel = Url::parse("s3://test-bucket/my-channel").unwrap();
         let bucket = "test-bucket";
         let package_path = crate::upload::test_utils::test_package_path();
@@ -385,8 +396,7 @@ mod tests {
     #[tokio::test]
     async fn test_s3_upload_skip_existing_with_attestation() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let op =
-            opendal::Operator::new(Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+        let op = fs_operator(temp_dir.path());
         let channel = Url::parse("s3://test-bucket/my-channel").unwrap();
         let bucket = "test-bucket";
         let package_path = crate::upload::test_utils::test_package_path();

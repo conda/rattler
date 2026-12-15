@@ -19,7 +19,7 @@ rustls = [
   "rattler_networking/rustls",
   "rattler_package_streaming/rustls",
   "sigstore-sign?/rustls",
-  "opendal?/reqwest-rustls-tls",
+  "opendal?/http-transport-reqwest",
 ]
 native-tls = [
   "reqwest/native-tls",
@@ -48,7 +48,6 @@ futures = { workspace = true }
 indicatif = { workspace = true }
 opendal = { workspace = true, optional = true, default-features = false, features = [
   "services-s3",
-  "executors-tokio",
 ] }
 reqwest-retry = { workspace = true }
 tokio-util = { workspace = true, features = ["codec", "compat"] }
@@ -79,3 +78,4 @@ sha2 = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 opendal = { workspace = true, default-features = false, features = ["services-fs"] }
+opendal-executor-tokio = { workspace = true }
