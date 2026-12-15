@@ -225,18 +225,22 @@ async fn upload_single_package(
     // enables opendal's concurrent multipart upload: data is buffered into
     // `DESIRED_CHUNK_SIZE` parts and up to `PART_CONCURRENCY` parts are uploaded
     // in parallel.
-    let mut writer = match op
+    let mut write = op
         .writer_with(&key)
         .chunk(DESIRED_CHUNK_SIZE)
         .concurrent(PART_CONCURRENCY)
         .content_disposition(&format!("attachment; filename={filename}"))
-        .if_not_exists(!force.is_enabled())
-        .user_metadata([
+        .if_not_exists(!force.is_enabled());
+    // S3 stores the checksums as object metadata. Services that cannot store
+    // user metadata reject a write that carries it, so only attach it when the
+    // service supports it.
+    if op.info().capability().write_with_user_metadata() {
+        write = write.user_metadata([
             (String::from("package-sha256"), hex::encode(sha256hash)),
             (String::from("package-md5"), hex::encode(md5hash)),
-        ])
-        .await
-    {
+        ]);
+    }
+    let mut writer = match write.await {
         Err(e) if e.kind() == ErrorKind::ConditionNotMatch => {
             return handle_condition_mismatch(bucket, channel, &key, skip_existing);
         }
