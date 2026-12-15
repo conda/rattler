@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.30.1] - 2026-12-15
+## [0.30.2] - 2026-12-15
+
+0.30.1 was never fully published to PyPI, so this release ships its changes too.
 
 ### Highlights
+
+**Smaller wheels.** Wheels are now stripped and built with link-time optimization, which makes a full release about a third smaller: most Linux wheels went from 25 to 38 MB down to 17 to 21 MB, in [#3382](https://github.com/conda/rattler/pull/3382).
 
 **Stricter checks on `.conda` archives.** A `.conda` file is a ZIP with one `info-` and one `pkg-` member. Before, a crafted archive could carry extra or duplicate members, so different readers could see different package contents. `install()`, `extract()` and `download_and_extract()` now reject such archives. Packages built by conda-build or rattler-build are not affected. See [GHSA-pfr5-c4rw-gq5h](https://github.com/conda/rattler/security/advisories/GHSA-pfr5-c4rw-gq5h).
 
@@ -17,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `install()` retries a package download when the connection drops mid-transfer, such as on a reset HTTP/2 stream, instead of failing the install, in [#3379](https://github.com/conda/rattler/pull/3379)
 - `Version` treats a trailing `_` after letters as part of those letters, as CEP 33 specifies, so `Version("3.7b_") > Version("3.7b")`, `solve()` picks `tmux 3.7b_` for `tmux >=3.7b,<3.7c`, and `Version("1.0dev_").segments()` returns `[[1], [0, "dev_"]]` instead of `[[1], [0, "dev", "_"]]`, in [#3199](https://github.com/conda/rattler/pull/3199)
 - `MatchSpec` and `NamelessMatchSpec` keep bracket attributes such as `sha256`, `md5` and `license` on a URL spec like `https://example.com/foo-1.0-0.conda[sha256=...]` instead of dropping them, in [#3138](https://github.com/conda/rattler/pull/3138)
 - `Gateway.query()` and `solve()` apply every glob or regex spec that matches a package name instead of only the first, so records that only match a later pattern are returned, in [#3360](https://github.com/conda/rattler/pull/3360)
@@ -31,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - `install()`, `extract()` and `download_and_extract()` reject a `.conda` archive that has more than one `info-` or `pkg-` member, whose `info-` and `pkg-` member names don't match, or that repeats a member name, for [GHSA-pfr5-c4rw-gq5h](https://github.com/conda/rattler/security/advisories/GHSA-pfr5-c4rw-gq5h), in [#3298](https://github.com/conda/rattler/pull/3298)
+
+## [0.30.1] - 2026-12-15
+
+Not published to PyPI. Its changes are included in 0.30.2.
 
 ## [0.30.0] - 2026-12-10
 
