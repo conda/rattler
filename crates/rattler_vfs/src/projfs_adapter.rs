@@ -385,7 +385,7 @@ fn attr_to_basic_info(attr: &FileAttr) -> PRJ_FILE_BASIC_INFO {
 
     let ft = system_time_to_filetime(attr.mtime);
     PRJ_FILE_BASIC_INFO {
-        IsDirectory: attr.kind == FileKind::Directory,
+        IsDirectory: u8::from(attr.kind == FileKind::Directory),
         FileSize: attr.size as i64,
         CreationTime: ft,
         LastAccessTime: ft,
@@ -491,7 +491,7 @@ unsafe extern "system" fn get_dir_enum_cb<T: VfsOps>(
                     .encode_wide()
                     .chain(Some(0))
                     .collect();
-                if PrjFileNameMatch(PCWSTR(name_wide.as_ptr()), search_expression) == false {
+                if PrjFileNameMatch(PCWSTR(name_wide.as_ptr()), search_expression) == 0 {
                     state.index += 1;
                     continue;
                 }
@@ -644,7 +644,7 @@ fn force_hydrate(dir: &Path) {
 /// thread to avoid re-entrancy deadlocks with ProjFS callbacks.
 unsafe extern "system" fn notification_cb<T: VfsOps>(
     data: *const PRJ_CALLBACK_DATA,
-    is_directory: bool,
+    is_directory: u8,
     notification: PRJ_NOTIFICATION,
     _dest_filename: PCWSTR,
     _parameters: *mut PRJ_NOTIFICATION_PARAMETERS,
@@ -662,7 +662,7 @@ unsafe extern "system" fn notification_cb<T: VfsOps>(
             let adapter = get_adapter::<T>(data);
             let rel_path = pcwstr_to_path((*data).FilePathName);
             let full_path = adapter.root.join(&rel_path);
-            if is_directory {
+            if is_directory != 0 {
                 tracing::info!("PRE_RENAME dir: {full_path:?}, spawning hydration thread");
                 let handle = std::thread::spawn(move || {
                     force_hydrate(&full_path);
