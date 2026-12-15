@@ -810,7 +810,7 @@ pub enum SolveStrategy {
 ///
 /// Some solvers may add additional functionality to their specific
 /// implementation that enables caching the repodata to disk in an efficient way
-/// (see [`crate::libsolv_c::RepoData`] for an example).
+/// (see `libsolv_c::RepoData` for an example).
 pub trait SolverRepoData<'a>: FromIterator<&'a RepoDataRecord> {
     /// Places these records in the multichannel called `name`.
     ///
