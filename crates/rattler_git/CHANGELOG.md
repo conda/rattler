@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4](https://github.com/conda/rattler/compare/rattler_git-v0.4.3...rattler_git-v0.4.4) - 2026-12-16
+
+### Other
+
+- updated the following local packages: rattler_prefix_guard, rattler_networking
+
 ## [0.4.3](https://github.com/conda/rattler/compare/rattler_git-v0.4.2...rattler_git-v0.4.3) - 2026-12-14
 
 ### Other

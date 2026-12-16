@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/conda/rattler/compare/rattler_s3-v0.4.12...rattler_s3-v0.5.0) - 2026-12-16
+
+### Added
+
+- [**breaking**] update opendal to 0.60 and reqsign to v4 ([#3373](https://github.com/conda/rattler/pull/3373))
+
 ## [0.4.12](https://github.com/conda/rattler/compare/rattler_s3-v0.4.11...rattler_s3-v0.4.12) - 2026-12-14
 
 ### Other

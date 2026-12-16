@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.2...rattler_repodata_gateway-v0.39.3) - 2026-12-16
+
+### Other
+
+- *(gateway)* reuse the package URL base and filename buffer ([#3364](https://github.com/conda/rattler/pull/3364))
+
 ## [0.39.2](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.1...rattler_repodata_gateway-v0.39.2) - 2026-12-14
 
 ### Fixed

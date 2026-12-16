@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.60.1...rattler_conda_types-v0.60.2) - 2026-12-16
+
+### Added
+
+- *(solve)* add flag preferences to prefer or avoid flagged variants ([#2955](https://github.com/conda/rattler/pull/2955))
+
 ## [0.60.1](https://github.com/conda/rattler/compare/rattler_conda_types-v0.60.0...rattler_conda_types-v0.60.1) - 2026-12-14
 
 ### Fixed

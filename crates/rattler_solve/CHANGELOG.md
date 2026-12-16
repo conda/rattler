@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [16.0.0](https://github.com/conda/rattler/compare/rattler_solve-v15.0.1...rattler_solve-v16.0.0) - 2026-12-16
+
+### Added
+
+- *(solve)* [**breaking**] Report the constraints and exclusions of a failed solve ([#3390](https://github.com/conda/rattler/pull/3390))
+- *(solve)* add flag preferences to prefer or avoid flagged variants ([#2955](https://github.com/conda/rattler/pull/2955))
+
 ## [15.0.1](https://github.com/conda/rattler/compare/rattler_solve-v15.0.0...rattler_solve-v15.0.1) - 2026-12-14
 
 ### Other
