@@ -446,7 +446,9 @@ impl super::SolverImpl for Solver {
             task.channel_priority == ChannelPriority::Strict,
         );
 
-        let transaction = solver.solve(&mut goal).map_err(SolveError::Unsolvable)?;
+        let transaction = solver
+            .solve(&mut goal)
+            .map_err(|messages| SolveError::Unsolvable(messages.into()))?;
 
         let SolverOutput {
             packages: required_records,

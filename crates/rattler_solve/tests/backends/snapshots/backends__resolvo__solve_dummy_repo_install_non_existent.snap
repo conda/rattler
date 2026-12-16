@@ -3,7 +3,15 @@ source: crates/rattler_solve/tests/backends/main.rs
 expression: err
 ---
 Unsolvable(
-    [
-        "No candidates were found for asdfasdf *.\n",
-    ],
+    UnsolvableError {
+        messages: [
+            "No candidates were found for asdfasdf *.\n",
+        ],
+        conflict: Some(
+            SolveConflict {
+                constraints: [],
+                excluded: [],
+            },
+        ),
+    },
 )

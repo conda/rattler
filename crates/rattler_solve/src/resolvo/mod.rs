@@ -29,15 +29,89 @@ use url::Url;
 use version_index::VersionIndex;
 
 use crate::{
-    CancellationToken, ChannelPriority, ExcludeNewer, IntoRepoData, SolveError, SolveStrategy,
-    SolverRepoData, SolverTask, priority_tier::PriorityTier,
-    resolvo::conda_sorting::CompareStrategy,
+    CancellationToken, ChannelPriority, ExcludeNewer, ExcludedPackage, ExclusionReason,
+    IntoRepoData, SolveConflict, SolveError, SolveStrategy, SolverRepoData, SolverTask,
+    UnsolvableError, priority_tier::PriorityTier, resolvo::conda_sorting::CompareStrategy,
 };
 
 mod conda_sorting;
 mod version_index;
 
 type MatchSpecParseCache = HashMap<String, (Vec<VersionSetId>, Option<ConditionId>)>;
+
+/// Collects the root constraints and the excluded packages that take part in
+/// a conflict. `root_constraints[i]` is the version set of `constraints[i]`.
+///
+/// This only runs after a solve failed and only walks the edges of the
+/// conflict, so successful solves pay nothing for it. Exclusion reasons are
+/// interned as strings while the candidates are collected; rather than keeping
+/// a typed copy of every reason on that hot path, the exclude-newer reason is
+/// recomputed here for the few records in the conflict.
+fn summarize_conflict(
+    graph: &resolvo::conflict::ConflictGraph,
+    provider: &CondaDependencyProvider<'_>,
+    constraints: &[MatchSpec],
+    root_constraints: &[VersionSetId],
+    exclude_newer: Option<&ExcludeNewer>,
+) -> SolveConflict {
+    use resolvo::conflict::{ConflictCause, ConflictEdge, ConflictNode};
+
+    let mut conflicting_constraints = HashSet::new();
+    let mut excluded = Vec::new();
+    let mut seen_excluded = HashSet::new();
+    for edge in graph.graph.raw_edges() {
+        match edge.weight {
+            ConflictEdge::Conflict(ConflictCause::Constrains(version_set))
+                if edge.source() == graph.root_node =>
+            {
+                conflicting_constraints.insert(version_set);
+            }
+            ConflictEdge::Conflict(ConflictCause::Excluded) => {
+                let (ConflictNode::Solvable(solvable), ConflictNode::Excluded(reason)) =
+                    (graph.graph[edge.source()], graph.graph[edge.target()])
+                else {
+                    continue;
+                };
+                let SolverPackageRecord::Record(record) =
+                    &provider.pool.resolve_solvable(solvable).record
+                else {
+                    continue;
+                };
+                // The same record can be interned more than once, e.g. when it
+                // is also locked.
+                if !seen_excluded.insert((&record.url, reason)) {
+                    continue;
+                }
+                let text = provider.pool.resolve_string(reason);
+                let reason = exclude_newer
+                    .and_then(|config| config.exclusion_reason(record))
+                    .filter(|timestamp_reason| timestamp_reason.to_string() == text)
+                    .map_or_else(
+                        || ExclusionReason::Other(text.to_owned()),
+                        ExclusionReason::ExcludeNewer,
+                    );
+                let package = &record.package_record;
+                excluded.push(ExcludedPackage {
+                    name: package.name.clone(),
+                    version: package.version.clone(),
+                    build: package.build.clone(),
+                    reason,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    SolveConflict {
+        constraints: constraints
+            .iter()
+            .zip(root_constraints)
+            .filter(|(_, version_set)| conflicting_constraints.contains(*version_set))
+            .map(|(spec, _)| spec.clone())
+            .collect(),
+        excluded,
+    }
+}
 
 /// A dependency override rule.
 #[derive(Clone)]
@@ -1347,7 +1421,7 @@ impl super::SolverImpl for Solver {
             .chain(root_requirements)
             .collect();
 
-        let root_constraints = task
+        let root_constraints: Vec<VersionSetId> = task
             .constraints
             .iter()
             .map(|spec| {
@@ -1363,14 +1437,24 @@ impl super::SolverImpl for Solver {
 
         let problem = Problem::new()
             .requirements(all_requirements.clone())
-            .constraints(root_constraints);
+            .constraints(root_constraints.clone());
 
         // Construct a solver and solve the problems in the queue
         let mut solver = LibSolvRsSolver::new(provider);
         let solvables = solver.solve(problem).map_err(|unsolvable_or_cancelled| {
             match unsolvable_or_cancelled {
-                UnsolvableOrCancelled::Unsolvable(problem) => {
-                    SolveError::Unsolvable(vec![problem.display_user_friendly(&solver).to_string()])
+                UnsolvableOrCancelled::Unsolvable(conflict) => {
+                    let summary = summarize_conflict(
+                        &conflict.graph(&solver),
+                        solver.provider(),
+                        &task.constraints,
+                        &root_constraints,
+                        task.exclude_newer.as_ref(),
+                    );
+                    SolveError::Unsolvable(UnsolvableError {
+                        messages: vec![conflict.display_user_friendly(&solver).to_string()],
+                        conflict: Some(Box::new(summary)),
+                    })
                 }
                 // We are not doing this as of yet
                 // put a generic message in here for now
