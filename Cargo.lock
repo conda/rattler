@@ -955,9 +955,9 @@ dependencies = [
 
 [[package]]
 name = "backon"
-version = "1.7.0"
+version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa51bf3329e243b4ceebb25fddaa797b3e2d225c733b215548ffd1fa99294d5d"
+checksum = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b"
 dependencies = [
  "fastrand",
 ]
@@ -5272,7 +5272,7 @@ dependencies = [
 
 [[package]]
 name = "rattler"
-version = "0.55.14"
+version = "0.55.15"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -5337,7 +5337,7 @@ dependencies = [
 
 [[package]]
 name = "rattler-bin"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -5406,7 +5406,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_boot_id"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "serde",
@@ -5416,7 +5416,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_cache"
-version = "0.12.9"
+version = "0.12.10"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_lock"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "hex",
  "insta",
@@ -5483,7 +5483,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_types"
-version = "0.60.1"
+version = "0.60.2"
 dependencies = [
  "ahash",
  "assert_matches",
@@ -5553,7 +5553,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_config"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "dirs",
  "fs-err",
@@ -5603,7 +5603,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_environment_digest"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "hex",
  "rattler_conda_types",
@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_git"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "astral-reqwest-middleware",
  "dashmap",
@@ -5636,7 +5636,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.15"
+version = "0.35.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5689,7 +5689,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_lock"
-version = "0.35.1"
+version = "0.35.2"
 dependencies = [
  "ahash",
  "file_url",
@@ -5731,7 +5731,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_menuinst"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "configparser",
  "dirs",
@@ -5761,7 +5761,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_networking"
-version = "0.34.14"
+version = "0.34.15"
 dependencies = [
  "ambient-id",
  "apple-native-keyring-store",
@@ -5811,7 +5811,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_package_streaming"
-version = "0.30.0"
+version = "0.30.1"
 dependencies = [
  "assert_matches",
  "astral-reqwest-middleware",
@@ -5860,7 +5860,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_prefix_guard"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fs-err",
  "libc",
@@ -5891,7 +5891,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_repodata_gateway"
-version = "0.39.2"
+version = "0.39.3"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5968,7 +5968,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_s3"
-version = "0.4.12"
+version = "0.5.0"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -5997,7 +5997,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_shell"
-version = "0.29.15"
+version = "0.29.16"
 dependencies = [
  "anyhow",
  "enum_dispatch",
@@ -6020,7 +6020,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_sigstore"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "astral-reqwest-middleware",
  "axum",
@@ -6046,7 +6046,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_solve"
-version = "15.0.1"
+version = "16.0.0"
 dependencies = [
  "criterion",
  "futures",
@@ -6076,7 +6076,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_upload"
-version = "0.17.4"
+version = "0.18.0"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-reqwest-retry",
@@ -6113,7 +6113,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_vfs"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -6144,7 +6144,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_package_detectors"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6178,7 +6178,7 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_packages"
-version = "8.1.12"
+version = "8.1.13"
 dependencies = [
  "archspec",
  "libloading 0.9.1",
@@ -8318,9 +8318,9 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "trybuild"
-version = "1.0.127"
+version = "1.0.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cffd62fb9c4de6cf29d1245b175a02a0e758731e63dec0eaaf25c5ad78fe259"
+checksum = "0bd7cc68bc02c186badf1590aeb00882eb8349d397f952517ffb4d2273d38db1"
 dependencies = [
  "dissimilar",
  "glob",

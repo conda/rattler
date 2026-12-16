@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.16](https://github.com/conda/rattler/compare/rattler_shell-v0.29.15...rattler_shell-v0.29.16) - 2026-12-16
+
+### Fixed
+
+- *(shell)* correct syntax in `restore_env_var` for Xonsh and NuShell  ([#3182](https://github.com/conda/rattler/pull/3182))
+
 ## [0.29.15](https://github.com/conda/rattler/compare/rattler_shell-v0.29.14...rattler_shell-v0.29.15) - 2026-12-14
 
 ### Fixed

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.30.0...rattler_package_streaming-v0.30.1) - 2026-12-16
+
+### Fixed
+
+- retry interrupted package downloads and stop stalling cold-cache mounts ([#3379](https://github.com/conda/rattler/pull/3379))
+
 ## [0.30.0](https://github.com/conda/rattler/compare/rattler_package_streaming-v0.29.2...rattler_package_streaming-v0.30.0) - 2026-12-14
 
 ### Fixed

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.9...rattler_vfs-v0.2.10) - 2026-12-16
+
+### Other
+
+- *(ci)* Update Rust crate windows to 0.101 ([#3370](https://github.com/conda/rattler/pull/3370))
+
 ## [0.2.9](https://github.com/conda/rattler/compare/rattler_vfs-v0.2.8...rattler_vfs-v0.2.9) - 2026-12-14
 
 ### Other
