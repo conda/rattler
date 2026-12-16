@@ -90,15 +90,13 @@ impl fmt::Display for SolveError {
     }
 }
 
-/// Why a solve failed: the backend's explanation, and for backends that
-/// provide one, a structured summary of the conflict.
+/// Why the solver couldn't satisfy the request.
 #[derive(Debug, Clone)]
 pub struct UnsolvableError {
-    /// Human readable explanations of the conflict.
+    /// The backend's diagnostic messages.
     pub messages: Vec<String>,
 
-    /// What the conflict involves, so callers can react to it without
-    /// parsing [`Self::messages`]. Only the `resolvo` backend provides it.
+    /// Structured conflict details. Only the `resolvo` backend provides these.
     pub conflict: Option<Box<SolveConflict>>,
 }
 
@@ -111,38 +109,34 @@ impl From<Vec<String>> for UnsolvableError {
     }
 }
 
-/// The parts of a [`SolverTask`] and of the available packages that take part
-/// in a conflict.
+/// Root constraints and excluded packages involved in one conflict.
 ///
-/// This describes one conflict, not every obstacle to a solution. For example,
-/// a package excluded by a cutoff may also be blocked by channel priority.
-/// Removing a reported constraint or exclusion does not guarantee a solution.
+/// Resolving this conflict may reveal another. For example, strict channel
+/// priority can still block a package after you lift the cutoff.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SolveConflict {
-    /// Original entries of [`SolverTask::constraints`] involved in the
-    /// conflict, in task order. Resolvo ignores channels on root constraints,
-    /// so entries differing only in channel map to the same rule and are
-    /// reported together.
+    /// Conflicting entries from [`SolverTask::constraints`], in input order.
+    /// Resolvo ignores channels on root constraints, so entries that differ
+    /// only by channel all match the same rule.
     pub constraints: Vec<MatchSpec>,
 
-    /// The packages the conflict involves that were excluded from the solve,
-    /// with the reason.
+    /// Excluded candidates in this conflict.
     pub excluded: Vec<ExcludedPackage>,
 }
 
-/// A package that was excluded from a solve and takes part in its conflict.
+/// An excluded package artifact and the reason for its exclusion.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExcludedPackage {
-    /// The artifact URL, as used by [`SolverTask::excluded_candidates`].
-    /// May contain credentials.
+    /// Artifact URL for lookups in [`SolverTask::excluded_candidates`].
+    /// Omitted from debug output because it may contain credentials.
     pub url: Url,
-    /// The name of the package.
+    /// Package name.
     pub name: PackageName,
-    /// The version of the package.
+    /// Package version.
     pub version: rattler_conda_types::VersionWithSource,
-    /// The build string of the package.
+    /// Conda build string.
     pub build: rattler_conda_types::package::BuildString,
-    /// Why the package was excluded.
+    /// The exclusion the solver reported for this artifact.
     pub reason: ExclusionReason,
 }
 
@@ -157,14 +151,14 @@ impl fmt::Debug for ExcludedPackage {
     }
 }
 
-/// Why a package was excluded from a solve.
+/// Why the solver excluded a candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExclusionReason {
     /// Excluded by [`SolverTask::exclude_newer`].
     ExcludeNewer(TimestampExclusionReason),
-    /// Any other reason, such as [`SolverTask::excluded_candidates`] or strict
-    /// channel priority, as the solver describes it.
+    /// Backend message for other exclusions, such as strict channel priority
+    /// or a caller-supplied reason in [`SolverTask::excluded_candidates`].
     Other(String),
 }
 

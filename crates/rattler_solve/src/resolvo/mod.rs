@@ -50,14 +50,7 @@ fn root_constraint_id(provider: &CondaDependencyProvider<'_>, spec: &MatchSpec) 
     provider.pool.intern_version_set(name_id, spec.into())
 }
 
-/// Collects the root constraints and the excluded packages that take part in
-/// a conflict.
-///
-/// This only runs after a solve failed and only walks the edges of the
-/// conflict, so successful solves pay nothing for it. Exclusion reasons are
-/// interned as strings while the candidates are collected; rather than keeping
-/// a typed copy of every reason on that hot path, the exclude-newer reason is
-/// recomputed here for the few records in the conflict.
+/// Map Resolvo's conflict graph back to the original task constraints and records.
 fn summarize_conflict(
     graph: &resolvo::conflict::ConflictGraph,
     provider: &CondaDependencyProvider<'_>,
@@ -88,14 +81,13 @@ fn summarize_conflict(
                 else {
                     continue;
                 };
-                // The same record can be interned more than once, e.g. when it
-                // is also locked.
+                // A locked record can also appear in repodata.
                 if !seen_excluded.insert((&record.url, reason)) {
                     continue;
                 }
                 let text = provider.pool.resolve_string(reason);
-                // Caller exclusions take precedence, even if the caller used
-                // the same message as the timestamp policy.
+                // Recompute timestamp reasons only for records in the conflict.
+                // Caller exclusions take precedence even when the messages match.
                 let reason = exclude_newer
                     .filter(|_| !excluded_candidates.contains_key(&record.url))
                     .and_then(|config| config.exclusion_reason(record))
@@ -117,6 +109,7 @@ fn summarize_conflict(
         }
     }
 
+    // Look up the IDs again on failure instead of cloning them for every solve.
     SolveConflict {
         constraints: constraints
             .iter()

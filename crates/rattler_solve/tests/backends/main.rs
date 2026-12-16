@@ -1526,9 +1526,6 @@ mod resolvo {
         insta::assert_snapshot!(result.unwrap_err());
     }
 
-    /// A failed solve reports which constraints cannot be fulfilled and which
-    /// packages were excluded by `exclude_newer`, so callers do not have to
-    /// parse the message.
     #[test]
     fn test_unsolvable_conflict_summary() {
         use rattler_solve::{ExclusionReason, TimestampExclusionReason};
@@ -1544,7 +1541,7 @@ mod resolvo {
                 .expect("resolvo summarizes the conflict")
         };
 
-        // Only the constraint that takes part in the conflict is reported.
+        // The cutoff rules out foo >=4. The bors constraint is unrelated.
         let cutoff = "2021-12-12T12:12:12Z".parse::<Timestamp>().unwrap();
         let summary = conflict(SimpleSolveTask {
             specs: &["foo"],
@@ -1560,7 +1557,7 @@ mod resolvo {
                 .collect::<Vec<_>>(),
             ["foo >=4"]
         );
-        // Every release of foo after the cutoff, 4.0.2 and the builds of 3.0.2.
+        // The conflict can also include excluded builds of foo 3.0.2.
         let excluded = summary
             .excluded
             .iter()
@@ -1594,8 +1591,7 @@ mod resolvo {
             excluded.iter().map(|(package, _)| package).collect();
         assert_eq!(unique.len(), excluded.len(), "{excluded:?}");
 
-        // A conflict with another requirement names the constraint, and no
-        // package was excluded.
+        // xbar requires xfoo >=2, which conflicts with the root constraint.
         let summary = conflict(SimpleSolveTask {
             specs: &["xbar"],
             constraints: vec!["xfoo==1"],
