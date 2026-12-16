@@ -395,13 +395,25 @@ pub async fn fetch_repo_data(
             if response.status() == StatusCode::NOT_MODIFIED {
                 tracing::debug!("repodata was unmodified");
 
-                // Update the cache on disk with any new findings.
+                // Update the cache on disk with any new findings. Headers sent
+                // with the `304` replace the stored ones, others are kept.
+                let cache_state = cache_state.expect("we must have had a cache, otherwise we wouldn't know the previous state of the cache");
+                let refreshed_headers = CacheHeaders::from(&response);
                 let cache_state = RepoDataState {
                     url: repo_data_url,
+                    cache_headers: CacheHeaders {
+                        etag: refreshed_headers.etag.or(cache_state.cache_headers.etag),
+                        last_modified: refreshed_headers
+                            .last_modified
+                            .or(cache_state.cache_headers.last_modified),
+                        cache_control: refreshed_headers
+                            .cache_control
+                            .or(cache_state.cache_headers.cache_control),
+                    },
                     cache_last_validated: Some(SystemTime::now()),
                     has_zst: variant_availability.has_zst,
                     has_bz2: variant_availability.has_bz2,
-                    ..cache_state.expect("we must have had a cache, otherwise we wouldn't know the previous state of the cache")
+                    ..cache_state
                 };
 
                 let cache_state = tokio::task::spawn_blocking(move || {
@@ -971,7 +983,7 @@ mod test {
             Arc,
             atomic::{AtomicUsize, Ordering},
         },
-        time::Duration,
+        time::{Duration, SystemTime},
     };
 
     use assert_matches::assert_matches;
@@ -1267,47 +1279,98 @@ mod test {
         std::fs::write(subdir_path.path().join("repodata.json"), FAKE_REPO_DATA).unwrap();
         let server = SimpleChannelServer::new(subdir_path.path()).await;
         let cache_dir = TempDir::new().unwrap();
+        let fetch = |cache_freshness| {
+            fetch_repo_data(
+                server.url(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+        };
+        let ttl = CacheFreshness::Override(Duration::from_secs(3600));
 
-        fetch_repo_data(
-            server.url(),
-            LazyClient::default(),
-            cache_dir.path().to_owned(),
-            FetchRepoDataOptions::default(),
-            None,
-        )
-        .await
+        let downloaded = fetch(CacheFreshness::default()).await.unwrap();
+        let state_path = cache_dir.path().join(format!(
+            "{}.info.json",
+            downloaded
+                .repo_data_json_path
+                .file_stem()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        ));
+        drop(downloaded);
+
+        // Make the cache older than the TTL.
+        let backdated = SystemTime::now() - Duration::from_secs(2 * 3600);
+        RepoDataState {
+            cache_last_validated: Some(backdated),
+            ..RepoDataState::from_path(&state_path).unwrap()
+        }
+        .to_path(&state_path)
         .unwrap();
-        // Outlive the TTL below, so only a refresh by the `304` keeps the cache
-        // fresh afterwards.
-        tokio::time::sleep(Duration::from_millis(1100)).await;
-        let revalidated = fetch_repo_data(
-            server.url(),
-            LazyClient::default(),
-            cache_dir.path().to_owned(),
-            FetchRepoDataOptions {
-                cache_freshness: CacheFreshness::AlwaysRevalidate,
-                ..FetchRepoDataOptions::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
+
+        let revalidated = fetch(ttl).await.unwrap();
         assert_matches!(revalidated.cache_result, CacheResult::CacheHitAfterFetch);
         drop(revalidated);
+        let refreshed = RepoDataState::from_path(&state_path)
+            .unwrap()
+            .cache_last_validated
+            .unwrap();
+        assert!(refreshed > backdated + Duration::from_secs(3600));
 
-        let cached = fetch_repo_data(
-            server.url(),
-            LazyClient::default(),
-            cache_dir.path().to_owned(),
-            FetchRepoDataOptions {
-                cache_freshness: CacheFreshness::Override(Duration::from_secs(1)),
-                ..FetchRepoDataOptions::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
+        let cached = fetch(ttl).await.unwrap();
         assert_matches!(cached.cache_result, CacheResult::CacheHit);
+    }
+
+    /// Headers sent with a `304` replace the stored ones; others are kept.
+    #[tokio::test]
+    async fn not_modified_updates_cache_headers() {
+        let app = Router::new().route(
+            "/repodata.json",
+            get(|headers: axum::http::HeaderMap| async move {
+                if headers.contains_key("if-none-match") {
+                    Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .header("Cache-Control", "max-age=600")
+                        .body(Body::empty())
+                        .unwrap()
+                } else {
+                    Response::builder()
+                        .header("Cache-Control", "max-age=60")
+                        .header("ETag", "\"v1\"")
+                        .body(Body::from(FAKE_REPO_DATA))
+                        .unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let cache_dir = TempDir::new().unwrap();
+        let fetch = |cache_freshness| {
+            fetch_repo_data(
+                url.clone(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+        };
+
+        fetch(CacheFreshness::default()).await.unwrap();
+        let revalidated = fetch(CacheFreshness::AlwaysRevalidate).await.unwrap();
+        assert_matches!(revalidated.cache_result, CacheResult::CacheHitAfterFetch);
+        let headers = &revalidated.cache_state.cache_headers;
+        assert_eq!(headers.cache_control.as_deref(), Some("max-age=600"));
+        assert_eq!(headers.etag.as_deref(), Some("\"v1\""));
     }
 
     #[tracing_test::traced_test]

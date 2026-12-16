@@ -1,5 +1,8 @@
 mod index;
 
+#[cfg(test)]
+pub(crate) use index::backdate_cached_index;
+
 use std::{
     io::Write,
     path::{Path, PathBuf},

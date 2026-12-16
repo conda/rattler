@@ -579,6 +579,35 @@ async fn read_cached_index<R: AsyncRead + Unpin>(
     Ok(cache_header)
 }
 
+/// Replaces the caching policy of a cached shard index with one for `response`
+/// as if it had been received `age` ago, keeping the cached index itself.
+#[cfg(test)]
+pub(crate) async fn backdate_cached_index(
+    cache_path: &Path,
+    shards_url: &Url,
+    response: &http::Response<()>,
+    age: std::time::Duration,
+) {
+    let policy = CachePolicy::new_options(
+        &SimpleRequest::get(shards_url),
+        response,
+        SystemTime::now() - age,
+        http_cache_semantics::CacheOptions::default(),
+    );
+    let file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(cache_path)
+        .await
+        .unwrap();
+    let mut reader = BufReader::new(file);
+    read_cached_index(&mut reader).await.unwrap();
+    let (_, bytes) = read_shard_index_with_bytes(&mut reader).await.unwrap();
+    write_shard_index_cache(&mut reader.into_inner(), policy, bytes)
+        .await
+        .unwrap();
+}
+
 /// A helper struct to make it easier to construct something that implements
 /// [`RequestLike`].
 pub struct SimpleRequest {

@@ -598,8 +598,9 @@ mod tests {
     async fn shard_index_freshness_override_ignores_max_age() {
         let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
         let cache_dir = tempfile::tempdir().unwrap();
-        let ttl = CacheFreshness::Override(Duration::from_secs(1));
+        let ttl = CacheFreshness::Override(Duration::from_secs(3600));
 
+        // Fresh by the override although the server sends `max-age=0`.
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
             .unwrap();
@@ -608,7 +609,25 @@ mod tests {
             .unwrap();
         assert_eq!(server.index_request_count(), 1);
 
-        tokio::time::sleep(Duration::from_millis(1100)).await;
+        // Older than the override: revalidated, and the `304` refreshes it.
+        let shards_url = server
+            .url()
+            .join("linux-64/")
+            .unwrap()
+            .join(REPODATA_SHARDS_FILENAME)
+            .unwrap();
+        let response = http::Response::builder()
+            .header("Cache-Control", "max-age=0")
+            .header("ETag", "\"test-index\"")
+            .body(())
+            .unwrap();
+        super::tokio::backdate_cached_index(
+            &server.index_cache_path(cache_dir.path()),
+            &shards_url,
+            &response,
+            Duration::from_secs(2 * 3600),
+        )
+        .await;
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
             .unwrap();
