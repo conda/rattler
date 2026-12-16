@@ -30,8 +30,9 @@ use url::Url;
 use version_index::VersionIndex;
 
 use crate::{
-    CancellationToken, ChannelPriority, ExcludeNewer, FlagPreference, IntoRepoData, SolveError,
-    SolveStrategy, SolverRepoData, SolverTask, priority_tier::PriorityTier,
+    CancellationToken, ChannelPriority, ExcludeNewer, ExcludedPackage, ExclusionReason,
+    FlagPreference, IntoRepoData, SolveConflict, SolveError, SolveStrategy, SolverRepoData,
+    SolverTask, UnsolvableError, priority_tier::PriorityTier,
     resolvo::conda_sorting::CompareStrategy,
 };
 
@@ -39,6 +40,85 @@ mod conda_sorting;
 mod version_index;
 
 type MatchSpecParseCache = HashMap<String, (Vec<VersionSetId>, Option<ConditionId>)>;
+
+fn root_constraint_id(provider: &CondaDependencyProvider<'_>, spec: &MatchSpec) -> VersionSetId {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless() else {
+        unimplemented!("only exact package names are supported");
+    };
+    spec.channel = None;
+    let name_id = provider.pool.intern_package_name(NameType::from(&name));
+    provider.pool.intern_version_set(name_id, spec.into())
+}
+
+/// Map Resolvo's conflict graph back to the original task constraints and records.
+fn summarize_conflict(
+    graph: &resolvo::conflict::ConflictGraph,
+    provider: &CondaDependencyProvider<'_>,
+    constraints: &[MatchSpec],
+    excluded_candidates: &HashMap<Url, Arc<str>>,
+    exclude_newer: Option<&ExcludeNewer>,
+) -> SolveConflict {
+    use resolvo::conflict::{ConflictCause, ConflictEdge, ConflictNode};
+
+    let mut conflicting_constraints = HashSet::new();
+    let mut excluded = Vec::new();
+    let mut seen_excluded = HashSet::new();
+    for edge in graph.graph.raw_edges() {
+        match edge.weight {
+            ConflictEdge::Conflict(ConflictCause::Constrains(version_set))
+                if edge.source() == graph.root_node =>
+            {
+                conflicting_constraints.insert(version_set);
+            }
+            ConflictEdge::Conflict(ConflictCause::Excluded) => {
+                let (ConflictNode::Solvable(solvable), ConflictNode::Excluded(reason)) =
+                    (graph.graph[edge.source()], graph.graph[edge.target()])
+                else {
+                    continue;
+                };
+                let SolverPackageRecord::Record(record) =
+                    &provider.pool.resolve_solvable(solvable).record
+                else {
+                    continue;
+                };
+                // A locked record can also appear in repodata.
+                if !seen_excluded.insert((&record.url, reason)) {
+                    continue;
+                }
+                let text = provider.pool.resolve_string(reason);
+                // Recompute timestamp reasons only for records in the conflict.
+                // Caller exclusions take precedence even when the messages match.
+                let reason = exclude_newer
+                    .filter(|_| !excluded_candidates.contains_key(&record.url))
+                    .and_then(|config| config.exclusion_reason(record))
+                    .filter(|timestamp_reason| timestamp_reason.to_string() == text)
+                    .map_or_else(
+                        || ExclusionReason::Other(text.to_owned()),
+                        ExclusionReason::ExcludeNewer,
+                    );
+                let package = &record.package_record;
+                excluded.push(ExcludedPackage {
+                    url: record.url.clone(),
+                    name: package.name.clone(),
+                    version: package.version.clone(),
+                    build: package.build.clone(),
+                    reason,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    // Look up the IDs again on failure instead of cloning them for every solve.
+    SolveConflict {
+        constraints: constraints
+            .iter()
+            .filter(|spec| conflicting_constraints.contains(&root_constraint_id(provider, spec)))
+            .cloned()
+            .collect(),
+        excluded,
+    }
+}
 
 /// A dependency override rule.
 #[derive(Clone)]
@@ -1393,30 +1473,32 @@ impl super::SolverImpl for Solver {
             .chain(root_requirements)
             .collect();
 
-        let root_constraints = task
+        let root_constraints: Vec<VersionSetId> = task
             .constraints
             .iter()
-            .map(|spec| {
-                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
-                else {
-                    unimplemented!("only exact package names are supported");
-                };
-                spec.channel = None;
-                let name_id = provider.pool.intern_package_name(NameType::from(&name));
-                provider.pool.intern_version_set(name_id, spec.into())
-            })
+            .map(|spec| root_constraint_id(&provider, spec))
             .collect();
 
         let problem = Problem::new()
-            .requirements(all_requirements.clone())
+            .requirements(all_requirements)
             .constraints(root_constraints);
 
         // Construct a solver and solve the problems in the queue
         let mut solver = LibSolvRsSolver::new(provider);
         let solvables = solver.solve(problem).map_err(|unsolvable_or_cancelled| {
             match unsolvable_or_cancelled {
-                UnsolvableOrCancelled::Unsolvable(problem) => {
-                    SolveError::Unsolvable(vec![problem.display_user_friendly(&solver).to_string()])
+                UnsolvableOrCancelled::Unsolvable(conflict) => {
+                    let summary = summarize_conflict(
+                        &conflict.graph(&solver),
+                        solver.provider(),
+                        &task.constraints,
+                        &task.excluded_candidates,
+                        task.exclude_newer.as_ref(),
+                    );
+                    SolveError::Unsolvable(UnsolvableError {
+                        messages: vec![conflict.display_user_friendly(&solver).to_string()],
+                        conflict: Some(Box::new(summary)),
+                    })
                 }
                 // We are not doing this as of yet
                 // put a generic message in here for now

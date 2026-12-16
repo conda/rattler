@@ -3,7 +3,10 @@ source: crates/rattler_solve/tests/backends/main.rs
 expression: err
 ---
 Unsolvable(
-    [
-        "nothing provides requested asdfasdf",
-    ],
+    UnsolvableError {
+        messages: [
+            "nothing provides requested asdfasdf",
+        ],
+        conflict: None,
+    },
 )
