@@ -178,16 +178,7 @@ pub async fn fetch_index(
         } else {
             let now = SystemTime::now();
             let override_is_fresh = match cache_freshness {
-                CacheFreshness::Override(max_age) => {
-                    let age = match cache_header.last_validated {
-                        Some(last_validated) => {
-                            now.duration_since(last_validated).unwrap_or_default()
-                        }
-                        // Written by an older version.
-                        None => cache_header.policy.age(now),
-                    };
-                    age < max_age
-                }
+                CacheFreshness::Override(max_age) => cache_header.policy.age(now) < max_age,
                 CacheFreshness::AlwaysRevalidate | CacheFreshness::HttpCacheControl => false,
             };
             let mut revalidation_request = SimpleRequest::get(&canonical_shards_url);
@@ -500,7 +491,6 @@ pub async fn write_shard_index_cache(
         CacheHeader {
             policy,
             not_found: false,
-            last_validated: Some(SystemTime::now()),
         },
         Some(decoded_bytes.as_ref()),
     )
@@ -514,7 +504,6 @@ async fn write_not_found_cache(cache_file: &mut File, policy: CachePolicy) -> st
         CacheHeader {
             policy,
             not_found: true,
-            last_validated: Some(SystemTime::now()),
         },
         None,
     )
@@ -560,11 +549,6 @@ struct CacheHeader {
     /// Found or 501 Not Implemented) by the remote.
     #[serde(default)]
     pub not_found: bool,
-    /// When the server last confirmed this entry (downloaded, `304` or
-    /// unavailable), by the local clock. An overridden freshness lifetime is
-    /// measured from it, so an `Age` header from a CDN does not shorten it.
-    #[serde(default)]
-    pub last_validated: Option<SystemTime>,
 }
 
 /// Try reading the cache file from disk.
