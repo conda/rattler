@@ -26,8 +26,16 @@ mod who_needs_query;
 
 use std::{collections::HashSet, sync::Arc};
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use wasmtimer::std::Instant;
+
 use crate::reporter::report_unsupported_repodata_revisions;
-use crate::{Reporter, gateway::subdir_builder::SubdirBuilder, who_needs::WhoNeedsTarget};
+use crate::{
+    Reporter, fetch::CacheFreshness, gateway::subdir_builder::SubdirBuilder,
+    who_needs::WhoNeedsTarget,
+};
 pub use barrier_cell::BarrierCell;
 pub use builder::{GatewayBuilder, MaxConcurrency};
 pub use channel_config::{ChannelConfig, SourceConfig};
@@ -35,7 +43,7 @@ pub use channel_expander::{ChannelRelationsMode, ChannelRelationsWarning};
 use channel_notices::CachedChannelNotices;
 pub use channel_notices::ChannelNoticeResult;
 pub use channel_relations::DEFAULT_CHANNEL_RELATIONS_MAX_DEPTH;
-use coalesced_map::{CoalescedGetError, CoalescedMap};
+use coalesced_map::{CoalescedGetError, CoalescedMap, PendingOrFetched};
 pub use error::{GatewayError, ShardHashMismatchError};
 #[cfg(feature = "indicatif")]
 pub use indicatif::{IndicatifReporter, IndicatifReporterBuilder};
@@ -446,10 +454,29 @@ impl Gateway {
     }
 }
 
+/// A subdirectory held in memory, with when it was loaded.
+#[derive(Clone)]
+struct CachedSubdir {
+    state: Arc<SubdirState>,
+    loaded_at: Instant,
+}
+
+impl CachedSubdir {
+    /// Whether the subdirectory may still be used under `freshness`. By default
+    /// it is kept for the lifetime of the gateway.
+    fn is_fresh(&self, freshness: CacheFreshness) -> bool {
+        match freshness {
+            CacheFreshness::HttpCacheControl => true,
+            CacheFreshness::AlwaysRevalidate => false,
+            CacheFreshness::Override(max_age) => self.loaded_at.elapsed() < max_age,
+        }
+    }
+}
+
 struct GatewayInner {
     /// Subdirectories keyed by channel, platform and whether sharding is enabled.
     /// Full repodata scans must not reuse a sharded subdir from an ordinary query.
-    subdirs: CoalescedMap<(Channel, Subdir, bool), Arc<SubdirState>>,
+    subdirs: CoalescedMap<(Channel, Subdir, bool), CachedSubdir>,
 
     /// The client to use to fetch repodata.
     client: LazyClient,
@@ -513,6 +540,21 @@ impl GatewayInner {
             && url.scheme() != "file"
             && self.channel_config.get(&channel.base_url).sharded_enabled;
         let key = (channel.clone(), platform, sharded_enabled);
+
+        // Drop a subdirectory held in memory once the configured freshness
+        // says it should be checked again, so it is loaded through the cache
+        // (and revalidated) below. Only that entry is removed, not one that
+        // replaced it in the meantime.
+        let freshness = self.channel_config.get(&channel.base_url).cache_freshness;
+        if let Some(cached) = self.subdirs.get(&key)
+            && !cached.is_fresh(freshness)
+        {
+            self.subdirs.retain(|k, v| {
+                k != &key
+                    || !matches!(v, PendingOrFetched::Fetched(v) if v.loaded_at == cached.loaded_at)
+            });
+        }
+
         let channel_for_create = channel.clone();
         let reporter_for_create = reporter.clone();
 
@@ -528,7 +570,10 @@ impl GatewayInner {
                 )
                 .build()
                 .await?;
-                Ok(Arc::new(subdir))
+                Ok(CachedSubdir {
+                    state: Arc::new(subdir),
+                    loaded_at: Instant::now(),
+                })
             })
             .await
             .map_err(|e| match e {
@@ -537,7 +582,8 @@ impl GatewayInner {
                     "a coalesced request failed".to_string(),
                     std::io::ErrorKind::Other.into(),
                 ),
-            })?;
+            })?
+            .state;
 
         report_unsupported_repodata_revisions(
             reporter.as_deref(),
@@ -911,6 +957,94 @@ mod test {
             gateway.channel_notices([&channel]).await[0].notice.id,
             "new"
         );
+    }
+
+    /// The freshness setting also decides when a subdirectory held in memory is
+    /// checked again: by default never, with `AlwaysRevalidate` on every query
+    /// (with a conditional request), and with `Override` once it is older.
+    #[tokio::test]
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn test_cache_freshness_expires_subdirs_in_memory() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::fetch::CacheFreshness;
+
+        for (freshness, expected) in [
+            (CacheFreshness::HttpCacheControl, (1, 0)),
+            (CacheFreshness::AlwaysRevalidate, (2, 1)),
+            (
+                CacheFreshness::Override(std::time::Duration::from_secs(3600)),
+                (1, 0),
+            ),
+            (CacheFreshness::Override(std::time::Duration::ZERO), (2, 1)),
+        ] {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let revalidations = Arc::new(AtomicUsize::new(0));
+            let app = axum::Router::new()
+                .route(
+                    "/linux-64/repodata.json",
+                    axum::routing::get({
+                        let requests = requests.clone();
+                        let revalidations = revalidations.clone();
+                        move |headers: axum::http::HeaderMap| {
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            let response = if headers.contains_key("if-none-match") {
+                                revalidations.fetch_add(1, Ordering::SeqCst);
+                                axum::http::Response::builder()
+                                    .status(axum::http::StatusCode::NOT_MODIFIED)
+                                    .body(axum::body::Body::empty())
+                                    .unwrap()
+                            } else {
+                                axum::http::Response::builder()
+                                    .header("ETag", "\"v1\"")
+                                    .header("Cache-Control", "max-age=3600")
+                                    .body(axum::body::Body::from(
+                                        r#"{"info":{"subdir":"linux-64"},"packages":{},"packages.conda":{}}"#,
+                                    ))
+                                    .unwrap()
+                            };
+                            std::future::ready(response)
+                        }
+                    }),
+                )
+                .route(
+                    "/noarch/repodata.json",
+                    axum::routing::get(|| async {
+                        r#"{"info":{"subdir":"noarch"},"packages":{},"packages.conda":{}}"#
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let channel = Channel::from_url(Url::parse(&format!("http://{address}/")).unwrap());
+            let cache_dir = tempfile::tempdir().unwrap();
+            let gateway = Gateway::builder()
+                .with_cache_dir(cache_dir.path().to_path_buf())
+                .with_channel_config(super::ChannelConfig {
+                    default: SourceConfig {
+                        sharded_enabled: false,
+                        cache_freshness: freshness,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .finish();
+            let query = gateway.query(
+                vec![channel],
+                vec![Subdir::Linux64],
+                vec![PackageName::from_str("foo").unwrap()].into_iter(),
+            );
+
+            query.clone().execute().await.unwrap();
+            query.clone().execute().await.unwrap();
+
+            let counts = (
+                requests.load(Ordering::SeqCst),
+                revalidations.load(Ordering::SeqCst),
+            );
+            assert_eq!(counts, expected, "{freshness:?}");
+            server.abort();
+        }
     }
 
     #[tokio::test]
