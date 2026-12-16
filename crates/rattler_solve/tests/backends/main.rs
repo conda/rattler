@@ -1590,8 +1590,8 @@ mod resolvo {
             ),
             "{excluded:?}"
         );
-        let mut unique = excluded.clone();
-        unique.dedup();
+        let unique: std::collections::HashSet<_> =
+            excluded.iter().map(|(package, _)| package).collect();
         assert_eq!(unique.len(), excluded.len(), "{excluded:?}");
 
         // A conflict with another requirement names the constraint, and no

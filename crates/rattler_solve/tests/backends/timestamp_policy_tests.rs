@@ -18,6 +18,58 @@ fn record(build: Option<&str>, indexed: Option<&str>) -> RepoDataRecord {
     record
 }
 
+#[cfg(feature = "resolvo")]
+#[test]
+fn excluded_builds_from_different_channels_keep_their_identity() {
+    use rattler_solve::{ChannelPriority, SolveError};
+
+    let channels = ["a", "b"].map(|channel| {
+        let mut package = record(Some(NEW), None);
+        package.channel = Some(channel.to_string());
+        package.url = format!("https://example.org/t/secret/{channel}/foo.conda")
+            .parse()
+            .unwrap();
+        vec![package]
+    });
+    let task = SolverTask {
+        specs: vec!["foo".parse().unwrap()],
+        channel_priority: ChannelPriority::Disabled,
+        exclude_newer: Some(ExcludeNewer::from_datetime(CUTOFF.parse().unwrap())),
+        ..SolverTask::from_iter(channels.iter())
+    };
+    let Err(SolveError::Unsolvable(error)) = rattler_solve::resolvo::Solver.solve(task) else {
+        panic!("expected an unsolvable error");
+    };
+    let conflict = error.conflict.unwrap();
+    assert_eq!(conflict.excluded.len(), 2);
+    for channel in channels {
+        assert!(conflict.excluded.iter().any(|p| p.url == channel[0].url));
+    }
+    assert!(!format!("{conflict:?}").contains("secret"));
+}
+
+#[cfg(feature = "resolvo")]
+#[test]
+fn caller_exclusion_takes_precedence_over_an_identical_cutoff_message() {
+    use rattler_solve::{ExclusionReason, SolveError};
+
+    let package = record(Some(NEW), None);
+    let config = ExcludeNewer::from_datetime(CUTOFF.parse().unwrap());
+    let message = config.exclusion_reason(&package).unwrap().to_string();
+    let task = SolverTask {
+        specs: vec!["foo".parse().unwrap()],
+        excluded_candidates: [(package.url.clone(), message.as_str().into())].into(),
+        exclude_newer: Some(config),
+        ..SolverTask::from_iter([std::slice::from_ref(&package)])
+    };
+    let Err(SolveError::Unsolvable(error)) = rattler_solve::resolvo::Solver.solve(task) else {
+        panic!("expected an unsolvable error");
+    };
+    let conflict = error.conflict.unwrap();
+    assert_eq!(conflict.excluded.len(), 1);
+    assert_eq!(conflict.excluded[0].reason, ExclusionReason::Other(message));
+}
+
 fn assert_allowed<T: SolverImpl + Default>(
     record: RepoDataRecord,
     config: ExcludeNewer,

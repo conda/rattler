@@ -114,12 +114,15 @@ impl From<Vec<String>> for UnsolvableError {
 /// The parts of a [`SolverTask`] and of the available packages that take part
 /// in a conflict.
 ///
-/// It is computed only when a solve fails, from the conflict the solver
-/// reports, so it costs nothing for solves that succeed.
+/// This describes one conflict, not every obstacle to a solution. For example,
+/// a package excluded by a cutoff may also be blocked by channel priority.
+/// Removing a reported constraint or exclusion does not guarantee a solution.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SolveConflict {
-    /// The entries of [`SolverTask::constraints`] that cannot be fulfilled, in
-    /// task order.
+    /// Original entries of [`SolverTask::constraints`] involved in the
+    /// conflict, in task order. Resolvo ignores channels on root constraints,
+    /// so entries differing only in channel map to the same rule and are
+    /// reported together.
     pub constraints: Vec<MatchSpec>,
 
     /// The packages the conflict involves that were excluded from the solve,
@@ -128,8 +131,11 @@ pub struct SolveConflict {
 }
 
 /// A package that was excluded from a solve and takes part in its conflict.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExcludedPackage {
+    /// The artifact URL, as used by [`SolverTask::excluded_candidates`].
+    /// May contain credentials.
+    pub url: Url,
     /// The name of the package.
     pub name: PackageName,
     /// The version of the package.
@@ -138,6 +144,17 @@ pub struct ExcludedPackage {
     pub build: rattler_conda_types::package::BuildString,
     /// Why the package was excluded.
     pub reason: ExclusionReason,
+}
+
+impl fmt::Debug for ExcludedPackage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExcludedPackage")
+            .field("name", &self.name)
+            .field("version", &self.version)
+            .field("build", &self.build)
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a package was excluded from a solve.

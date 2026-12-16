@@ -41,8 +41,17 @@ mod version_index;
 
 type MatchSpecParseCache = HashMap<String, (Vec<VersionSetId>, Option<ConditionId>)>;
 
+fn root_constraint_id(provider: &CondaDependencyProvider<'_>, spec: &MatchSpec) -> VersionSetId {
+    let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless() else {
+        unimplemented!("only exact package names are supported");
+    };
+    spec.channel = None;
+    let name_id = provider.pool.intern_package_name(NameType::from(&name));
+    provider.pool.intern_version_set(name_id, spec.into())
+}
+
 /// Collects the root constraints and the excluded packages that take part in
-/// a conflict. `root_constraints[i]` is the version set of `constraints[i]`.
+/// a conflict.
 ///
 /// This only runs after a solve failed and only walks the edges of the
 /// conflict, so successful solves pay nothing for it. Exclusion reasons are
@@ -53,7 +62,7 @@ fn summarize_conflict(
     graph: &resolvo::conflict::ConflictGraph,
     provider: &CondaDependencyProvider<'_>,
     constraints: &[MatchSpec],
-    root_constraints: &[VersionSetId],
+    excluded_candidates: &HashMap<Url, Arc<str>>,
     exclude_newer: Option<&ExcludeNewer>,
 ) -> SolveConflict {
     use resolvo::conflict::{ConflictCause, ConflictEdge, ConflictNode};
@@ -85,7 +94,10 @@ fn summarize_conflict(
                     continue;
                 }
                 let text = provider.pool.resolve_string(reason);
+                // Caller exclusions take precedence, even if the caller used
+                // the same message as the timestamp policy.
                 let reason = exclude_newer
+                    .filter(|_| !excluded_candidates.contains_key(&record.url))
                     .and_then(|config| config.exclusion_reason(record))
                     .filter(|timestamp_reason| timestamp_reason.to_string() == text)
                     .map_or_else(
@@ -94,6 +106,7 @@ fn summarize_conflict(
                     );
                 let package = &record.package_record;
                 excluded.push(ExcludedPackage {
+                    url: record.url.clone(),
                     name: package.name.clone(),
                     version: package.version.clone(),
                     build: package.build.clone(),
@@ -107,9 +120,8 @@ fn summarize_conflict(
     SolveConflict {
         constraints: constraints
             .iter()
-            .zip(root_constraints)
-            .filter(|(_, version_set)| conflicting_constraints.contains(*version_set))
-            .map(|(spec, _)| spec.clone())
+            .filter(|spec| conflicting_constraints.contains(&root_constraint_id(provider, spec)))
+            .cloned()
             .collect(),
         excluded,
     }
@@ -1471,20 +1483,12 @@ impl super::SolverImpl for Solver {
         let root_constraints: Vec<VersionSetId> = task
             .constraints
             .iter()
-            .map(|spec| {
-                let (PackageNameMatcher::Exact(name), mut spec) = spec.clone().into_nameless()
-                else {
-                    unimplemented!("only exact package names are supported");
-                };
-                spec.channel = None;
-                let name_id = provider.pool.intern_package_name(NameType::from(&name));
-                provider.pool.intern_version_set(name_id, spec.into())
-            })
+            .map(|spec| root_constraint_id(&provider, spec))
             .collect();
 
         let problem = Problem::new()
-            .requirements(all_requirements.clone())
-            .constraints(root_constraints.clone());
+            .requirements(all_requirements)
+            .constraints(root_constraints);
 
         // Construct a solver and solve the problems in the queue
         let mut solver = LibSolvRsSolver::new(provider);
@@ -1495,7 +1499,7 @@ impl super::SolverImpl for Solver {
                         &conflict.graph(&solver),
                         solver.provider(),
                         &task.constraints,
-                        &root_constraints,
+                        &task.excluded_candidates,
                         task.exclude_newer.as_ref(),
                     );
                     SolveError::Unsolvable(UnsolvableError {
