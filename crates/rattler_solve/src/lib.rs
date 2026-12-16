@@ -46,7 +46,7 @@ pub trait SolverImpl {
 #[derive(thiserror::Error, Debug)]
 pub enum SolveError {
     /// There is no set of dependencies that satisfies the requirements
-    Unsolvable(Vec<String>),
+    Unsolvable(UnsolvableError),
 
     /// The solver backend returned operations that we dont know how to install.
     /// Each string is a somewhat user-friendly representation of which
@@ -67,11 +67,11 @@ pub enum SolveError {
 impl fmt::Display for SolveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SolveError::Unsolvable(operations) => {
+            SolveError::Unsolvable(unsolvable) => {
                 write!(
                     f,
                     "Cannot solve the request because of: {}",
-                    operations.join(", ")
+                    unsolvable.messages.join(", ")
                 )
             }
             SolveError::UnsupportedOperations(operations) => {
@@ -88,6 +88,69 @@ impl fmt::Display for SolveError {
             }
         }
     }
+}
+
+/// Why a solve failed: the backend's explanation, and for backends that
+/// provide one, a structured summary of the conflict.
+#[derive(Debug, Clone)]
+pub struct UnsolvableError {
+    /// Human readable explanations of the conflict.
+    pub messages: Vec<String>,
+
+    /// What the conflict involves, so callers can react to it without
+    /// parsing [`Self::messages`]. Only the `resolvo` backend provides it.
+    pub conflict: Option<Box<SolveConflict>>,
+}
+
+impl From<Vec<String>> for UnsolvableError {
+    fn from(messages: Vec<String>) -> Self {
+        Self {
+            messages,
+            conflict: None,
+        }
+    }
+}
+
+/// The parts of a [`SolverTask`] and of the available packages that take part
+/// in a conflict.
+///
+/// It is computed only when a solve fails, from the conflict the solver
+/// reports, so it costs nothing for solves that succeed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SolveConflict {
+    /// The entries of [`SolverTask::constraints`] that cannot be fulfilled, in
+    /// task order.
+    pub constraints: Vec<MatchSpec>,
+
+    /// The packages the conflict involves that were excluded from the solve,
+    /// with the reason.
+    pub excluded: Vec<ExcludedPackage>,
+}
+
+/// A package that was excluded from a solve and takes part in its conflict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExcludedPackage {
+    /// The name of the package.
+    pub name: PackageName,
+    /// The version of the package.
+    pub version: rattler_conda_types::VersionWithSource,
+    /// The build string of the package.
+    pub build: rattler_conda_types::package::BuildString,
+    /// Why the package was excluded.
+    pub reason: ExclusionReason,
+}
+
+/// Why a package was excluded from a solve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExclusionReason {
+    /// Excluded by [`SolverTask::exclude_newer`].
+    ExcludeNewer(TimestampExclusionReason),
+    /// Any other reason, such as [`SolverTask::excluded_candidates`] or strict
+    /// channel priority, as the solver describes it.
+    Other(String),
 }
 
 /// A token that can be used to signal cancellation of an in-flight solve.

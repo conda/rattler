@@ -1526,6 +1526,92 @@ mod resolvo {
         insta::assert_snapshot!(result.unwrap_err());
     }
 
+    /// A failed solve reports which constraints cannot be fulfilled and which
+    /// packages were excluded by `exclude_newer`, so callers do not have to
+    /// parse the message.
+    #[test]
+    fn test_unsolvable_conflict_summary() {
+        use rattler_solve::{ExclusionReason, TimestampExclusionReason};
+
+        let conflict = |task: SimpleSolveTask<'_>| {
+            let result =
+                solve::<rattler_solve::resolvo::Solver>(&[dummy_channel_json_path()], task);
+            let Err(SolveError::Unsolvable(unsolvable)) = result else {
+                panic!("expected an unsolvable error, got {result:?}");
+            };
+            *unsolvable
+                .conflict
+                .expect("resolvo summarizes the conflict")
+        };
+
+        // Only the constraint that takes part in the conflict is reported.
+        let cutoff = "2021-12-12T12:12:12Z".parse::<Timestamp>().unwrap();
+        let summary = conflict(SimpleSolveTask {
+            specs: &["foo"],
+            constraints: vec!["foo>=4", "bors<100"],
+            exclude_newer: Some(cutoff.into()),
+            ..SimpleSolveTask::default()
+        });
+        assert_eq!(
+            summary
+                .constraints
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["foo >=4"]
+        );
+        // Every release of foo after the cutoff, 4.0.2 and the builds of 3.0.2.
+        let excluded = summary
+            .excluded
+            .iter()
+            .map(|package| {
+                (
+                    format!(
+                        "{} {} {}",
+                        package.name.as_normalized(),
+                        package.version,
+                        package.build
+                    ),
+                    package.reason.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let newer_than_cutoff =
+            ExclusionReason::ExcludeNewer(TimestampExclusionReason::NewerThanCutoff { cutoff });
+        assert!(
+            excluded
+                .iter()
+                .any(|(package, _)| package.starts_with("foo 4.0.2 ")),
+            "{excluded:?}"
+        );
+        assert!(
+            excluded.iter().all(
+                |(package, reason)| package.starts_with("foo ") && *reason == newer_than_cutoff
+            ),
+            "{excluded:?}"
+        );
+        let mut unique = excluded.clone();
+        unique.dedup();
+        assert_eq!(unique.len(), excluded.len(), "{excluded:?}");
+
+        // A conflict with another requirement names the constraint, and no
+        // package was excluded.
+        let summary = conflict(SimpleSolveTask {
+            specs: &["xbar"],
+            constraints: vec!["xfoo==1"],
+            ..SimpleSolveTask::default()
+        });
+        assert_eq!(
+            summary
+                .constraints
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["xfoo ==1"]
+        );
+        assert_eq!(summary.excluded, []);
+    }
+
     /// Try to solve a package with a direct url, and then try to do it again
     /// without having it in the repodata.
     #[test]
@@ -2111,10 +2197,10 @@ fn channel_priority_strict() {
 
 #[test]
 #[should_panic(
-    expected = "called `Result::unwrap()` on an `Err` value: Unsolvable([\"The following packages \
+    expected = "called `Result::unwrap()` on an `Err` value: Unsolvable(UnsolvableError { messages: [\"The following packages \
     are incompatible\\n└─ pytorch-cpu ==0.4.1 py36_cpu_1 cannot be installed because there are no \
     viable options:\\n   └─ pytorch-cpu 0.4.1 is excluded because due to strict channel priority \
-    not using this option from: 'https://conda.anaconda.org/pytorch/'\\n\"])"
+    not using this option from: 'https://conda.anaconda.org/pytorch/'\\n\"]"
 )]
 fn channel_priority_strict_panic() {
     let repodata = vec![
@@ -2306,8 +2392,8 @@ fn execute_dependency_driven_fall_back_test<AbstractSolver: SolverImpl + Default
 #[cfg(feature = "libsolv_c")]
 #[test]
 #[should_panic(
-    expected = "called `Result::unwrap()` on an `Err` value: Unsolvable([\"package \
-    pytorch-cpu-0.4.1-py36_cpu_1 is excluded by strict repo priority\"])"
+    expected = "called `Result::unwrap()` on an `Err` value: Unsolvable(UnsolvableError { messages: [\"package \
+    pytorch-cpu-0.4.1-py36_cpu_1 is excluded by strict repo priority\"]"
 )]
 fn channel_priority_strict_libsolv_c() {
     let repodata = vec![
