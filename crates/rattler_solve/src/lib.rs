@@ -116,7 +116,6 @@ impl From<Vec<String>> for UnsolvableError {
 /// It is computed only when a solve fails, from the conflict the solver
 /// reports, so it costs nothing for solves that succeed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct SolveConflict {
     /// The entries of [`SolverTask::constraints`] that cannot be fulfilled, in
     /// task order.
@@ -129,7 +128,6 @@ pub struct SolveConflict {
 
 /// A package that was excluded from a solve and takes part in its conflict.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct ExcludedPackage {
     /// The name of the package.
     pub name: PackageName,
