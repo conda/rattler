@@ -318,23 +318,6 @@ pub async fn fetch_index(
                         AfterResponse::NotModified(policy, _) => {
                             download.finish(response.url());
 
-                            if cache_header.not_found {
-                                // Still unavailable. Store the refreshed caching headers so
-                                // the marker stays fresh for as long as the server allows.
-                                write_not_found_cache(cache_reader.get_mut().inner_mut(), policy)
-                                    .await
-                                    .map_err(|e| {
-                                        GatewayError::IoError(
-                                            format!(
-                                                "failed to update not-found cache for shard index at {}",
-                                                cache_path.display()
-                                            ),
-                                            e,
-                                        )
-                                    })?;
-                                return Err(create_subdir_not_found_error(channel_base_url));
-                            }
-
                             match read_shard_index_with_bytes(&mut cache_reader).await {
                                 Ok((shard_index, bytes)) => {
                                     // The 304 carries refreshed caching headers. Store them

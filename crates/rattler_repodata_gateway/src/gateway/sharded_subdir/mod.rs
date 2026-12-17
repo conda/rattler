@@ -348,9 +348,8 @@ mod tests {
 
     /// A mock server that serves a sharded repodata index but returns
     /// configurable responses for shard requests. A revalidation of the index
-    /// (`If-None-Match` with its current `ETag`) is answered with a `304` that
-    /// keeps it fresh for an hour. The index can be made to answer `404`
-    /// instead, with an `ETag` of its own.
+    /// (`If-None-Match`) is answered with a `304` that keeps it fresh for an
+    /// hour. The index can be made to answer `404` instead.
     struct MockShardedServer {
         local_addr: SocketAddr,
         index_missing: Arc<AtomicBool>,
@@ -425,28 +424,18 @@ mod tests {
                             if headers.contains_key("cache-control") {
                                 index_cache_control_requests.fetch_add(1, Ordering::SeqCst);
                             }
-                            let missing = index_missing.load(Ordering::SeqCst);
-                            let etag = if missing {
-                                "\"missing-index\""
-                            } else {
-                                "\"test-index\""
-                            };
-                            let response = if headers
-                                .get("if-none-match")
-                                .is_some_and(|value| value == etag)
-                            {
+                            let response = if index_missing.load(Ordering::SeqCst) {
+                                Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .header("Cache-Control", index_cache_control)
+                                    .body(Body::empty())
+                                    .unwrap()
+                            } else if headers.contains_key("if-none-match") {
                                 index_revalidations.fetch_add(1, Ordering::SeqCst);
                                 Response::builder()
                                     .status(StatusCode::NOT_MODIFIED)
                                     .header("Cache-Control", "max-age=3600")
-                                    .header("ETag", etag)
-                                    .body(Body::empty())
-                                    .unwrap()
-                            } else if missing {
-                                Response::builder()
-                                    .status(StatusCode::NOT_FOUND)
-                                    .header("Cache-Control", index_cache_control)
-                                    .header("ETag", etag)
+                                    .header("ETag", "\"test-index\"")
                                     .body(Body::empty())
                                     .unwrap()
                             } else {
@@ -454,7 +443,7 @@ mod tests {
                                     .status(StatusCode::OK)
                                     .header("Content-Type", "application/octet-stream")
                                     .header("Cache-Control", index_cache_control)
-                                    .header("ETag", etag)
+                                    .header("ETag", "\"test-index\"")
                                     .header("Age", index_age)
                                     .body(Body::from(compressed_index.clone()))
                                     .unwrap()
@@ -694,25 +683,6 @@ mod tests {
         server.set_index_missing(false);
         load_index(&server, cache_dir.path()).await.unwrap();
         assert_eq!(server.index_request_count(), 2);
-    }
-
-    /// A cached `404` with an `ETag` is revalidated, and a `304` keeps it with
-    /// the caching headers sent with the `304`.
-    #[tokio::test]
-    async fn not_modified_missing_index_stays_missing() {
-        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
-        let cache_dir = tempfile::tempdir().unwrap();
-
-        server.set_index_missing(true);
-        for _ in 0..3 {
-            let err = load_index(&server, cache_dir.path()).await.err().unwrap();
-            assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
-        }
-
-        // A 404 that is stale on arrival, a 304 that refreshes it, then a
-        // cache hit.
-        assert_eq!(server.index_request_count(), 2);
-        assert_eq!(server.index_revalidation_count(), 1);
     }
 
     /// A cached `404` that is still fresh is used without asking the server.
