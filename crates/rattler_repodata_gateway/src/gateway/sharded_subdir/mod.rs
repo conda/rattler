@@ -348,13 +348,15 @@ mod tests {
 
     /// A mock server that serves a sharded repodata index but returns
     /// configurable responses for shard requests. A revalidation of the index
-    /// (`If-None-Match`) is answered with a `304` that keeps it fresh for an
-    /// hour. The index can be made to answer `404` instead.
+    /// (`If-None-Match` with its current `ETag`) is answered with a `304` that
+    /// keeps it fresh for an hour. The index can be made to answer `404`
+    /// instead, with an `ETag` of its own.
     struct MockShardedServer {
         local_addr: SocketAddr,
         index_missing: Arc<AtomicBool>,
         index_requests: Arc<AtomicUsize>,
         index_revalidations: Arc<AtomicUsize>,
+        index_cache_control_requests: Arc<AtomicUsize>,
         shard_requests: Arc<AtomicUsize>,
         _shutdown_sender: oneshot::Sender<()>,
     }
@@ -407,6 +409,7 @@ mod tests {
             let index_missing = Arc::new(AtomicBool::new(false));
             let index_requests = Arc::new(AtomicUsize::new(0));
             let index_revalidations = Arc::new(AtomicUsize::new(0));
+            let index_cache_control_requests = Arc::new(AtomicUsize::new(0));
             let shard_requests = Arc::new(AtomicUsize::new(0));
             let app = Router::new()
                 .route(
@@ -415,20 +418,35 @@ mod tests {
                         let index_missing = Arc::clone(&index_missing);
                         let index_requests = Arc::clone(&index_requests);
                         let index_revalidations = Arc::clone(&index_revalidations);
+                        let index_cache_control_requests =
+                            Arc::clone(&index_cache_control_requests);
                         move |headers: HeaderMap| {
                             index_requests.fetch_add(1, Ordering::SeqCst);
-                            let response = if index_missing.load(Ordering::SeqCst) {
-                                Response::builder()
-                                    .status(StatusCode::NOT_FOUND)
-                                    .header("Cache-Control", index_cache_control)
-                                    .body(Body::empty())
-                                    .unwrap()
-                            } else if headers.contains_key("if-none-match") {
+                            if headers.contains_key("cache-control") {
+                                index_cache_control_requests.fetch_add(1, Ordering::SeqCst);
+                            }
+                            let missing = index_missing.load(Ordering::SeqCst);
+                            let etag = if missing {
+                                "\"missing-index\""
+                            } else {
+                                "\"test-index\""
+                            };
+                            let response = if headers
+                                .get("if-none-match")
+                                .is_some_and(|value| value == etag)
+                            {
                                 index_revalidations.fetch_add(1, Ordering::SeqCst);
                                 Response::builder()
                                     .status(StatusCode::NOT_MODIFIED)
                                     .header("Cache-Control", "max-age=3600")
-                                    .header("ETag", "\"test-index\"")
+                                    .header("ETag", etag)
+                                    .body(Body::empty())
+                                    .unwrap()
+                            } else if missing {
+                                Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .header("Cache-Control", index_cache_control)
+                                    .header("ETag", etag)
                                     .body(Body::empty())
                                     .unwrap()
                             } else {
@@ -436,7 +454,7 @@ mod tests {
                                     .status(StatusCode::OK)
                                     .header("Content-Type", "application/octet-stream")
                                     .header("Cache-Control", index_cache_control)
-                                    .header("ETag", "\"test-index\"")
+                                    .header("ETag", etag)
                                     .header("Age", index_age)
                                     .body(Body::from(compressed_index.clone()))
                                     .unwrap()
@@ -486,6 +504,7 @@ mod tests {
                 index_missing,
                 index_requests,
                 index_revalidations,
+                index_cache_control_requests,
                 shard_requests,
                 _shutdown_sender: tx,
             }
@@ -508,6 +527,11 @@ mod tests {
         /// How many index requests were revalidations answered with a `304`.
         fn index_revalidation_count(&self) -> usize {
             self.index_revalidations.load(Ordering::SeqCst)
+        }
+
+        /// How many index requests carried a `Cache-Control` header.
+        fn index_cache_control_request_count(&self) -> usize {
+            self.index_cache_control_requests.load(Ordering::SeqCst)
         }
 
         /// Makes the index answer `404`, or serves it again.
@@ -580,7 +604,7 @@ mod tests {
     }
 
     /// A zero TTL revalidates an index the server keeps fresh for an hour,
-    /// with a conditional request.
+    /// with a conditional request and no `Cache-Control` header.
     #[tokio::test]
     async fn shard_index_freshness_can_force_revalidation() {
         let server = MockShardedServer::new(MockShardResponse::Empty).await;
@@ -598,6 +622,7 @@ mod tests {
 
         assert_eq!(server.index_request_count(), 3);
         assert_eq!(server.index_revalidation_count(), 2);
+        assert_eq!(server.index_cache_control_request_count(), 0);
     }
 
     /// An overridden TTL keeps the index fresh whatever the server says
@@ -669,6 +694,25 @@ mod tests {
         server.set_index_missing(false);
         load_index(&server, cache_dir.path()).await.unwrap();
         assert_eq!(server.index_request_count(), 2);
+    }
+
+    /// A cached `404` with an `ETag` is revalidated, and a `304` keeps it with
+    /// the caching headers sent with the `304`.
+    #[tokio::test]
+    async fn not_modified_missing_index_stays_missing() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        server.set_index_missing(true);
+        for _ in 0..3 {
+            let err = load_index(&server, cache_dir.path()).await.err().unwrap();
+            assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
+        }
+
+        // A 404 that is stale on arrival, a 304 that refreshes it, then a
+        // cache hit.
+        assert_eq!(server.index_request_count(), 2);
+        assert_eq!(server.index_revalidation_count(), 1);
     }
 
     /// A cached `404` that is still fresh is used without asking the server.
@@ -787,6 +831,55 @@ mod tests {
             matches!(err, GatewayError::SubdirNotFoundError(_)),
             "expected SubdirNotFoundError for status {status}, got {err}"
         );
+    }
+
+    /// A cached `404` without caching headers is checked again on every load.
+    /// When the server can't be reached, the cached `404` is used, so the
+    /// caller still falls back to `repodata.json`.
+    #[tokio::test]
+    async fn missing_index_is_used_when_the_server_is_unreachable() {
+        let app = Router::new().route(
+            "/linux-64/repodata_shards.msgpack.zst",
+            get(|| async { StatusCode::NOT_FOUND }),
+        );
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new([127, 0, 0, 1].into(), 0))
+            .await
+            .unwrap();
+        let channel = Channel::from_url(
+            Url::parse(&format!(
+                "http://localhost:{}",
+                listener.local_addr().unwrap().port()
+            ))
+            .unwrap(),
+        );
+        let server = tokio::spawn(axum::serve(listener, app).into_future());
+        let cache_dir = tempfile::tempdir().unwrap();
+
+        let load_index = || {
+            ShardedSubdir::new(
+                channel.clone(),
+                "linux-64".to_string(),
+                rattler_networking::LazyClient::default(),
+                cache_dir.path().to_path_buf(),
+                ShardCachePolicy {
+                    action: CacheAction::CacheOrFetch,
+                    freshness: CacheFreshness::default(),
+                    missing_shards_are_empty: false,
+                },
+                None,
+                None,
+                None,
+            )
+        };
+
+        let err = load_index().await.err().unwrap();
+        assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
+
+        // Stop the server, so checking the cached `404` again fails.
+        server.abort();
+        server.await.unwrap_err();
+        let err = load_index().await.err().unwrap();
+        assert!(matches!(err, GatewayError::SubdirNotFoundError(_)), "{err}");
     }
 
     #[tokio::test]

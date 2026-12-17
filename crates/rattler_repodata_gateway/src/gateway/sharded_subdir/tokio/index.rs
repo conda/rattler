@@ -240,11 +240,15 @@ pub async fn fetch_index(
                         .join(REPODATA_SHARDS_FILENAME)
                         .expect("invalid shard base url");
 
-                    // Construct the actual request that we will send
+                    // Construct the actual request that we will send. The
+                    // `no-cache` above only marks the cached index as stale; it
+                    // is not sent, like for `repodata.json`.
+                    let mut headers = state_request.headers().clone();
+                    headers.remove(http::header::CACHE_CONTROL);
                     let request = client
                         .client()
                         .get(shards_url.clone())
-                        .headers(state_request.headers().clone())
+                        .headers(headers)
                         .build()
                         .expect("failed to build request for shard index");
 
@@ -263,7 +267,18 @@ pub async fn fetch_index(
                         reporter.and_then(Reporter::download_reporter),
                         &shards_url,
                     );
-                    let response = client.client().execute(request).await?;
+                    let response = match client.client().execute(request).await {
+                        Ok(response) => response,
+                        Err(err) if cache_header.not_found => {
+                            // The server can't be reached to check the cached
+                            // not-available response again, so keep using it.
+                            tracing::debug!(
+                                "failed to check the cached not-available response for sharded index at {channel_base_url}: {err}"
+                            );
+                            return Err(create_subdir_not_found_error(channel_base_url));
+                        }
+                        Err(err) => return Err(err.into()),
+                    };
 
                     // Check if the resource was not found (404) or not
                     // implemented (501). Treat 501 the same as 404 so we
@@ -455,6 +470,9 @@ pub async fn fetch_index(
 const MAGIC_NUMBER: &[u8] = b"SHARD-CACHE-V1";
 
 /// Writes cache data to disk with the given header and optional body.
+///
+/// Every write must update the modification time of the file: an overridden
+/// TTL ([`CacheFreshness::Override`]) is measured from it.
 async fn write_cache(
     cache_file: &mut File,
     cache_header: CacheHeader,
