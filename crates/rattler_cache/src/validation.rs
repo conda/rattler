@@ -12,13 +12,11 @@
 //! [`PathsJson::from_deprecated_package_directory`] for more information.
 
 use std::{
-    io::{BufReader, ErrorKind},
+    io::{self, BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
-use rattler_conda_types::package::{
-    IndexJson, InvalidPackageRelativePath, PackageFile, PathType, PathsEntry, PathsJson,
-};
+use rattler_conda_types::package::{IndexJson, PackageFile, PathType, PathsEntry, PathsJson};
 use rattler_digest::{HashingWriter, Sha256};
 use rattler_package_streaming::wheel::{CONVERSION_VERSION, WheelJson};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -84,10 +82,6 @@ pub enum PackageValidationError {
 /// seems to be corrupted.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageEntryValidationError {
-    /// The package path cannot be used on the local filesystem.
-    #[error(transparent)]
-    InvalidPackagePath(#[from] InvalidPackageRelativePath),
-
     /// An error occurred while reading the metadata of the file.
     #[error("failed to retrieve file metadata'")]
     GetMetadataFailed(#[source] std::io::Error),
@@ -235,7 +229,12 @@ fn validate_package_entry(
     entry: &PathsEntry,
     mode: ValidationMode,
 ) -> Result<(), PackageEntryValidationError> {
-    let path = package_dir.join(entry.relative_path.as_native_path()?);
+    let path = package_dir.join(
+        entry
+            .relative_path
+            .as_native_path()
+            .map_err(io::Error::from)?,
+    );
 
     // Validate based on the type of path
     match entry.path_type {

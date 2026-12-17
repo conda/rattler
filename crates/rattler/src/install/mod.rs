@@ -37,7 +37,7 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet, binary_heap::PeekMut},
     fs,
     future::ready,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -61,8 +61,7 @@ pub use python::PythonInfo;
 use rattler_conda_types::{
     Subdir,
     package::{
-        AboutJson, IndexJson, InvalidPackageRelativePath, LinkJson, NoArchLinks, PackageFile,
-        PathType, PathsEntry, PathsJson,
+        AboutJson, IndexJson, LinkJson, NoArchLinks, PackageFile, PathType, PathsEntry, PathsJson,
     },
     prefix::Prefix,
     prefix_record::{self, LinkType},
@@ -86,10 +85,6 @@ use crate::install::{
 /// An error that might occur when installing a package.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
-    /// A package path cannot be used on the target or host platform.
-    #[error(transparent)]
-    InvalidPackagePath(#[from] InvalidPackageRelativePath),
-
     /// The operation was cancelled.
     #[error("the operation was cancelled")]
     Cancelled,
@@ -98,7 +93,7 @@ pub enum InstallError {
     #[error("no target platform was specified and the current host is not a known conda platform")]
     UnknownHostPlatform,
 
-    /// The paths.json file could not be read.
+    /// The paths.json file could not be read or contains paths incompatible with the installation.
     #[error("failed to read 'paths.json'")]
     FailedToReadPathsJson(#[source] std::io::Error),
 
@@ -380,7 +375,8 @@ pub async fn link_package(
         &paths_json,
         options.python_info.as_ref(),
         platform,
-    )?;
+    )
+    .map_err(InstallError::FailedToReadPathsJson)?;
 
     // register all paths in the install driver path registry
     let clobber_paths = Arc::new(
@@ -745,7 +741,8 @@ pub fn link_package_sync(
         &paths_json,
         options.python_info.as_ref(),
         platform,
-    )?;
+    )
+    .map_err(InstallError::FailedToReadPathsJson)?;
 
     // register all paths in the install driver path registry
     let clobber_paths = clobber_registry
@@ -1054,7 +1051,7 @@ fn compute_paths(
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
     platform: Subdir,
-) -> Result<Vec<(PathsEntry, PathBuf)>, InvalidPackageRelativePath> {
+) -> io::Result<Vec<(PathsEntry, PathBuf)>> {
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
     for entry in &paths_json.paths {
         entry.relative_path.validate_for_platform(platform)?;
@@ -1372,7 +1369,8 @@ mod test {
     use assert_matches::assert_matches;
     use futures::{StreamExt, stream};
     use rattler_conda_types::{
-        ExplicitEnvironmentSpec, ParseStrictness, Subdir, Version, package::CondaArchiveIdentifier,
+        ExplicitEnvironmentSpec, ParseStrictness, Subdir, Version,
+        package::{CondaArchiveIdentifier, InvalidPackageRelativePath},
     };
     use rattler_lock::LockFile;
     use rattler_networking::LazyClient;
@@ -1650,7 +1648,9 @@ mod test {
         };
         assert_matches!(
             link_package(package.path(), &prefix, &driver, options.clone()).await,
-            Err(InstallError::InvalidPackagePath(_))
+            Err(InstallError::FailedToReadPathsJson(error))
+                if error.get_ref().and_then(|cause| cause.downcast_ref::<InvalidPackageRelativePath>())
+                    .is_some_and(|cause| cause.0 == Path::new("C:tool"))
         );
 
         #[cfg(unix)]

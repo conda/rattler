@@ -3,9 +3,7 @@
 use fs_err as fs;
 use memmap2::Mmap;
 use rattler_conda_types::Subdir;
-use rattler_conda_types::package::{
-    FileMode, InvalidPackageRelativePath, PathType, PathsEntry, PrefixPlaceholder,
-};
+use rattler_conda_types::package::{FileMode, PathType, PathsEntry, PrefixPlaceholder};
 use rattler_digest::Sha256;
 use rattler_digest::{HashingWriter, Sha256Hash};
 use reflink_copy::reflink;
@@ -70,10 +68,6 @@ impl fmt::Display for LinkMethod {
 /// Errors that can occur when calling [`link_file`].
 #[derive(Debug, thiserror::Error)]
 pub enum LinkFileError {
-    /// The package path cannot be used on the local filesystem.
-    #[error(transparent)]
-    InvalidPackagePath(#[from] InvalidPackageRelativePath),
-
     /// An IO error occurred.
     #[error("unexpected io operation while {0}")]
     IoError(String, #[source] std::io::Error),
@@ -178,7 +172,13 @@ pub fn link_file(
     modification_time: filetime::FileTime,
     external_symlink_policy: ExternalSymlinkPolicy,
 ) -> Result<Option<LinkedFile>, LinkFileError> {
-    let source_path = package_dir.join(path_json_entry.relative_path.as_native_path()?);
+    let relative_path = path_json_entry
+        .relative_path
+        .as_native_path()
+        .map_err(|error| {
+            LinkFileError::IoError(String::from("validating the package path"), error.into())
+        })?;
+    let source_path = package_dir.join(relative_path);
 
     let destination_path = target_dir.path().join(&destination_relative_path);
 
