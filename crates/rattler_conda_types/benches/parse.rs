@@ -1,6 +1,5 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use rattler_conda_types::Version;
-use rattler_conda_types::package::{PackageFile, PathsJson};
 use std::hint::black_box;
 
 fn criterion_benchmark(c: &mut Criterion) {
@@ -24,21 +23,5 @@ fn criterion_benchmark(c: &mut Criterion) {
     });
 }
 
-fn paths_json(c: &mut Criterion) {
-    let sha256 = "a".repeat(64);
-    let entries = (0..10_000)
-        .map(|index| serde_json::json!({
-            "_path": format!("lib/python3.13/site-packages/example/data/subdir/file_{index}.py"),
-            "path_type": "hardlink",
-            "sha256": sha256,
-            "size_in_bytes": 1024,
-        }))
-        .collect::<Vec<_>>();
-    let manifest = serde_json::json!({"paths_version": 1, "paths": entries}).to_string();
-    c.bench_function("parse paths.json with 10000 files", |b| {
-        b.iter(|| PathsJson::from_slice(black_box(manifest.as_bytes())).expect("valid paths.json"));
-    });
-}
-
-criterion_group!(benches, criterion_benchmark, paths_json);
+criterion_group!(benches, criterion_benchmark);
 criterion_main!(benches);
