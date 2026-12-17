@@ -243,27 +243,9 @@ impl<'de> Deserialize<'de> for PrefixPlaceholder {
     where
         D: serde::Deserializer<'de>,
     {
-        RawPrefixPlaceholder::deserialize(deserializer)?
-            .into_placeholder()
-            .map_err(serde::de::Error::missing_field)
-    }
-}
-
-/// Most entries have no placeholder. Let missing fields default to `None` so
-/// Serde doesn't construct and discard a missing-field error for each file.
-fn deserialize_optional_placeholder<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<PrefixPlaceholder>, D::Error> {
-    Ok(Option::<RawPrefixPlaceholder>::deserialize(deserializer)?
-        .and_then(|raw| raw.into_placeholder().ok()))
-}
-
-impl RawPrefixPlaceholder {
-    fn into_placeholder(self) -> Result<PrefixPlaceholder, &'static str> {
-        let file_mode = self.file_mode.ok_or("file_mode")?;
-        let placeholder = self.placeholder.ok_or("prefix_placeholder")?;
-        let experimental_offsets = self.offsets.map(|groups| {
-            let shebang_length = self
+        let raw = RawPrefixPlaceholder::deserialize(deserializer)?;
+        let experimental_offsets = raw.offsets.map(|groups| {
+            let shebang_length = raw
                 .shebang_length
                 .map(|value| {
                     value
@@ -276,11 +258,11 @@ impl RawPrefixPlaceholder {
                 .into_iter()
                 .map(RawOffsetGroup::into_offset_group)
                 .collect::<Result<Vec<_>, _>>()?;
-            PrefixOffsets::new(file_mode, groups, shebang_length)
+            PrefixOffsets::new(raw.file_mode, groups, shebang_length)
         });
         Ok(PrefixPlaceholder {
-            file_mode,
-            placeholder,
+            file_mode: raw.file_mode,
+            placeholder: raw.placeholder,
             experimental_offsets,
         })
     }
@@ -301,9 +283,9 @@ struct SerializedPrefixPlaceholder<'a> {
 /// A [`PrefixPlaceholder`] as it appears in `paths.json`, before the offsets are validated.
 #[derive(Deserialize)]
 struct RawPrefixPlaceholder {
-    file_mode: Option<FileMode>,
+    file_mode: FileMode,
     #[serde(rename = "prefix_placeholder")]
-    placeholder: Option<String>,
+    placeholder: String,
     #[serde(default, deserialize_with = "deserialize_offset_groups")]
     offsets: Option<Vec<RawOffsetGroup>>,
     /// Kept as a raw value so that a malformed length invalidates the offsets rather than the
@@ -361,12 +343,7 @@ pub struct PathsEntry {
 
     /// Optionally the placeholder prefix used in the file. If this value is `None` the prefix is not
     /// present in the file.
-    #[serde(
-        default,
-        flatten,
-        deserialize_with = "deserialize_optional_placeholder",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub prefix_placeholder: Option<PrefixPlaceholder>,
 
     /// A hex representation of the SHA256 hash of the contents of the file.
@@ -1170,25 +1147,6 @@ mod test {
         assert_eq!(paths_json.paths[0].sha256, None);
         assert_eq!(paths_json.paths[0].size_in_bytes, None);
         assert!(paths_json.paths[0].prefix_placeholder.is_none());
-    }
-
-    #[test]
-    fn incomplete_placeholder_is_only_optional_in_an_entry() -> serde_json::Result<()> {
-        for fields in [
-            serde_json::json!({"file_mode": "text"}),
-            serde_json::json!({"prefix_placeholder": "/opt/conda"}),
-        ] {
-            assert!(serde_json::from_value::<PrefixPlaceholder>(fields.clone()).is_err());
-            let mut entry = fields;
-            entry["_path"] = "bin/tool".into();
-            entry["path_type"] = "hardlink".into();
-            assert!(
-                serde_json::from_value::<PathsEntry>(entry)?
-                    .prefix_placeholder
-                    .is_none()
-            );
-        }
-        Ok(())
     }
 
     #[test]

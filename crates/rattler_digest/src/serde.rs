@@ -8,11 +8,9 @@
 #![allow(clippy::doc_markdown)]
 
 use digest::{Digest, Output, OutputSizeUser};
-use serde::de::{Error, SeqAccess, Visitor, value::SeqAccessDeserializer};
+use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_with::{DeserializeAs, SerializeAs};
-use std::fmt;
-use std::marker::PhantomData;
 use std::ops::Deref;
 
 /// Deserialize the [`Output`] of a [`Digest`].
@@ -28,38 +26,28 @@ pub fn deserialize<'de, D, Dig: Digest>(deserializer: D) -> Result<Output<Dig>, 
 where
     D: Deserializer<'de>,
 {
-    deserializer.deserialize_any(DigestVisitor::<Dig>(PhantomData))
-}
-
-/// Dispatch on the wire format without allocating callbacks for each digest.
-struct DigestVisitor<Dig>(PhantomData<Dig>);
-
-impl<'de, Dig: Digest> Visitor<'de> for DigestVisitor<Dig> {
-    type Value = Output<Dig>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a hex-encoded digest string or raw digest bytes")
-    }
-
-    fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
-        super::parse_digest_from_hex::<Dig>(value)
-            .ok_or_else(|| E::custom("failed to parse digest"))
-    }
-
-    fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
-        Output::<Dig>::try_from(bytes).map_err(|_length_error| {
-            E::custom(format_args!(
-                "invalid length, expected {}, got {}",
-                <Dig as OutputSizeUser>::output_size(),
+    let expected_len = <Dig as OutputSizeUser>::output_size();
+    let check_len = |bytes: &[u8]| -> Result<Output<Dig>, String> {
+        Output::<Dig>::try_from(bytes).map_err(|_e| {
+            format!(
+                "invalid length, expected {expected_len}, got {}",
                 bytes.len()
-            ))
+            )
         })
-    }
+    };
 
-    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-        let bytes = Vec::<u8>::deserialize(SeqAccessDeserializer::new(seq))?;
-        self.visit_bytes(&bytes)
-    }
+    serde_untagged::UntaggedEnumVisitor::new()
+        .expecting("a hex-encoded digest string or raw digest bytes")
+        .string(|s| {
+            super::parse_digest_from_hex::<Dig>(s)
+                .ok_or_else(|| Error::custom("failed to parse digest"))
+        })
+        .bytes(|b| check_len(b).map_err(Error::custom))
+        .seq(|seq| {
+            let bytes: Vec<u8> = seq.deserialize()?;
+            check_len(&bytes).map_err(Error::custom)
+        })
+        .deserialize(deserializer)
 }
 
 /// Serializes the [`Output`] of a [`Digest`].
