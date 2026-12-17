@@ -4477,7 +4477,7 @@ This entry is only present in version 1 of the paths.json file.</p>
         <p>Create a new paths entry.</p>
 <h4 id="rattler.package.paths_json.PathsEntry.__init__--parameters">Parameters<a class="headerlink" href="#rattler.package.paths_json.PathsEntry.__init__--parameters" title="Permanent link">#</a></h4>
 <p>relative_path : str
-    The relative path from the root of the package
+    A non-empty path relative to the package root, without <code>..</code> components.
 no_link : bool
     Whether or not this file should be linked when installing the package
 path_type : PathType
