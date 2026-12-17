@@ -38,7 +38,7 @@
 <a href=#36 id=36 data-nosnippet>36</a>//!
 <a href=#37 id=37 data-nosnippet>37</a>//! // One streaming pass over the payload, aborted after the last hit.
 <a href=#38 id=38 data-nosnippet>38</a>//! let files = archive
-<a href=#39 id=39 data-nosnippet>39</a>//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.clone()))
+<a href=#39 id=39 data-nosnippet>39</a>//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.as_str()))
 <a href=#40 id=40 data-nosnippet>40</a>//!     .await
 <a href=#41 id=41 data-nosnippet>41</a>//!     .unwrap();
 <a href=#42 id=42 data-nosnippet>42</a>//! # drop(files);
