@@ -112,7 +112,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-aarch64/nodejs-26.13.1-ha4f402d_2.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/openssl-3.6.5-he6ad1d5_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/rust-1.100.1-h14c0543_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.1-h328a733_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.2-h328a733_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-aarch64-23.1.7-hde6636f_1.conda
@@ -190,7 +190,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/win-64/vc-14.5-h17caf24_46.conda
       - conda: https://prefix.dev/conda-forge/win-64/vc14_runtime-14.52.37029-h0e191be_46.conda
       - conda: https://prefix.dev/conda-forge/win-64/vcomp14-14.52.37029-h54d7a3b_46.conda
-      - conda: https://prefix.dev/conda-forge/win-64/wasm-pack-0.15.1-h18a1a76_0.conda
+      - conda: https://prefix.dev/conda-forge/win-64/wasm-pack-0.15.2-h5d0c3f9_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/zstd-1.6.0-h49982e4_0.conda
 packages:
 - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -1291,17 +1291,17 @@ packages:
     - __glibc >=2.17
   size: 161825330
   timestamp: 1796262357154
-- conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.1-h328a733_0.conda
-  sha256: a1ea7b995f3494a4930d823f610aeb4ff1faa36c41bd61324a7e1ee62c138539
-  md5: 71515f405afb3022bf97a65cfecb1fcb
+- conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.2-h328a733_0.conda
+  sha256: 3e12e3a4012d0b58a657f7e9c91f46140f5dc509bd3ba2a1c4e77a52c327b17f
+  md5: 2104bdc77cf213ad00adecb5a6613e31
   depends:
   - libgcc >=15
   constrains:
   - __glibc >=2.17
   license: MIT OR Apache-2.0
   run_exports: {}
-  size: 2137681
-  timestamp: 1793370070534
+  size: 2372426
+  timestamp: 1797463340605
 - conda: https://prefix.dev/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
   sha256: 83e2fd368c85e72a3adf112eb048c1fca00c50596149e2b614ab8fa12a043f4c
   md5: 1d932687c4caba0a0759fc119f7cdea9
@@ -2362,17 +2362,17 @@ packages:
     - vcomp14 >=14.52.37029
   size: 167036
   timestamp: 1796652449493
-- conda: https://prefix.dev/conda-forge/win-64/wasm-pack-0.15.1-h18a1a76_0.conda
-  sha256: 5a64f27d401a8921552bcd61576af164ffe6f63df441ec974bf669bddd5b32e3
-  md5: fbfa72ed46c6fb58f8ff64603a5d59e5
+- conda: https://prefix.dev/conda-forge/win-64/wasm-pack-0.15.2-h5d0c3f9_0.conda
+  sha256: 919d3c55ce2645e70aeb448ae15a201aedd09495fc35938a04390c42bbbc7019
+  md5: 4d8ad108cc5905e34925abd3170b8ee8
   depends:
   - vc >=14.3,<15
-  - vc14_runtime >=14.44.35208
+  - vc14_runtime >=14.44.35211
   - ucrt >=10.0.20348.0
   license: MIT OR Apache-2.0
   run_exports: {}
-  size: 2096638
-  timestamp: 1793370065726
+  size: 2369516
+  timestamp: 1797463346048
 - conda: https://prefix.dev/conda-forge/win-64/zstd-1.6.0-h49982e4_0.conda
   sha256: 695ba7625e42c1daf7d8bc1182ffa323c3792c56bda054bf29a2a4536b40b039
   md5: 2f901be419f3acb52116ad17469c9682
