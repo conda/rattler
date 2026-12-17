@@ -816,7 +816,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("config.py"),
+            relative_path: "config.py".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: Some(PrefixPlaceholder {
@@ -888,7 +888,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("data.txt"),
+            relative_path: "data.txt".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: None,
@@ -950,7 +950,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("missing-link"),
+            relative_path: "missing-link".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::SoftLink,
             prefix_placeholder: None,
@@ -1128,7 +1128,7 @@ mod test {
         fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o444)).unwrap();
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("config.py"),
+            relative_path: "config.py".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: Some(PrefixPlaceholder {

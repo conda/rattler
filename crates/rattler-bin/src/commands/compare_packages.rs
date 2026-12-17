@@ -396,12 +396,12 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
     let left: BTreeMap<&Path, &PathsEntry> = left
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_ref(), entry))
         .collect();
     let right: BTreeMap<&Path, &PathsEntry> = right
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_ref(), entry))
         .collect();
 
     let (mut changed, mut added, mut removed, mut unchanged) = (0usize, 0usize, 0usize, 0usize);

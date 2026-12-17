@@ -1639,7 +1639,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink("libx.so", pkg.join("lib/libx.so.1")).unwrap();
         let entry = |path: &str, path_type, mode: Option<FileMode>| PathsEntry {
-            relative_path: PathBuf::from(path),
+            relative_path: path.parse().expect("valid package path"),
             path_type,
             prefix_placeholder: mode.map(|file_mode| PrefixPlaceholder {
                 file_mode,
@@ -1727,7 +1727,7 @@ mod tests {
             paths: paths
                 .into_iter()
                 .map(|p| PathsEntry {
-                    relative_path: PathBuf::from(p),
+                    relative_path: p.parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
                     no_link: false,

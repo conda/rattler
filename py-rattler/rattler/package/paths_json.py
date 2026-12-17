@@ -251,7 +251,7 @@ class PathsEntry:
         Parameters
         ----------
         relative_path : str
-            The relative path from the root of the package
+            A non-empty path relative to the package root, without `..` components.
         no_link : bool
             Whether or not this file should be linked when installing the package
         path_type : PathType

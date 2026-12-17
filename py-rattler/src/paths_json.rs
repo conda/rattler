@@ -8,7 +8,8 @@ use pyo3::{
 };
 use pyo3_async_runtimes::tokio::future_into_py;
 use rattler_conda_types::package::{
-    FileMode, OffsetRanges, PackageFile, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+    FileMode, OffsetRanges, PackageFile, PackageRelativePath, PathType, PathsEntry, PathsJson,
+    PrefixPlaceholder,
 };
 use rattler_package_streaming::seek::read_package_file;
 use url::Url;
@@ -229,7 +230,8 @@ impl PyPathsEntry {
         let sha256 = sha256.map(sha256_from_pybytes).transpose()?;
         Ok(Self {
             inner: PathsEntry {
-                relative_path,
+                relative_path: PackageRelativePath::try_from(relative_path)
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?,
                 no_link,
                 path_type: path_type.into(),
                 prefix_placeholder: prefix_placeholder.map(Into::into),
@@ -242,13 +244,15 @@ impl PyPathsEntry {
     /// The relative path from the root of the package
     #[getter]
     pub fn relative_path(&self) -> PathBuf {
-        self.inner.relative_path.clone()
+        self.inner.relative_path.to_path_buf()
     }
 
     /// Set the relative path from the root of the package
     #[setter]
-    pub fn set_relative_path(&mut self, path: PathBuf) {
-        self.inner.relative_path = path;
+    pub fn set_relative_path(&mut self, path: PathBuf) -> PyResult<()> {
+        self.inner.relative_path = PackageRelativePath::try_from(path)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(())
     }
 
     /// Whether or not this file should be linked or not when installing the package.

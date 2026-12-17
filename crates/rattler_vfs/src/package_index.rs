@@ -660,11 +660,10 @@ fn scan(path: &Path, f: impl FnOnce(&[u8]) -> ScanResult) -> Option<ScanResult> 
 mod tests {
     use super::*;
     use rattler_conda_types::package::{PathsEntry, PrefixPlaceholder};
-    use std::path::PathBuf;
 
     fn entry(path: &str, placeholder: Option<FileMode>) -> PathsEntry {
         PathsEntry {
-            relative_path: PathBuf::from(path),
+            relative_path: path.parse().expect("valid package path"),
             path_type: PathType::HardLink,
             prefix_placeholder: placeholder.map(|file_mode| PrefixPlaceholder {
                 file_mode,

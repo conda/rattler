@@ -13,6 +13,7 @@ mod no_link;
 mod no_softlink;
 mod package_metadata;
 mod paths;
+mod relative_path;
 mod run_exports;
 
 use std::io::Read;
@@ -36,6 +37,7 @@ pub use {
         FileMode, InvalidOffsetsError, OffsetEncoding, OffsetGroup, OffsetRanges, PathType,
         PathsEntry, PathsJson, PrefixOffsets, PrefixPlaceholder,
     },
+    relative_path::{InvalidPackageRelativePath, PackageRelativePath},
     run_exports::RunExportsJson,
 };
 

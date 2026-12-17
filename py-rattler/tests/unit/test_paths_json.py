@@ -1,6 +1,18 @@
 from pathlib import Path
 
+import pytest
+
 from rattler import PathsEntry, PathsJson, PathType
+
+
+def test_invalid_package_path() -> None:
+    with pytest.raises(ValueError):
+        PathsEntry("../file", False, PathType("hardlink"), None, None, None)
+
+    entry = PathsEntry("bin/tool", False, PathType("hardlink"), None, None, None)
+    with pytest.raises(ValueError):
+        entry.relative_path = "x/../file"
+    assert entry.relative_path == Path("bin/tool")
 
 
 def test_paths_json_sort() -> None:

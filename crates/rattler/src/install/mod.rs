@@ -476,7 +476,7 @@ pub async fn link_package(
                 Ok(Ok(Some(linked_file))) => linked_file,
                 Ok(Ok(None)) => return Ok(vec![]),
                 Ok(Err(e)) => {
-                    return Err(InstallError::FailedToLink(entry.relative_path.clone(), e));
+                    return Err(InstallError::FailedToLink(entry.relative_path.into(), e));
                 }
                 Err(Ok(payload)) => std::panic::resume_unwind(payload),
                 Err(Err(_err)) => return Err(InstallError::Cancelled),
@@ -486,7 +486,7 @@ pub async fn link_package(
             let paths_entry = prefix_record::PathsEntry {
                 relative_path: result.relative_path,
                 original_path: if is_clobber {
-                    Some(entry.relative_path)
+                    Some(entry.relative_path.into())
                 } else {
                     None
                 },
@@ -862,7 +862,7 @@ pub fn link_package_sync(
             } else {
                 let entry = link_path.entry;
                 reflinked_paths_entries.push(prefix_record::PathsEntry {
-                    relative_path: entry.relative_path,
+                    relative_path: entry.relative_path.into(),
                     path_type: entry.path_type.into(),
                     no_link: entry.no_link,
                     sha256: entry.sha256,
@@ -917,7 +917,7 @@ pub fn link_package_sync(
                     Ok(None) => continue,
                     Err(e) => {
                         return vec![Err(InstallError::FailedToLink(
-                            entry.relative_path.clone(),
+                            entry.relative_path.into(),
                             e,
                         ))];
                     }
@@ -1044,7 +1044,7 @@ fn compute_paths(
                 .get_python_noarch_target_path(&entry.relative_path)
                 .to_path_buf()
         } else {
-            entry.relative_path.clone()
+            entry.relative_path.to_path_buf()
         };
 
         final_paths.push((entry.clone(), path));
@@ -1671,7 +1671,6 @@ mod test {
         use rattler_conda_types::package::{
             FileMode, IndexJson, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
         };
-        use std::path::PathBuf;
 
         let temp_dir = tempdir().unwrap();
         let package_dir = temp_dir.path().join("pkg");
@@ -1694,7 +1693,7 @@ mod test {
         let paths_json = PathsJson {
             paths: vec![
                 PathsEntry {
-                    relative_path: PathBuf::from("link.txt"),
+                    relative_path: "link.txt".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::SoftLink,
                     prefix_placeholder: None,
@@ -1707,7 +1706,7 @@ mod test {
                     size_in_bytes: Some(14),
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("patched.txt"),
+                    relative_path: "patched.txt".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::HardLink,
                     prefix_placeholder: Some(PrefixPlaceholder {

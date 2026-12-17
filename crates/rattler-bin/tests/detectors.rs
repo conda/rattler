@@ -185,7 +185,7 @@ fn write_package(
         std::fs::write(&path, contents).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         paths.push(PathsEntry {
-            relative_path: relative,
+            relative_path: relative.try_into().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: None,

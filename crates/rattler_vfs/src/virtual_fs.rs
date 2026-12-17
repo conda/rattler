@@ -963,7 +963,7 @@ mod tests {
         let paths_json = PathsJson {
             paths: vec![
                 PathsEntry {
-                    relative_path: PathBuf::from("lib/libfoo.so"),
+                    relative_path: "lib/libfoo.so".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -971,7 +971,7 @@ mod tests {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("lib/libfoo.so.1"),
+                    relative_path: "lib/libfoo.so.1".parse().expect("valid package path"),
                     path_type: PathType::SoftLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -979,7 +979,7 @@ mod tests {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("lib/libbar.so"),
+                    relative_path: "lib/libbar.so".parse().expect("valid package path"),
                     path_type: PathType::SoftLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -987,7 +987,7 @@ mod tests {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("etc/config.txt"),
+                    relative_path: "etc/config.txt".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: Some(PrefixPlaceholder {
                         file_mode: FileMode::Text,
@@ -999,7 +999,7 @@ mod tests {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("bin/run.sh"),
+                    relative_path: "bin/run.sh".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: Some(PrefixPlaceholder {
                         file_mode: FileMode::Text,
@@ -1033,7 +1033,7 @@ mod tests {
     /// A `PathsEntry` for a plain hard-linked file.
     fn plain_entry(path: &str) -> PathsEntry {
         PathsEntry {
-            relative_path: PathBuf::from(path),
+            relative_path: path.parse().expect("valid package path"),
             path_type: PathType::HardLink,
             prefix_placeholder: None,
             no_link: false,
@@ -1422,7 +1422,7 @@ mod tests {
 
         let paths_json = PathsJson {
             paths: vec![PathsEntry {
-                relative_path: PathBuf::from("bin/real_tool"),
+                relative_path: "bin/real_tool".parse().expect("valid package path"),
                 path_type: PathType::HardLink,
                 prefix_placeholder: None,
                 no_link: false,
@@ -1505,7 +1505,9 @@ mod tests {
         // Build PathsJson with a prefix placeholder but NO precomputed offsets
         let paths_json = PathsJson {
             paths: vec![PathsEntry {
-                relative_path: PathBuf::from("python-scripts/myscript"),
+                relative_path: "python-scripts/myscript"
+                    .parse()
+                    .expect("valid package path"),
                 path_type: PathType::HardLink,
                 prefix_placeholder: Some(PrefixPlaceholder {
                     file_mode: FileMode::Text,
@@ -1620,7 +1622,7 @@ mod tests {
 
         let paths_json = PathsJson {
             paths: vec![PathsEntry {
-                relative_path: PathBuf::from("libx.so"),
+                relative_path: "libx.so".parse().expect("valid package path"),
                 path_type: PathType::HardLink,
                 prefix_placeholder: Some(PrefixPlaceholder {
                     file_mode: FileMode::Binary,

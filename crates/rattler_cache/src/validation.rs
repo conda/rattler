@@ -218,7 +218,7 @@ pub fn validate_package_directory_from_paths(
         .with_min_len(1000)
         .try_for_each(|entry| {
             validate_package_entry(package_dir, entry, mode)
-                .map_err(|e| (entry.relative_path.clone(), e))
+                .map_err(|e| (entry.relative_path.to_path_buf(), e))
         })
 }
 
@@ -415,7 +415,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::HashMismatch(_, _)
-            )) if path == entry.relative_path
+            )) if path == entry.relative_path.as_ref()
         );
     }
 
@@ -466,7 +466,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::ExpectedSymlink
-            )) if path == entry.relative_path
+            )) if path == entry.relative_path.as_ref()
         );
     }
 
