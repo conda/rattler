@@ -54,7 +54,8 @@ use archspec::cpu::Microarchitecture;
 use libc::DetectLibCError;
 use linux::ParseLinuxVersionError;
 use rattler_conda_types::{
-    GenericVirtualPackage, PackageName, ParseVersionError, Subdir, Version, package::BuildString,
+    GenericVirtualPackage, PackageName, ParseStrictness, ParseVersionError, Subdir, Version,
+    package::BuildString,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -769,7 +770,10 @@ impl EnvOverride for Linux {
     const DEFAULT_ENV_NAME: &'static str = "CONDA_OVERRIDE_LINUX";
 
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
-        Ok(Self::from(Version::from_str(env_var_value)?))
+        Ok(Self::from(Version::from_str(
+            env_var_value,
+            ParseStrictness::Strict,
+        )?))
     }
 
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -829,7 +833,7 @@ impl EnvOverride for LibC {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
             family: "glibc".into(),
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
 
@@ -878,7 +882,7 @@ impl From<Version> for Cuda {
 impl EnvOverride for Cuda {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -943,8 +947,11 @@ impl CudaArch {
     /// See [`cuda::cuda_info`] for the `cache_dir` semantics.
     pub fn current(cache_dir: Option<&Path>) -> Option<Self> {
         cuda::cuda_arch(cache_dir).map(|arch_info| Self {
-            version: Version::from_str(&format!("{}.{}", arch_info.major, arch_info.minor))
-                .unwrap_or_else(|_| Version::major(u64::from(arch_info.major))),
+            version: Version::from_str(
+                &format!("{}.{}", arch_info.major, arch_info.minor),
+                ParseStrictness::Strict,
+            )
+            .unwrap_or_else(|_| Version::major(u64::from(arch_info.major))),
         })
     }
 
@@ -967,7 +974,7 @@ impl EnvOverride for CudaArch {
             )));
         }
 
-        let version = Version::from_str(env_var_value)?;
+        let version = Version::from_str(env_var_value, ParseStrictness::Strict)?;
         Ok(Self { version })
     }
 
@@ -1365,7 +1372,7 @@ impl From<Version> for Osx {
 impl EnvOverride for Osx {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1425,7 +1432,7 @@ impl From<Version> for Ios {
 impl EnvOverride for Ios {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1485,7 +1492,7 @@ impl From<Version> for Android {
 impl EnvOverride for Android {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1543,7 +1550,7 @@ impl From<Version> for Windows {
 impl EnvOverride for Windows {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Some(Version::from_str(env_var_value)?),
+            version: Some(Version::from_str(env_var_value, ParseStrictness::Strict)?),
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1554,7 +1561,7 @@ impl EnvOverride for Windows {
 
 #[cfg(test)]
 mod test {
-    use std::{env, str::FromStr};
+    use std::env;
 
     use rattler_conda_types::Version;
 
@@ -1632,7 +1639,7 @@ mod test {
     fn parse_libc() {
         let v = "1.23";
         let res = LibC {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
             family: "glibc".into(),
         };
         let env_var_name = format!("{}_{}", LibC::DEFAULT_ENV_NAME, "12345511231");
@@ -1673,7 +1680,7 @@ mod test {
     fn parse_libc_invalid_family_chars() {
         let libc = LibC {
             family: "glibc 2.34 (Ubuntu)".into(),
-            version: Version::from_str("2.34").unwrap(),
+            version: Version::from_str("2.34", ParseStrictness::Strict).unwrap(),
         };
         let pkg: GenericVirtualPackage = libc.into();
         assert_eq!(pkg.name.as_normalized(), "__glibc_2_34__ubuntu_");
@@ -1683,7 +1690,7 @@ mod test {
     fn parse_cuda() {
         let v = "1.234";
         let res = Cuda {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
         };
         let env_var_name = format!("{}_{}", Cuda::DEFAULT_ENV_NAME, "12345511231");
         unsafe {
@@ -1714,7 +1721,7 @@ mod test {
     fn parse_osx() {
         let v = "2.345";
         let res = Osx {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
         };
         let env_var_name = format!("{}_{}", Osx::DEFAULT_ENV_NAME, "12345511231");
         unsafe {
@@ -1845,7 +1852,10 @@ mod test {
         let riscv = VirtualPackages::baseline_for_platform(Subdir::LinuxRiscv64);
         let libc = riscv.libc.expect("__glibc should be present");
         assert_eq!(libc.family, "glibc");
-        assert_eq!(libc.version, Version::from_str("2.39").unwrap());
+        assert_eq!(
+            libc.version,
+            Version::from_str("2.39", ParseStrictness::Strict).unwrap()
+        );
 
         // Other Linux platforms keep the RHEL 8 baseline.
         assert_eq!(
@@ -1853,7 +1863,7 @@ mod test {
                 .libc
                 .expect("__glibc should be present")
                 .version,
-            Version::from_str("2.28").unwrap()
+            Version::from_str("2.28", ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -1954,7 +1964,10 @@ mod test {
             .into_generic_virtual_packages()
             .find(|pkg| pkg.name.as_normalized() == "__ios")
             .expect("__ios should be present");
-        assert_eq!(ios.version, Version::from_str("15.0").unwrap());
+        assert_eq!(
+            ios.version,
+            Version::from_str("15.0", ParseStrictness::Strict).unwrap()
+        );
 
         // Cross-compiling to an android-* subdir yields __android plus __unix,
         // but not __linux.
@@ -1983,7 +1996,10 @@ mod test {
             .into_generic_virtual_packages()
             .find(|pkg| pkg.name.as_normalized() == "__android")
             .expect("__android should be present");
-        assert_eq!(android.version, Version::from_str("21").unwrap());
+        assert_eq!(
+            android.version,
+            Version::from_str("21", ParseStrictness::Strict).unwrap()
+        );
     }
 
     #[test]
@@ -2017,13 +2033,22 @@ mod test {
     fn test_parse_cuda_arch() {
         // Test parsing valid version format
         let cuda_arch = CudaArch::parse_version("8.6").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("8.6").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("8.6", ParseStrictness::Strict).unwrap()
+        );
 
         let cuda_arch = CudaArch::parse_version("7.5").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("7.5").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("7.5", ParseStrictness::Strict).unwrap()
+        );
 
         let cuda_arch = CudaArch::parse_version("9.0").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("9.0").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("9.0", ParseStrictness::Strict).unwrap()
+        );
 
         // Test invalid version format (should return error)
         assert!(CudaArch::parse_version("invalid").is_err());
@@ -2036,7 +2061,10 @@ mod test {
             let result = CudaArch::detect(Some(&Override::EnvVar(env_var_name.clone()))).unwrap();
             assert!(result.is_some());
             let cuda_arch = result.unwrap();
-            assert_eq!(cuda_arch.version, Version::from_str("7.5").unwrap());
+            assert_eq!(
+                cuda_arch.version,
+                Version::from_str("7.5", ParseStrictness::Strict).unwrap()
+            );
         });
     }
 
@@ -2089,7 +2117,10 @@ mod test {
             "cuda_arch should be present when cuda is present"
         );
         let cuda_arch = packages.cuda_arch.unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("8.6").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("8.6", ParseStrictness::Strict).unwrap()
+        );
 
         // Case 4: Empty string cuda override (disables cuda) - cuda_arch should be None
         let cuda_override = Override::String("".to_string());
@@ -2134,11 +2165,14 @@ mod test {
     #[test]
     fn amdgpu_arch_override_requires_isa_version() {
         let arch = AmdGpuArch::parse_version("9.0.10").unwrap();
-        assert_eq!(arch.version, Version::from_str("9.0.10").unwrap());
+        assert_eq!(
+            arch.version,
+            Version::from_str("9.0.10", ParseStrictness::Strict).unwrap()
+        );
         // Components are decimal integers; leading zeros normalize away.
         assert_eq!(
             AmdGpuArch::parse_version("11.05.1").unwrap().version,
-            Version::from_str("11.5.1").unwrap()
+            Version::from_str("11.5.1", ParseStrictness::Strict).unwrap()
         );
 
         for invalid in ["gfx90a", "9.0", "9", "9.0.10.0", "9.0.a"] {
@@ -2150,7 +2184,10 @@ mod test {
             let arch = AmdGpuArch::detect(Some(&Override::EnvVar(env_var_name.clone())))
                 .unwrap()
                 .expect("override should apply");
-            assert_eq!(arch.version, Version::from_str("11.0.0").unwrap());
+            assert_eq!(
+                arch.version,
+                Version::from_str("11.0.0", ParseStrictness::Strict).unwrap()
+            );
         });
 
         let generic: GenericVirtualPackage = arch.into();
@@ -2181,7 +2218,7 @@ mod test {
         assert_eq!(packages.amdgpu, Some(AmdGpu));
         assert_eq!(
             packages.amdgpu_arch.map(|arch| arch.version),
-            Some(Version::from_str("11.0.0").unwrap())
+            Some(Version::from_str("11.0.0", ParseStrictness::Strict).unwrap())
         );
 
         // Presence forced on while the arch is forced off: __amdgpu without

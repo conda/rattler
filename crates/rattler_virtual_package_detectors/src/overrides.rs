@@ -8,10 +8,10 @@
 //! own CEPs give their variables: `CONDA_OVERRIDE_ARCHSPEC` sets the build
 //! string and `CONDA_OVERRIDE_UNIX` has no effect.
 
-use std::{ffi::OsString, str::FromStr};
+use std::ffi::OsString;
 
 use rattler_conda_types::{
-    ParseVersionError, Version, virtual_package_detector::VirtualPackageName,
+    ParseStrictness, ParseVersionError, Version, virtual_package_detector::VirtualPackageName,
 };
 use rattler_shell::environment::EnvironmentSnapshot;
 use thiserror::Error;
@@ -96,7 +96,8 @@ pub fn parse_override_for(
             }
             validate_build_string(variable, &value)?;
             Ok(Some(OverrideValue::Present(DetectedVersion {
-                version: Version::from_str("1").expect("a literal version"),
+                version: Version::from_str("1", ParseStrictness::Strict)
+                    .expect("a literal version"),
                 build_string: value,
             })))
         }
@@ -124,9 +125,11 @@ pub fn parse_override(
         Some((version, build_string)) => (version, build_string),
         None => (value, "0"),
     };
-    let version = Version::from_str(version).map_err(|source| OverrideError::InvalidVersion {
-        variable: variable.to_string(),
-        source,
+    let version = Version::from_str(version, ParseStrictness::Strict).map_err(|source| {
+        OverrideError::InvalidVersion {
+            variable: variable.to_string(),
+            source,
+        }
     })?;
     validate_build_string(variable, build_string)?;
     Ok(Some(OverrideValue::Present(DetectedVersion {
@@ -168,14 +171,14 @@ mod tests {
         assert_eq!(
             parse(Some("5.0.10")).unwrap(),
             Some(OverrideValue::Present(DetectedVersion {
-                version: Version::from_str("5.0.10").unwrap(),
+                version: Version::from_str("5.0.10", ParseStrictness::Strict).unwrap(),
                 build_string: "0".to_string(),
             }))
         );
         assert_eq!(
             parse(Some("5.0.10=h1")).unwrap(),
             Some(OverrideValue::Present(DetectedVersion {
-                version: Version::from_str("5.0.10").unwrap(),
+                version: Version::from_str("5.0.10", ParseStrictness::Strict).unwrap(),
                 build_string: "h1".to_string(),
             }))
         );
@@ -208,7 +211,7 @@ mod tests {
         assert_eq!(
             parse_override_for(&archspec, "CONDA_OVERRIDE_ARCHSPEC", Some("zen3".into())).unwrap(),
             Some(OverrideValue::Present(DetectedVersion {
-                version: Version::from_str("1").unwrap(),
+                version: Version::from_str("1", ParseStrictness::Strict).unwrap(),
                 build_string: "zen3".to_string(),
             }))
         );

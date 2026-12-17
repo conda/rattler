@@ -1990,7 +1990,7 @@ mod tests {
 
         let mut record = PackageRecord::new(
             PackageName::from_str("numpy").unwrap(),
-            Version::from_str("1.24.0").unwrap(),
+            Version::from_str("1.24.0", ParseStrictness::Strict).unwrap(),
             "py310h1234_0".parse::<BuildString>().unwrap(),
         );
         record.license_family = Some("MIT".to_string());
@@ -2242,7 +2242,7 @@ mod tests {
         )
         .unwrap();
         let version_spec = match_spec.version.unwrap();
-        let version = Version::from_str("0.4.1").unwrap();
+        let version = Version::from_str("0.4.1", ParseStrictness::Strict).unwrap();
         assert!(version_spec.matches(&version));
     }
 
@@ -2260,7 +2260,7 @@ mod tests {
                 match_spec
                     .version
                     .unwrap()
-                    .matches(&Version::from_str("3.7b_").unwrap())
+                    .matches(&Version::from_str("3.7b_", ParseStrictness::Strict).unwrap())
             );
 
             let match_spec = MatchSpec::from_str("tmux==3.7b_", strictness).unwrap();

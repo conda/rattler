@@ -145,13 +145,13 @@ impl PythonInfo {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     use super::*;
 
     #[test]
     fn site_packages_path_must_stay_inside_prefix() {
-        let version = Version::from_str("3.13.0").unwrap();
+        let version = Version::from_str("3.13.0", ParseStrictness::Strict).unwrap();
         let info = |path| PythonInfo::from_version(&version, Some(path), Subdir::Linux64);
 
         assert_eq!(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { Version } from "./Version";
+import { Version, VersionWithSource } from "./Version";
 
 describe("Version", () => {
     describe("constructor", () => {
@@ -8,6 +8,18 @@ describe("Version", () => {
             expect(new Version("2!2024.1alpha3+4.5.6").toString()).toBe(
                 "2!2024.1alpha3+4.5.6",
             );
+        });
+        it("should read dashes as underscores unless strict", () => {
+            expect(new Version("1.0-rc1").toString()).toBe("1.0_rc1");
+            expect(new Version("1.0-rc1", "lenient").toString()).toBe(
+                "1.0_rc1",
+            );
+            expect(() => new Version("1.0-rc1", "strict")).toThrow();
+            expect(() => new Version("1-2_3")).toThrow();
+        });
+        it("should store the normalized source when lenient", () => {
+            expect(new VersionWithSource("1.00-rc1").source).toBe("1.00_rc1");
+            expect(() => new VersionWithSource("1.00-rc1", "strict")).toThrow();
         });
     });
     describe("toString", () => {

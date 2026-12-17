@@ -13,8 +13,11 @@ use std::fmt::{Debug, Formatter};
 use std::str::FromStr;
 
 use crate::UrlOrPath;
-use rattler_conda_types::package::{CondaArchiveIdentifier, DistArchiveIdentifier};
 use rattler_conda_types::{BuildNumber, ChannelUrl, NoArchType, PackageName, VersionWithSource};
+use rattler_conda_types::{
+    ParseStrictness,
+    package::{CondaArchiveIdentifier, DistArchiveIdentifier},
+};
 use url::Url;
 
 /// A helper struct that wraps all fields of a [`CondaPackageData`] that can be
@@ -53,7 +56,8 @@ impl LocationDerivedFields {
             .and_then(|a| {
                 Some((
                     PackageName::new_unchecked(a.identifier.name.clone()),
-                    VersionWithSource::from_str(&a.identifier.version).ok()?,
+                    VersionWithSource::from_str(&a.identifier.version, ParseStrictness::Strict)
+                        .ok()?,
                     a.identifier.build_string.clone(),
                 ))
             })

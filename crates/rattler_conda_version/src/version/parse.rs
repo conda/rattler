@@ -1,7 +1,7 @@
 use super::{Component, StrictVersion, Version};
-use crate::version::flags::Flags;
 use crate::version::segment::Segment;
 use crate::version::{ComponentVec, SegmentVec};
+use crate::{ParseStrictness, version::flags::Flags};
 use nom::branch::alt;
 use nom::character::complete::{alpha1, char, digit1, one_of};
 use nom::combinator::{map, opt};
@@ -10,6 +10,7 @@ use nom::sequence::terminated;
 use nom::{IResult, Parser};
 use smallvec::SmallVec;
 use std::{
+    borrow::Cow,
     convert::Into,
     default::Default,
     error::Error,
@@ -411,19 +412,57 @@ pub(crate) fn version_parser(input: &str) -> IResult<&str, Version, ParseVersion
     ))
 }
 
+/// Rewrites the `-` in `input` to `_` when `strictness` is lenient.
+///
+/// Versions cannot contain `-`, but existing metadata (e.g. dependencies in repodata) uses it as a
+/// segment separator. Like conda, lenient parsing reads those dashes as underscores as long as the
+/// version does not use underscores as well. Otherwise `input` is returned unchanged, and
+/// [`version_parser`] rejects any dashes it contains.
+pub(crate) fn normalize_dashes(input: &str, strictness: ParseStrictness) -> Cow<'_, str> {
+    match strictness {
+        ParseStrictness::Lenient if input.contains('-') && !input.contains('_') => {
+            Cow::Owned(input.replace('-', "_"))
+        }
+        ParseStrictness::Lenient | ParseStrictness::Strict => Cow::Borrowed(input),
+    }
+}
+
+impl Version {
+    /// Parses a conda version literal with the requested strictness.
+    ///
+    /// [`ParseStrictness::Strict`] rejects any `-` because package filenames use it to separate
+    /// the name, version, and build string. [`ParseStrictness::Lenient`] reads `-` as `_`, like
+    /// conda, unless the version also contains `_`. The parsed version is displayed with `_`.
+    ///
+    /// The [`FromStr`] implementation, which `str::parse` and deserialization use, parses
+    /// strictly.
+    ///
+    /// ```
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.2-10", ParseStrictness::Lenient).unwrap();
+    /// assert_eq!(version.to_string(), "1.2_10");
+    /// assert!(Version::from_str("1.2-10", ParseStrictness::Strict).is_err());
+    /// ```
+    pub fn from_str(source: &str, strictness: ParseStrictness) -> Result<Self, ParseVersionError> {
+        match version_parser(&normalize_dashes(source, strictness)) {
+            Ok(("", version)) => Ok(version),
+            Ok(_) => Err(ParseVersionError::new(
+                source,
+                ParseVersionErrorKind::ExpectedEof,
+            )),
+            Err(nom::Err::Failure(e) | nom::Err::Error(e)) => {
+                Err(ParseVersionError::new(source, e))
+            }
+            Err(_) => unreachable!("not streaming, so no other error possible"),
+        }
+    }
+}
+
 impl FromStr for Version {
     type Err = ParseVersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match version_parser(s) {
-            Ok(("", version)) => Ok(version),
-            Ok(_) => Err(ParseVersionError::new(
-                s,
-                ParseVersionErrorKind::ExpectedEof,
-            )),
-            Err(nom::Err::Failure(e) | nom::Err::Error(e)) => Err(ParseVersionError::new(s, e)),
-            Err(_) => unreachable!("not streaming, so no other error possible"),
-        }
+        Version::from_str(s, ParseStrictness::Strict)
     }
 }
 
@@ -431,25 +470,30 @@ impl FromStr for StrictVersion {
     type Err = ParseVersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(StrictVersion::from(Version::from_str(s)?))
+        Ok(StrictVersion::from(Version::from_str(
+            s,
+            ParseStrictness::Strict,
+        )?))
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::{ParseVersionErrorKind, Version};
-    use crate::version::SegmentFormatter;
     use crate::version::parse::version_parser;
+    use crate::{ParseStrictness, version::SegmentFormatter};
     use serde::Serialize;
     use std::collections::BTreeMap;
     use std::path::Path;
-    use std::str::FromStr;
 
     #[test]
     fn test_parse_star() {
         assert_eq!(
             version_parser("1.*"),
-            Ok((".*", Version::from_str("1").unwrap()))
+            Ok((
+                ".*",
+                Version::from_str("1", ParseStrictness::Strict).unwrap()
+            ))
         );
     }
 
@@ -494,7 +538,7 @@ mod test {
 
         let mut index_map: BTreeMap<String, VersionOrError> = BTreeMap::default();
         for version_str in versions {
-            let version_or_error = match Version::from_str(version_str) {
+            let version_or_error = match Version::from_str(version_str, ParseStrictness::Strict) {
                 Ok(version) => {
                     assert_eq!(version_str, version.to_string().as_str());
                     VersionOrError::Version(version)
@@ -511,10 +555,41 @@ mod test {
     fn test_dash_not_allowed() {
         for version in ["1.0-rc1", "1-2", "1.0.1-", "-1", "1!-1", "1+local-1", "1_-"] {
             assert_eq!(
-                Version::from_str(version).unwrap_err().kind,
+                Version::from_str(version, ParseStrictness::Strict)
+                    .unwrap_err()
+                    .kind,
                 ParseVersionErrorKind::DashNotAllowed,
                 "{version}"
             );
+        }
+    }
+
+    /// Lenient parsing reads `-` as `_` unless the version mixes both.
+    #[test]
+    fn test_lenient_dash() {
+        for (version, expected) in [
+            ("1.0-rc1", "1.0_rc1"),
+            ("1-2-3", "1_2_3"),
+            ("1.0.1-", "1.0.1_"),
+            ("1!1.2-10+local-1", "1!1.2_10+local_1"),
+        ] {
+            let parsed = Version::from_str(version, ParseStrictness::Lenient).unwrap();
+            assert_eq!(
+                parsed,
+                Version::from_str(expected, ParseStrictness::Strict).unwrap(),
+                "{version}"
+            );
+            assert_eq!(parsed.to_string(), expected, "{version}");
+        }
+
+        for version in ["1-2_3", "1_-"] {
+            let error = Version::from_str(version, ParseStrictness::Lenient).unwrap_err();
+            assert_eq!(
+                error.kind,
+                ParseVersionErrorKind::DashNotAllowed,
+                "{version}"
+            );
+            assert_eq!(error.version, version);
         }
     }
 
@@ -534,7 +609,7 @@ mod test {
             }
 
             let (version, debug_parsed) = line.split_once('=').unwrap();
-            let parsed_version = Version::from_str(version).unwrap();
+            let parsed_version = Version::from_str(version, ParseStrictness::Strict).unwrap();
             let parsed_version_debug_string = format!(
                 "{:?}",
                 SegmentFormatter::new(

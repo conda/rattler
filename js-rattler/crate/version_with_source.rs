@@ -1,9 +1,8 @@
-use rattler_conda_types::VersionWithSource;
-use std::str::FromStr;
+use rattler_conda_types::{ParseStrictness, VersionWithSource};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen_futures::js_sys::JsString;
 
-use crate::{JsError, version::JsVersion};
+use crate::{JsError, parse_strictness::JsParseStrictness, version::JsVersion};
 
 /// Holds a version and the string it was created from. This is useful if you
 /// want to retain the original string the version was created from. This might
@@ -42,10 +41,23 @@ impl AsRef<VersionWithSource> for JsVersionWithSource {
 
 #[wasm_bindgen(js_class = "VersionWithSource")]
 impl JsVersionWithSource {
+    /// Constructs a new `VersionWithSource` from a string representation.
     #[wasm_bindgen(constructor)]
-    pub fn new(source: &str) -> Result<Self, JsError> {
+    pub fn new(
+        #[wasm_bindgen(param_description = "The string representation of the version.")]
+        source: &str,
+        #[wasm_bindgen(
+            param_description = "The strictness of the parser. Defaults to `\"lenient\"`, which reads `-` as `_`, also in the stored source. `\"strict\"` rejects `-`."
+        )]
+        parse_strictness: Option<JsParseStrictness>,
+    ) -> Result<Self, JsError> {
+        let parse_strictness = parse_strictness
+            .map(TryFrom::try_from)
+            .transpose()?
+            .unwrap_or(ParseStrictness::Lenient);
+
         Ok(Self {
-            inner: VersionWithSource::from_str(source)?,
+            inner: VersionWithSource::from_str(source, parse_strictness)?,
         })
     }
 

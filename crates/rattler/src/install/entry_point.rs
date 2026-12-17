@@ -305,7 +305,7 @@ fn set_validated_entry_point_executable(
 mod test {
     use super::ensure_entry_point_relative_path;
     use crate::install::PythonInfo;
-    use rattler_conda_types::package::EntryPoint;
+    use rattler_conda_types::{ParseStrictness, package::EntryPoint};
     use rattler_conda_types::{Subdir, Version};
     use std::path::{Path, PathBuf};
     use std::str::FromStr;
@@ -353,8 +353,12 @@ mod test {
             "/prefix",
             false,
             &EntryPoint::from_str("jupyter-lab = jupyterlab.labapp:main").unwrap(),
-            &PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, Subdir::Linux64)
-                .unwrap(),
+            &PythonInfo::from_version(
+                &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+                None,
+                Subdir::Linux64,
+            )
+            .unwrap(),
         );
         insta::assert_snapshot!(script);
 
@@ -362,8 +366,12 @@ mod test {
             "/prefix",
             true,
             &EntryPoint::from_str("jupyter-lab = jupyterlab.labapp:main").unwrap(),
-            &PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, Subdir::Linux64)
-                .unwrap(),
+            &PythonInfo::from_version(
+                &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+                None,
+                Subdir::Linux64,
+            )
+            .unwrap(),
         );
         insta::assert_snapshot!("windows", script);
     }

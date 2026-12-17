@@ -13,7 +13,21 @@ def test_version_trailing_underscore() -> None:
 @pytest.mark.parametrize("version", ["1.0-", "1.0-rc1", "1-2-3", "1.0+3.4-dev"])
 def test_version_dash_not_allowed(version: str) -> None:
     with pytest.raises(InvalidVersionError, match="'-' is not allowed in versions"):
-        Version(version)
+        Version(version, strict=True)
+    with pytest.raises(InvalidVersionError, match="'-' is not allowed in versions"):
+        VersionWithSource(version, strict=True)
+
+
+def test_version_lenient_dash() -> None:
+    """Lenient parsing reads `-` as `_` unless the version mixes both."""
+    assert str(Version("1.0-rc1")) == "1.0_rc1"
+    assert Version("1.2-10") == Version("1.2_10")
+    with pytest.raises(InvalidVersionError, match="'-' is not allowed in versions"):
+        Version("1-2_3")
+
+    with_source = VersionWithSource("1.00-rc1")
+    assert str(with_source) == "1.00_rc1"
+    assert with_source == Version("1.0_rc1")
 
 
 def test_compare_with_source() -> None:

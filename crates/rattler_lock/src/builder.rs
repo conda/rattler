@@ -596,7 +596,7 @@ mod test {
     use std::str::FromStr;
 
     use rattler_conda_types::{
-        MatchSpec, PackageName, PackageRecord, ParseMatchSpecOptions,
+        MatchSpec, PackageName, PackageRecord, ParseMatchSpecOptions, ParseStrictness,
         ParseStrictness::Strict,
         RepodataRevision, Subdir, Version,
         package::{BuildString, DistArchiveIdentifier},
@@ -614,7 +614,7 @@ mod test {
             subdir: "linux-64".into(),
             ..PackageRecord::new(
                 PackageName::new_unchecked("foobar"),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build".parse::<BuildString>().unwrap(),
             )
         };
@@ -706,7 +706,7 @@ mod test {
             subdir: "linux-64".into(),
             ..PackageRecord::new(
                 PackageName::new_unchecked("foobar"),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build".parse::<BuildString>().unwrap(),
             )
         }
@@ -860,7 +860,7 @@ mod test {
 
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("my-pkg"),
-            Version::from_str("0.1.0").unwrap(),
+            Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
             "py_0".parse::<BuildString>().unwrap(),
         );
         record.subdir = "noarch".into();
@@ -920,7 +920,7 @@ mod test {
 
         let mut source_record = PackageRecord::new(
             PackageName::new_unchecked("my-pkg"),
-            Version::from_str("0.1.0").unwrap(),
+            Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
             "py_0".parse::<BuildString>().unwrap(),
         );
         source_record.subdir = "noarch".into();
@@ -961,7 +961,7 @@ mod test {
             subdir: "linux-64".into(),
             ..PackageRecord::new(
                 PackageName::new_unchecked("foobar"),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build".parse::<BuildString>().unwrap(),
             )
         };
@@ -1004,7 +1004,7 @@ mod test {
             subdir: "linux-64".into(),
             ..PackageRecord::new(
                 PackageName::new_unchecked("python"),
-                Version::from_str("3.12.0").unwrap(),
+                Version::from_str("3.12.0", ParseStrictness::Strict).unwrap(),
                 "build".parse::<BuildString>().unwrap(),
             )
         };
@@ -1051,7 +1051,7 @@ mod test {
             subdir: "linux-64".into(),
             ..PackageRecord::new(
                 PackageName::new_unchecked("python"),
-                Version::from_str("3.12.0").unwrap(),
+                Version::from_str("3.12.0", ParseStrictness::Strict).unwrap(),
                 "build".parse::<BuildString>().unwrap(),
             )
         };
@@ -1118,7 +1118,7 @@ mod test {
         let make_binary = |name: &str| {
             let mut record = PackageRecord::new(
                 PackageName::new_unchecked(name),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build0".parse::<BuildString>().unwrap(),
             );
             record.subdir = "linux-64".into();
@@ -1149,7 +1149,7 @@ mod test {
             source_data: crate::SourceData::default(),
             metadata: SourceMetadata::Full(Box::new(PackageRecord::new(
                 PackageName::new_unchecked("my-pkg"),
-                Version::from_str("0.1.0").unwrap(),
+                Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
                 "py_0".parse::<BuildString>().unwrap(),
             ))),
         };
@@ -1185,7 +1185,7 @@ mod test {
             package_record: {
                 let mut r = PackageRecord::new(
                     PackageName::new_unchecked("other"),
-                    Version::from_str("1.0.0").unwrap(),
+                    Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                     "build0".parse::<BuildString>().unwrap(),
                 );
                 r.subdir = "linux-64".into();
@@ -1213,7 +1213,7 @@ mod test {
             source_data: crate::SourceData::default(),
             metadata: SourceMetadata::Full(Box::new(PackageRecord::new(
                 PackageName::new_unchecked("my-pkg"),
-                Version::from_str("0.1.0").unwrap(),
+                Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
                 "py_0".parse::<BuildString>().unwrap(),
             ))),
         };
@@ -1240,7 +1240,7 @@ mod test {
         let make_binary = |name: &str| {
             let mut record = PackageRecord::new(
                 PackageName::new_unchecked(name),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build0".parse::<BuildString>().unwrap(),
             );
             record.subdir = "linux-64".into();
@@ -1270,7 +1270,7 @@ mod test {
             metadata: SourceMetadata::Full(Box::new({
                 let mut record = PackageRecord::new(
                     PackageName::new_unchecked(name),
-                    Version::from_str("0.1.0").unwrap(),
+                    Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
                     "py_0".parse::<BuildString>().unwrap(),
                 );
                 record.subdir = "noarch".into();

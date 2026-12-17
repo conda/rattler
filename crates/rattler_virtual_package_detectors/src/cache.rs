@@ -388,11 +388,11 @@ fn lifetime(ttl: Option<CacheLifetime>, boot_observable: bool) -> Option<Duratio
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     #[cfg(unix)]
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-    use std::{str::FromStr, sync::Arc};
 
-    use rattler_conda_types::Version;
+    use rattler_conda_types::{ParseStrictness, Version};
     use url::Url;
 
     use super::*;
@@ -431,7 +431,7 @@ mod tests {
             virtual_packages: IndexMap::from([(
                 PackageName::try_from("__a").unwrap(),
                 Some(DetectedVersion {
-                    version: Version::from_str("1.0").unwrap(),
+                    version: Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                     build_string: "0".to_string(),
                 }),
             )]),

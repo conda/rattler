@@ -396,6 +396,7 @@ impl FromStr for SourceIdentifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
 
     #[test]
     fn test_parse_relative_path() {
@@ -513,7 +514,7 @@ mod tests {
         let name = PackageName::from_str("numba-cuda").unwrap();
         let mut package_record = PackageRecord::new(
             name.clone(),
-            VersionWithSource::from_str("0.23.0").unwrap(),
+            VersionWithSource::from_str("0.23.0", ParseStrictness::Strict).unwrap(),
             "py310h3ca6f64_0".parse::<BuildString>().unwrap(),
         );
         package_record.subdir = "linux-64".to_string();
@@ -549,7 +550,7 @@ mod tests {
         let name = PackageName::from_str("numba-cuda").unwrap();
         let mut package_record = PackageRecord::new(
             name.clone(),
-            VersionWithSource::from_str("0.23.0").unwrap(),
+            VersionWithSource::from_str("0.23.0", ParseStrictness::Strict).unwrap(),
             "py310h3ca6f64_0".parse::<BuildString>().unwrap(),
         );
         package_record.subdir = "linux-aarch64".to_string();
@@ -603,7 +604,7 @@ mod tests {
             let pkg_name = PackageName::from_str(name).unwrap();
             let mut package_record = PackageRecord::new(
                 pkg_name,
-                VersionWithSource::from_str(version).unwrap(),
+                VersionWithSource::from_str(version, ParseStrictness::Strict).unwrap(),
                 build.parse::<BuildString>().unwrap(),
             );
             package_record.subdir = subdir.to_string();
@@ -715,7 +716,7 @@ mod tests {
             let name = PackageName::from_str("git-package").unwrap();
             let mut package_record = PackageRecord::new(
                 name,
-                VersionWithSource::from_str("1.0.0").unwrap(),
+                VersionWithSource::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "pyhbf21a9e_0".parse().unwrap(),
             );
             package_record.subdir = "noarch".to_string();
@@ -797,7 +798,7 @@ mod tests {
         let name = PackageName::from_str("my-package").unwrap();
         let mut package_record = PackageRecord::new(
             name.clone(),
-            VersionWithSource::from_str("1.0.0").unwrap(),
+            VersionWithSource::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
             "h0000000_0".parse::<BuildString>().unwrap(),
         );
         package_record.subdir = "linux-64".to_string();
@@ -858,7 +859,7 @@ mod tests {
         let name = PackageName::from_str("my-package").unwrap();
         let mut package_record = PackageRecord::new(
             name.clone(),
-            VersionWithSource::from_str("1.0.0").unwrap(),
+            VersionWithSource::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
             "h0000000_0".parse::<BuildString>().unwrap(),
         );
         package_record.subdir = "linux-64".to_string();
@@ -920,7 +921,7 @@ mod tests {
         let make_binary = |name: &str| {
             let mut record = PackageRecord::new(
                 PackageName::from_str(name).unwrap(),
-                Version::from_str("1.0.0").unwrap(),
+                Version::from_str("1.0.0", ParseStrictness::Strict).unwrap(),
                 "build0".parse::<BuildString>().unwrap(),
             );
             record.subdir = "linux-64".to_string();
@@ -941,7 +942,7 @@ mod tests {
         let make_source = || {
             let mut record = PackageRecord::new(
                 PackageName::from_str("my-pkg").unwrap(),
-                Version::from_str("0.1.0").unwrap(),
+                Version::from_str("0.1.0", ParseStrictness::Strict).unwrap(),
                 "py_0".parse::<BuildString>().unwrap(),
             );
             record.subdir = "noarch".to_string();

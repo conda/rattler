@@ -377,7 +377,7 @@ fn scan_subdir(
 mod tests {
     use std::{path::Path, str::FromStr};
 
-    use rattler_conda_types::{Channel, PackageName, Subdir};
+    use rattler_conda_types::{Channel, PackageName, ParseStrictness, Subdir};
 
     use super::super::Gateway;
     use crate::who_needs::{DependencyKind, Dependent, WhoNeedsTarget};
@@ -481,7 +481,8 @@ mod tests {
     async fn test_who_needs_virtual_package_target() {
         let cuda = rattler_conda_types::GenericVirtualPackage {
             name: PackageName::from_str("__cuda").unwrap(),
-            version: rattler_conda_types::Version::from_str("12.5").unwrap(),
+            version: rattler_conda_types::Version::from_str("12.5", ParseStrictness::Strict)
+                .unwrap(),
             build_string: "0".parse().unwrap(),
         };
         insta::assert_snapshot!(

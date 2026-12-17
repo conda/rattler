@@ -569,7 +569,7 @@ mod test {
     use itertools::Itertools;
     use rattler_cache::{default_cache_dir, package_cache::PackageCache};
     use rattler_conda_types::{
-        Channel, ChannelConfig, MatchSpec, PackageName,
+        Channel, ChannelConfig, MatchSpec, PackageName, ParseStrictness,
         ParseStrictness::{Lenient, Strict},
         ParseStrictnessWithNameMatcher, RepoDataRecord, RepodataRevisions, Shard, ShardedRepodata,
         ShardedSubdirInfo, Subdir,
@@ -2113,7 +2113,7 @@ mod test {
         let package_record = PackageRecord {
             attestations_sha256: None,
             name: PackageName::from_str(name).unwrap(),
-            version: VersionWithSource::from_str(version).unwrap(),
+            version: VersionWithSource::from_str(version, ParseStrictness::Strict).unwrap(),
             build: "0".parse::<BuildString>().unwrap(),
             build_number: 0,
             subdir: subdir.to_string(),

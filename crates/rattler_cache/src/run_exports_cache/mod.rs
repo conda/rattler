@@ -399,7 +399,9 @@ mod test {
         routing::get,
     };
 
-    use rattler_conda_types::{PackageName, PackageRecord, Version, package::BuildString};
+    use rattler_conda_types::{
+        PackageName, PackageRecord, ParseStrictness, Version, package::BuildString,
+    };
     use rattler_digest::{Sha256, parse_digest_from_hex};
     use rattler_networking::retry_policies::{DoNotRetryPolicy, ExponentialBackoffBuilder};
     use reqwest::Client;
@@ -426,7 +428,7 @@ mod test {
 
         let mut pkg_record = PackageRecord::new(
             PackageName::from_str("ros-noetic-rosbridge-suite").unwrap(),
-            Version::from_str("0.11.14").unwrap(),
+            Version::from_str("0.11.14", ParseStrictness::Strict).unwrap(),
             "py39h6fdeb60_14".parse::<BuildString>().unwrap(),
         );
         pkg_record.sha256 = Some(
@@ -470,7 +472,7 @@ mod test {
 
         let pkg_record = PackageRecord::new(
             PackageName::from_str("zlib").unwrap(),
-            Version::from_str("1.3.1").unwrap(),
+            Version::from_str("1.3.1", ParseStrictness::Strict).unwrap(),
             "hb9d3cd8_2".parse::<BuildString>().unwrap(),
         );
 
@@ -612,13 +614,13 @@ mod test {
 
         let tar_record = PackageRecord::new(
             PackageName::from_str("conda").unwrap(),
-            Version::from_str("22.9.0").unwrap(),
+            Version::from_str("22.9.0", ParseStrictness::Strict).unwrap(),
             "py310h5588dad_2".parse::<BuildString>().unwrap(),
         );
 
         let conda_record = PackageRecord::new(
             PackageName::from_str("conda").unwrap(),
-            Version::from_str("22.11.1").unwrap(),
+            Version::from_str("22.11.1", ParseStrictness::Strict).unwrap(),
             "py38haa244fe_1".parse::<BuildString>().unwrap(),
         );
 
@@ -634,7 +636,7 @@ mod test {
 
         let mut pkg_record = PackageRecord::new(
             PackageName::from_str("ros-noetic-rosbridge-suite").unwrap(),
-            Version::from_str("0.11.14").unwrap(),
+            Version::from_str("0.11.14", ParseStrictness::Strict).unwrap(),
             "py39h6fdeb60_14".parse::<BuildString>().unwrap(),
         );
         pkg_record.sha256 = Some(
@@ -712,7 +714,7 @@ mod test {
 
         let pkg_record = PackageRecord::new(
             PackageName::from_str("zlib").unwrap(),
-            Version::from_str("1.3.1").unwrap(),
+            Version::from_str("1.3.1", ParseStrictness::Strict).unwrap(),
             "hb9d3cd8_2".parse::<BuildString>().unwrap(),
         );
 

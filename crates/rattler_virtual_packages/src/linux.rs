@@ -1,8 +1,7 @@
 //! Low-level functions to detect the linux version on the system. See [`linux_version`].
 
 use once_cell::sync::OnceCell;
-use rattler_conda_types::{ParseVersionError, Version};
-use std::str::FromStr;
+use rattler_conda_types::{ParseStrictness, ParseVersionError, Version};
 
 /// Returns the Linux version of the current platform.
 ///
@@ -72,6 +71,7 @@ pub enum ParseLinuxVersionError {
 fn parse_linux_version(version_str: &str) -> Result<Version, ParseLinuxVersionError> {
     Ok(Version::from_str(
         extract_linux_version_part(version_str).ok_or(ParseLinuxVersionError::ParseError)?,
+        ParseStrictness::Strict,
     )?)
 }
 

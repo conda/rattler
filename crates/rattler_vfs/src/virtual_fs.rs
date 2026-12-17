@@ -913,6 +913,7 @@ mod tests {
         assert!(cache.get(2).is_none());
         assert_eq!(cache.get(3), Some(&30));
     }
+    use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::package::{
         FileMode, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
     };
@@ -1442,9 +1443,12 @@ mod tests {
         );
 
         // Add a virtual entry point
-        let python_info =
-            PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, Subdir::Linux64)
-                .unwrap();
+        let python_info = PythonInfo::from_version(
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+            None,
+            Subdir::Linux64,
+        )
+        .unwrap();
         let ep = rattler_conda_types::package::EntryPoint::from_str("mytool = mymod:main").unwrap();
         crate::add_entry_points(
             &[ep],
@@ -1489,7 +1493,6 @@ mod tests {
     fn test_noarch_prefix_replacement_uses_cache_path() {
         use rattler::install::PythonInfo;
         use rattler_conda_types::Version;
-        use std::str::FromStr;
 
         let tmpdir = TempDir::new().unwrap();
         let cache_path = tmpdir.path();
@@ -1516,9 +1519,12 @@ mod tests {
             paths_version: 1,
         };
 
-        let python_info =
-            PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, Subdir::Linux64)
-                .unwrap();
+        let python_info = PythonInfo::from_version(
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+            None,
+            Subdir::Linux64,
+        )
+        .unwrap();
 
         let (mut env_paths, mut dir_indices, mut file_indices) = new_empty_tree();
         path_parse(

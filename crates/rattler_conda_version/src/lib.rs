@@ -11,9 +11,8 @@
 //!
 //! ```
 //! use rattler_conda_version::{ParseStrictness, Version, VersionSpec};
-//! use std::str::FromStr;
 //!
-//! let version = Version::from_str("1.2.3rc1").unwrap();
+//! let version = Version::from_str("1.2.3rc1", ParseStrictness::Strict).unwrap();
 //! let requirement = VersionSpec::from_str(">=1.2,<2", ParseStrictness::Lenient).unwrap();
 //!
 //! assert!(requirement.matches(&version));

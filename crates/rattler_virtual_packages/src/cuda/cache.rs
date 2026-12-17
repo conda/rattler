@@ -19,12 +19,11 @@ use super::{CudaArchInfo, CudaDetectionMethod, CudaInfo, CudaInfoSources, Detect
 #[cfg(target_os = "windows")]
 use crate::win;
 use rattler_boot_id::BootId;
-use rattler_conda_types::Version;
+use rattler_conda_types::{ParseStrictness, Version};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    str::FromStr,
 };
 
 pub(super) const CACHE_FILE_NAME: &str = "cuda-info-v1.json";
@@ -368,7 +367,7 @@ pub(super) fn read_with_env(env: &CacheEnv, cache_dir: &Path) -> Option<Detected
         );
         return None;
     }
-    let version = match Version::from_str(&cached.version) {
+    let version = match Version::from_str(&cached.version, ParseStrictness::Strict) {
         Ok(version) => version,
         Err(err) => {
             tracing::debug!(

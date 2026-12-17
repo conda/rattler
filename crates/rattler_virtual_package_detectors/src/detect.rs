@@ -559,16 +559,15 @@ pub fn merge_results(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
 
-    use rattler_conda_types::Version;
+    use rattler_conda_types::{ParseStrictness, Version};
 
     use super::*;
 
     fn package(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: "0".parse().unwrap(),
         }
     }
@@ -579,7 +578,7 @@ mod tests {
             value: match version {
                 None => DetectedValue::Absent,
                 Some(version) => DetectedValue::Present(DetectedVersion {
-                    version: Version::from_str(version).unwrap(),
+                    version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
                     build_string: "0".parse().unwrap(),
                 }),
             },

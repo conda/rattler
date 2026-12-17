@@ -17,9 +17,31 @@ class Version:
 
     _version: PyVersion
 
-    def __init__(self, version: str) -> None:
+    def __init__(self, version: str, strict: bool = False) -> None:
+        """
+        Parses a version string.
+
+        Parameters
+        ----------
+        version : str
+            The version string to parse.
+        strict : bool, optional
+            If False (the default), read `-` as `_`, as conda does, unless the
+            version also contains `_`. If True, reject `-` in the version.
+
+        Examples
+        --------
+        ```python
+        >>> Version("1.2-10")
+        Version("1.2_10")
+        >>> Version("1.2-10", strict=True)
+        Traceback (most recent call last):
+        rattler.exceptions.InvalidVersionError: malformed version string '1.2-10': '-' is not allowed in versions because package filenames use it to separate the name, version, and build string; use '_' or '.' instead
+        >>>
+        ```
+        """
         if isinstance(version, str):
-            self._version = PyVersion(version)
+            self._version = PyVersion(version, strict)
         else:
             raise TypeError(
                 f"Version constructor received unsupported type  {type(version).__name__!r} for the `version` parameter"

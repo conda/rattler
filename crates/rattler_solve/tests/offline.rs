@@ -8,7 +8,7 @@
 
 #![cfg(feature = "resolvo")]
 
-use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use rattler_cache::package_cache::{CacheIndex, PackageCache};
 use rattler_conda_types::{
@@ -32,7 +32,7 @@ fn test_data_dir() -> PathBuf {
 fn remote_record(version: &str, sha256: Option<rattler_digest::Sha256Hash>) -> RepoDataRecord {
     let mut package_record = PackageRecord::new(
         PackageName::new_unchecked("clobber-python"),
-        VersionWithSource::from(Version::from_str(version).unwrap()),
+        VersionWithSource::from(Version::from_str(version, ParseStrictness::Strict).unwrap()),
         "cpython".parse::<BuildString>().unwrap(),
     );
     package_record.sha256 = sha256;

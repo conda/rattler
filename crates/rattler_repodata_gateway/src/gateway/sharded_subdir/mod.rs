@@ -327,15 +327,14 @@ mod tests {
     };
     use itertools::Itertools;
     use rattler_conda_types::{
-        Channel, PackageName, PackageRecord, RepodataRevisions, Shard, ShardedRepodata,
-        ShardedSubdirInfo, UrlOrPath, Version, WhlPackageRecord,
+        Channel, PackageName, PackageRecord, ParseStrictness, RepodataRevisions, Shard,
+        ShardedRepodata, ShardedSubdirInfo, UrlOrPath, Version, WhlPackageRecord,
         package::{BuildString, DistArchiveIdentifier},
     };
     use rattler_digest::{Sha256, Sha256Hash, compute_bytes_digest};
     use std::future::IntoFuture;
     use std::net::SocketAddr;
     use std::path::{Path, PathBuf};
-    use std::str::FromStr;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -952,7 +951,7 @@ mod tests {
                     url: path.parse()?,
                     package_record: PackageRecord::new(
                         PackageName::new_unchecked("foo"),
-                        Version::from_str(version)?,
+                        Version::from_str(version, ParseStrictness::Strict)?,
                         "0".parse()?,
                     ),
                 },
@@ -988,7 +987,7 @@ mod tests {
         let record = |version: &str| {
             PackageRecord::new(
                 PackageName::new_unchecked("foo"),
-                Version::from_str(version).unwrap(),
+                Version::from_str(version, ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             )
         };
@@ -1045,7 +1044,7 @@ mod tests {
         let record = |name: &str, version: &str| {
             PackageRecord::new(
                 PackageName::new_unchecked(name),
-                Version::from_str(version).unwrap(),
+                Version::from_str(version, ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             )
         };

@@ -127,7 +127,9 @@ impl PackageBuilder {
                 package_record: PackageRecord {
                     attestations_sha256: None,
                     name: name.parse().unwrap(),
-                    version: Version::from_str("0.0.0").unwrap().into(),
+                    version: Version::from_str("0.0.0", ParseStrictness::Strict)
+                        .unwrap()
+                        .into(),
                     build: "h123456_0".parse::<BuildString>().unwrap(),
                     build_number: 0,
                     subdir: "linux-64".to_string(),
@@ -174,7 +176,9 @@ impl PackageBuilder {
     }
 
     fn version(mut self, version: &str) -> Self {
-        self.record.package_record.version = Version::from_str(version).unwrap().into();
+        self.record.package_record.version = Version::from_str(version, ParseStrictness::Strict)
+            .unwrap()
+            .into();
         self
     }
 
@@ -443,7 +447,7 @@ macro_rules! solver_backend_tests {
                     specs: &["bar"],
                     virtual_packages: vec![GenericVirtualPackage {
                         name: rattler_conda_types::PackageName::new_unchecked("__unix"),
-                        version: Version::from_str("0").unwrap(),
+                        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
                         build_string: "0".parse::<BuildString>().unwrap(),
                     }],
                     ..SimpleSolveTask::default()
@@ -710,7 +714,7 @@ macro_rules! solver_backend_tests {
                     specs: &["cuda-version"],
                     virtual_packages: vec![GenericVirtualPackage {
                         name: "__cuda".parse().unwrap(),
-                        version: Version::from_str("1").unwrap(),
+                        version: Version::from_str("1", ParseStrictness::Strict).unwrap(),
                         build_string: "0".parse::<BuildString>().unwrap(),
                     }],
                     ..SimpleSolveTask::default()
@@ -1542,7 +1546,7 @@ mod resolvo {
             // // Only defining the name, version and url is enough for the solver to find the
             // package direct_url: Some(url.clone()),
             "_libgcc_mutex".parse().unwrap(),
-            VersionWithSource::from_str("0.1").unwrap(),
+            VersionWithSource::from_str("0.1", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         let repo_data: Vec<RepoDataRecord> = vec![RepoDataRecord {
@@ -1572,7 +1576,7 @@ mod resolvo {
         assert_eq!(pkgs[0].url, url.clone());
         assert_eq!(
             pkgs[0].package_record.version,
-            Version::from_str("0.1").unwrap(),
+            Version::from_str("0.1", ParseStrictness::Strict).unwrap(),
             "expected lowest version of _libgcc_mutex"
         );
 

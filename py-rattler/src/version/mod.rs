@@ -4,11 +4,10 @@ mod version_spec;
 use crate::PyRattlerError;
 use component::PyComponent;
 use pyo3::{PyResult, basic::CompareOp, pyclass, pymethods};
-use rattler_conda_types::{Version, VersionBumpType};
+use rattler_conda_types::{ParseStrictness, Version, VersionBumpType};
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
-    str::FromStr,
 };
 pub use version_spec::PyVersionSpec;
 
@@ -33,9 +32,17 @@ impl From<PyVersion> for Version {
 
 #[pymethods]
 impl PyVersion {
+    /// Construct a new `Version` from a string. Lenient parsing reads `-` as `_`.
     #[new]
-    pub fn __init__(version: &str) -> pyo3::PyResult<Self> {
-        Ok(Version::from_str(version)
+    #[pyo3(signature = (version, strict=false))]
+    pub fn __init__(version: &str, strict: bool) -> pyo3::PyResult<Self> {
+        let strictness = if strict {
+            ParseStrictness::Strict
+        } else {
+            ParseStrictness::Lenient
+        };
+
+        Ok(Version::from_str(version, strictness)
             .map(Into::into)
             .map_err(PyRattlerError::from)?)
     }

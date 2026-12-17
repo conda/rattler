@@ -223,7 +223,7 @@ const fn try_detect_libc_version() -> Result<Option<(String, Version)>, DetectLi
 
 #[cfg(test)]
 mod test {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     use super::*;
 
@@ -238,26 +238,26 @@ mod test {
     pub fn test_parse_glibc_ldd_version() {
         assert_eq!(
             parse_glibc_ldd_version("ldd (Ubuntu GLIBC 2.35-0ubuntu3.1) 2.35").unwrap(),
-            Some(Version::from_str("2.35").unwrap())
+            Some(Version::from_str("2.35", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(
             parse_glibc_ldd_version("ldd (Gentoo 2.39-r9 (patchset 9)) 2.39").unwrap(),
-            Some(Version::from_str("2.39").unwrap())
+            Some(Version::from_str("2.39", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(
             parse_glibc_ldd_version("ldd (GNU libc) 2.31").unwrap(),
-            Some(Version::from_str("2.31").unwrap())
+            Some(Version::from_str("2.31", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(
             parse_glibc_ldd_version("ldd (Solus) 2.39").unwrap(),
-            Some(Version::from_str("2.39").unwrap())
+            Some(Version::from_str("2.39", ParseStrictness::Strict).unwrap())
         );
     }
     #[test]
     fn test_getconf_glibc_version() {
         assert_eq!(
             parse_getconf_glibc_version("glibc 2.39\n").unwrap(),
-            Some(Version::from_str("2.39").unwrap())
+            Some(Version::from_str("2.39", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(parse_getconf_glibc_version("musl 1.2.5\n").unwrap(), None);
     }
@@ -267,7 +267,7 @@ mod test {
         let output = "ld.so (GNU libc) stable release version 2.39.\nCopyright (C) 2024 Free Software Foundation, Inc.\n";
         assert_eq!(
             parse_glibc_loader_version(output).unwrap(),
-            Some(Version::from_str("2.39").unwrap())
+            Some(Version::from_str("2.39", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(parse_glibc_loader_version("musl libc\n").unwrap(), None);
     }

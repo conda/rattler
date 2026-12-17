@@ -12,7 +12,10 @@ use thiserror::Error;
 
 use crate::{
     ParseStrictness,
-    version::{ParseVersionError, ParseVersionErrorKind, parse::version_parser},
+    version::{
+        ParseVersionError, ParseVersionErrorKind,
+        parse::{normalize_dashes, version_parser},
+    },
     version_spec::{
         EqualityOperator, LogicalOperator, RangeOperator, StrictRangeOperator, VersionOperators,
         VersionSpec, constraint::Constraint,
@@ -203,20 +206,10 @@ fn logical_constraint_parser(
             };
         }
 
-        // Versions cannot contain `-`, but existing specs (e.g. dependencies in repodata) use it
-        // as a segment separator. Like conda, lenient parsing reads those dashes as underscores
-        // as long as the version does not use underscores as well.
-        let normalized_version;
-        let version_str =
-            if strictness == Lenient && version_str.contains('-') && !version_str.contains('_') {
-                normalized_version = version_str.replace('-', "_");
-                normalized_version.as_str()
-            } else {
-                version_str
-            };
+        let version_str = normalize_dashes(version_str, strictness);
 
         // Parse the string as a version
-        let (version_rest, version) = version_parser(version_str).map_err(|e| {
+        let (version_rest, version) = version_parser(&version_str).map_err(|e| {
             e.map(|e| {
                 ParseConstraintError::InvalidVersion(ParseVersionError {
                     kind: e,
@@ -232,7 +225,7 @@ fn logical_constraint_parser(
             ("", None, _) => {
                 if strictness == Strict {
                     return Err(nom::Err::Failure(ParseConstraintError::AmbiguousVersion(
-                        version_str.to_owned(),
+                        version_str.to_string(),
                     )));
                 } else {
                     VersionOperators::Exact(EqualityOperator::Equals)
@@ -290,7 +283,7 @@ fn logical_constraint_parser(
             _ => {
                 return Err(nom::Err::Failure(ParseConstraintError::InvalidVersion(
                     ParseVersionError {
-                        version: version_str.to_owned(),
+                        version: version_str.to_string(),
                         kind: ParseVersionErrorKind::ExpectedEof,
                     },
                 )));
@@ -430,7 +423,6 @@ pub(crate) fn version_spec_parser(
 
 #[cfg(test)]
 mod test {
-    use std::str::FromStr;
 
     use assert_matches::assert_matches;
     use insta::assert_snapshot;
@@ -522,7 +514,10 @@ mod test {
             logical_constraint_parser(strictness)("==3.1"),
             Ok((
                 "",
-                Constraint::Exact(EqualityOperator::Equals, Version::from_str("3.1").unwrap())
+                Constraint::Exact(
+                    EqualityOperator::Equals,
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap()
+                )
             ))
         );
 
@@ -530,7 +525,10 @@ mod test {
             logical_constraint_parser(strictness)(">3.1"),
             Ok((
                 "",
-                Constraint::Comparison(RangeOperator::Greater, Version::from_str("3.1").unwrap())
+                Constraint::Comparison(
+                    RangeOperator::Greater,
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap()
+                )
             ))
         );
 
@@ -540,7 +538,7 @@ mod test {
                 "",
                 Constraint::StrictComparison(
                     StrictRangeOperator::StartsWith,
-                    Version::from_str("3.1").unwrap(),
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap(),
                 )
             ))
         );
@@ -551,7 +549,7 @@ mod test {
                 "",
                 Constraint::StrictComparison(
                     StrictRangeOperator::StartsWith,
-                    Version::from_str("3.1").unwrap(),
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap(),
                 )
             ))
         );
@@ -562,7 +560,7 @@ mod test {
                 "",
                 Constraint::StrictComparison(
                     StrictRangeOperator::Compatible,
-                    Version::from_str("3.1").unwrap(),
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap(),
                 )
             ))
         );
@@ -576,7 +574,7 @@ mod test {
                 "",
                 Constraint::Comparison(
                     RangeOperator::GreaterEquals,
-                    Version::from_str("3.1").unwrap(),
+                    Version::from_str("3.1", ParseStrictness::Strict).unwrap(),
                 )
             ))
         );

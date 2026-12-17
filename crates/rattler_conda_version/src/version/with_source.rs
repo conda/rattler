@@ -1,4 +1,5 @@
-use super::{ParseVersionError, Version};
+use super::{ParseVersionError, Version, parse::normalize_dashes};
+use crate::ParseStrictness;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -17,9 +18,8 @@ use std::{
 /// canonical display representation instead.
 ///
 /// ```
-/// # use rattler_conda_version::version::VersionWithSource;
-/// # use std::str::FromStr;
-/// let version = VersionWithSource::from_str("1.00").unwrap();
+/// # use rattler_conda_version::{ParseStrictness, version::VersionWithSource};
+/// let version = VersionWithSource::from_str("1.00", ParseStrictness::Strict).unwrap();
 /// assert_eq!(version.to_string(), "1.00");
 /// assert_eq!(version.version().to_string(), "1.0");
 /// ```
@@ -29,14 +29,39 @@ pub struct VersionWithSource {
     source: Option<Box<str>>,
 }
 
+impl VersionWithSource {
+    /// Parses a conda version literal with the requested strictness and keeps its text.
+    ///
+    /// Strictness works as in [`Version::from_str`]. [`ParseStrictness::Lenient`] stores the
+    /// normalized text, with `-` read as `_`, so the source never contains a `-`. Other spelling,
+    /// such as the trailing zero in `1.00`, is kept.
+    ///
+    /// The [`FromStr`] implementation, which `str::parse` and deserialization use, parses
+    /// strictly.
+    ///
+    /// ```
+    /// # use rattler_conda_version::{ParseStrictness, version::VersionWithSource};
+    /// let version = VersionWithSource::from_str("1.00-rc1", ParseStrictness::Lenient).unwrap();
+    /// assert_eq!(version.as_str(), "1.00_rc1");
+    /// assert!(VersionWithSource::from_str("1.00-rc1", ParseStrictness::Strict).is_err());
+    /// ```
+    pub fn from_str(source: &str, strictness: ParseStrictness) -> Result<Self, ParseVersionError> {
+        Ok(Self {
+            version: Version::from_str(source, strictness)?,
+            source: Some(
+                normalize_dashes(source, strictness)
+                    .into_owned()
+                    .into_boxed_str(),
+            ),
+        })
+    }
+}
+
 impl FromStr for VersionWithSource {
     type Err = ParseVersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self {
-            version: Version::from_str(s)?,
-            source: Some(s.to_owned().into_boxed_str()),
-        })
+        VersionWithSource::from_str(s, ParseStrictness::Strict)
     }
 }
 
@@ -167,7 +192,8 @@ impl<'de> Deserialize<'de> for VersionWithSource {
     {
         let source = String::deserialize(deserializer)?;
         Ok(Self {
-            version: Version::from_str(&source).map_err(D::Error::custom)?,
+            version: Version::from_str(&source, ParseStrictness::Strict)
+                .map_err(D::Error::custom)?,
             source: Some(source.into_boxed_str()),
         })
     }
