@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.61.0](https://github.com/conda/rattler/compare/rattler_conda_types-v0.60.2...rattler_conda_types-v0.61.0) - 2026-12-17
+
+### Added
+
+- *(conda_version)* [**breaking**] add strict and lenient parse modes to versions ([#3399](https://github.com/conda/rattler/pull/3399))
+
 ## [0.60.2](https://github.com/conda/rattler/compare/rattler_conda_types-v0.60.1...rattler_conda_types-v0.60.2) - 2026-12-16
 
 ### Added

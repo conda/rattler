@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.3...rattler_repodata_gateway-v0.40.0) - 2026-12-17
+
+### Added
+
+- *(conda_version)* [**breaking**] add strict and lenient parse modes to versions ([#3399](https://github.com/conda/rattler/pull/3399))
+- *(gateway)* configure repodata cache freshness ([#3381](https://github.com/conda/rattler/pull/3381))
+
 ## [0.39.3](https://github.com/conda/rattler/compare/rattler_repodata_gateway-v0.39.2...rattler_repodata_gateway-v0.39.3) - 2026-12-16
 
 ### Other
