@@ -1,7 +1,7 @@
 mod index;
 
 #[cfg(test)]
-pub(crate) use index::backdate_cached_index;
+pub(crate) use index::set_cached_index_modified;
 
 use std::{
     io::Write,

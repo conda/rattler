@@ -340,7 +340,7 @@ mod tests {
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
     use tokio::sync::oneshot;
     use url::Url;
 
@@ -619,9 +619,9 @@ mod tests {
         assert_eq!(server.index_request_count(), 1);
 
         // Older than the override: revalidated, and the `304` refreshes it.
-        super::tokio::backdate_cached_index(
+        super::tokio::set_cached_index_modified(
             &server.index_cache_path(cache_dir.path()),
-            Duration::from_secs(2 * 3600),
+            SystemTime::now() - Duration::from_secs(2 * 3600),
         );
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
@@ -644,12 +644,10 @@ mod tests {
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
             .unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(server.index_cache_path(cache_dir.path()))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() + Duration::from_secs(2 * 3600))
-            .unwrap();
+        super::tokio::set_cached_index_modified(
+            &server.index_cache_path(cache_dir.path()),
+            SystemTime::now() + Duration::from_secs(2 * 3600),
+        );
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
             .unwrap();

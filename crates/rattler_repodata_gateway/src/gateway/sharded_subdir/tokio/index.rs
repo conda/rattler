@@ -588,15 +588,15 @@ async fn read_cached_index<R: AsyncRead + Unpin>(
     Ok(cache_header)
 }
 
-/// Sets the modification time of a cached shard index `age` back, as if it
-/// was last validated `age` ago.
+/// Sets the modification time of a cached shard index, which is when an
+/// overridden TTL considers it last validated.
 #[cfg(test)]
-pub(crate) fn backdate_cached_index(cache_path: &Path, age: std::time::Duration) {
+pub(crate) fn set_cached_index_modified(cache_path: &Path, modified: SystemTime) {
     std::fs::File::options()
         .write(true)
         .open(cache_path)
         .unwrap()
-        .set_modified(SystemTime::now() - age)
+        .set_modified(modified)
         .unwrap();
 }
 
