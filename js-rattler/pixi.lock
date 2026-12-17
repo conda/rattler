@@ -63,7 +63,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/nodejs-26.13.1-hcdbb10b_2.conda
       - conda: https://prefix.dev/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/rust-1.100.1-h7b7a376_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.1-hf19af3b_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.2-hf19af3b_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_linux-64-23.1.7-h0e38de2_1.conda
@@ -168,7 +168,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/rust-1.100.1-hdba5ebf_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/sigtool-codesign-0.1.3-hb3d1bb1_2.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/tapi-1600.0.11.8-hb561403_4.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/wasm-pack-0.15.1-ha19a7bb_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/wasm-pack-0.15.2-h4140662_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
       win-64:
       - conda: https://prefix.dev/conda-forge/noarch/compiler-rt23_win-64-23.1.7-ha52be66_1.conda
@@ -747,9 +747,9 @@ packages:
     - __glibc >=2.17
   size: 204324648
   timestamp: 1796262354239
-- conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.1-hf19af3b_0.conda
-  sha256: 1fef1c45974c0ccef5ee42bce28be2cb1428930d3c3c3f36fea1ae95a60836b1
-  md5: ec57ccb81139c5c560f6913216ae835d
+- conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.2-hf19af3b_0.conda
+  sha256: e54e6ebd2b037ba2290b5612592a81196c0af1b4951986313066cb44de3b8f8e
+  md5: 838511d585bd27022db46bc437bed744
   depends:
   - libgcc >=15
   - __glibc >=2.17,<3.0.a0
@@ -757,8 +757,8 @@ packages:
   - __glibc >=2.17
   license: MIT OR Apache-2.0
   run_exports: {}
-  size: 2201615
-  timestamp: 1793370061389
+  size: 2442567
+  timestamp: 1797463347710
 - conda: https://prefix.dev/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
   sha256: 9be09472e95d66a2785b4cea74e7705b3da1e31202d5fcf6127aaa4d8557eb61
   md5: 8002e3b2017e23ae83c2952332582a29
@@ -2115,17 +2115,17 @@ packages:
   run_exports: {}
   size: 202107
   timestamp: 1789668272580
-- conda: https://prefix.dev/conda-forge/osx-arm64/wasm-pack-0.15.1-ha19a7bb_0.conda
-  sha256: 3ae3289a39c216d41f38563db3912aec6e19e8d1b5b4c1d5ea47628fda82fb41
-  md5: 270d752ab885b24f47b8238753ce1e0b
+- conda: https://prefix.dev/conda-forge/osx-arm64/wasm-pack-0.15.2-h4140662_0.conda
+  sha256: a961a5da7c1ab4709a15390f0191b55b7d32ac659a19a78a65dbeab5a31ec2d5
+  md5: 8face7a30eea64ccbe55c35764df972e
   depends:
   - __osx >=11.0
   constrains:
   - __osx >=11.0
   license: MIT OR Apache-2.0
   run_exports: {}
-  size: 1968870
-  timestamp: 1793370087591
+  size: 2212334
+  timestamp: 1797463367218
 - conda: https://prefix.dev/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
   sha256: b16003e36dbfc224fc06e0e789e70a8d17e97872d5b0f2dae9092d3a5394a875
   md5: 0e9b9855283934934f2aea29583c27e2
