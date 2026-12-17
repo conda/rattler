@@ -3,7 +3,7 @@
 </head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">rattler_repodata_gateway/fetch/</div>mod.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! This module provides functionality to download and cache `repodata.json`
 <a href=#2 id=2 data-nosnippet>2</a>//! from a remote location.
 <a href=#3 id=3 data-nosnippet>3</a>
-<a href=#4 id=4 data-nosnippet>4</a></span><span class="kw">use </span>std::path::PathBuf;
+<a href=#4 id=4 data-nosnippet>4</a></span><span class="kw">use </span>std::{path::PathBuf, time::Duration};
 <a href=#5 id=5 data-nosnippet>5</a>
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>cfg_if::cfg_if;
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>rattler_redaction::Redact;
@@ -149,21 +149,42 @@
 <a href=#147 id=147 data-nosnippet>147</a>    }
 <a href=#148 id=148 data-nosnippet>148</a>}
 <a href=#149 id=149 data-nosnippet>149</a>
-<a href=#150 id=150 data-nosnippet>150</a><span class="doccomment">/// Defines how to use the repodata cache.
+<a href=#150 id=150 data-nosnippet>150</a><span class="doccomment">/// Controls how long cached repodata is considered fresh.
 <a href=#151 id=151 data-nosnippet>151</a></span><span class="attr">#[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
-<a href=#152 id=152 data-nosnippet>152</a></span><span class="kw">pub enum </span>CacheAction {
-<a href=#153 id=153 data-nosnippet>153</a>    <span class="doccomment">/// Use the cache if its up to date or fetch from the URL if there is no
-<a href=#154 id=154 data-nosnippet>154</a>    /// valid cached value.
-<a href=#155 id=155 data-nosnippet>155</a>    </span><span class="attr">#[default]
-<a href=#156 id=156 data-nosnippet>156</a>    </span>CacheOrFetch,
-<a href=#157 id=157 data-nosnippet>157</a>
-<a href=#158 id=158 data-nosnippet>158</a>    <span class="doccomment">/// Only use the cache, but error out if the cache is not up to date
-<a href=#159 id=159 data-nosnippet>159</a>    </span>UseCacheOnly,
-<a href=#160 id=160 data-nosnippet>160</a>
-<a href=#161 id=161 data-nosnippet>161</a>    <span class="doccomment">/// Only use the cache, ignore whether or not it is up to date.
-<a href=#162 id=162 data-nosnippet>162</a>    </span>ForceCacheOnly,
-<a href=#163 id=163 data-nosnippet>163</a>
-<a href=#164 id=164 data-nosnippet>164</a>    <span class="doccomment">/// Do not use the cache even if there is an up to date entry.
-<a href=#165 id=165 data-nosnippet>165</a>    </span>NoCache,
-<a href=#166 id=166 data-nosnippet>166</a>}
+<a href=#152 id=152 data-nosnippet>152</a></span><span class="kw">pub enum </span>CacheFreshness {
+<a href=#153 id=153 data-nosnippet>153</a>    <span class="doccomment">/// Follow the response's HTTP cache-control headers.
+<a href=#154 id=154 data-nosnippet>154</a>    </span><span class="attr">#[default]
+<a href=#155 id=155 data-nosnippet>155</a>    </span>HttpCacheControl,
+<a href=#156 id=156 data-nosnippet>156</a>
+<a href=#157 id=157 data-nosnippet>157</a>    <span class="doccomment">/// Always conditionally revalidate cached repodata. The request carries no
+<a href=#158 id=158 data-nosnippet>158</a>    /// `Cache-Control` header, so a cache between rattler and the server may
+<a href=#159 id=159 data-nosnippet>159</a>    /// answer it.
+<a href=#160 id=160 data-nosnippet>160</a>    </span>AlwaysRevalidate,
+<a href=#161 id=161 data-nosnippet>161</a>
+<a href=#162 id=162 data-nosnippet>162</a>    <span class="doccomment">/// Override the response's freshness lifetime with the given duration.
+<a href=#163 id=163 data-nosnippet>163</a>    ///
+<a href=#164 id=164 data-nosnippet>164</a>    /// The duration counts from the last download or revalidation by the local
+<a href=#165 id=165 data-nosnippet>165</a>    /// clock, and ignores the server's `Age` header. It also applies to a
+<a href=#166 id=166 data-nosnippet>166</a>    /// cached "not found" answer for the sharded index: with `Override(1h)`, an
+<a href=#167 id=167 data-nosnippet>167</a>    /// index published after a `404` is found once the hour has passed.
+<a href=#168 id=168 data-nosnippet>168</a>    </span>Override(Duration),
+<a href=#169 id=169 data-nosnippet>169</a>}
+<a href=#170 id=170 data-nosnippet>170</a>
+<a href=#171 id=171 data-nosnippet>171</a><span class="doccomment">/// Defines how to use the repodata cache.
+<a href=#172 id=172 data-nosnippet>172</a></span><span class="attr">#[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
+<a href=#173 id=173 data-nosnippet>173</a></span><span class="kw">pub enum </span>CacheAction {
+<a href=#174 id=174 data-nosnippet>174</a>    <span class="doccomment">/// Use the cache if its up to date or fetch from the URL if there is no
+<a href=#175 id=175 data-nosnippet>175</a>    /// valid cached value.
+<a href=#176 id=176 data-nosnippet>176</a>    </span><span class="attr">#[default]
+<a href=#177 id=177 data-nosnippet>177</a>    </span>CacheOrFetch,
+<a href=#178 id=178 data-nosnippet>178</a>
+<a href=#179 id=179 data-nosnippet>179</a>    <span class="doccomment">/// Only use the cache, but error out if the cache is not up to date
+<a href=#180 id=180 data-nosnippet>180</a>    </span>UseCacheOnly,
+<a href=#181 id=181 data-nosnippet>181</a>
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="doccomment">/// Only use the cache, ignore whether or not it is up to date.
+<a href=#183 id=183 data-nosnippet>183</a>    </span>ForceCacheOnly,
+<a href=#184 id=184 data-nosnippet>184</a>
+<a href=#185 id=185 data-nosnippet>185</a>    <span class="doccomment">/// Do not use the cache even if there is an up to date entry.
+<a href=#186 id=186 data-nosnippet>186</a>    </span>NoCache,
+<a href=#187 id=187 data-nosnippet>187</a>}
 </code></pre></div></section></main></body></html>
