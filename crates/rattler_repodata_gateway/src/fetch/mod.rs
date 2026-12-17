@@ -1,7 +1,7 @@
 //! This module provides functionality to download and cache `repodata.json`
 //! from a remote location.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use cfg_if::cfg_if;
 use rattler_redaction::Redact;
@@ -145,6 +145,27 @@ impl Variant {
             Variant::Current => "current_repodata.json",
         }
     }
+}
+
+/// Controls how long cached repodata is considered fresh.
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CacheFreshness {
+    /// Follow the response's HTTP cache-control headers.
+    #[default]
+    HttpCacheControl,
+
+    /// Always conditionally revalidate cached repodata. The request carries no
+    /// `Cache-Control` header, so a cache between rattler and the server may
+    /// answer it.
+    AlwaysRevalidate,
+
+    /// Override the response's freshness lifetime with the given duration.
+    ///
+    /// The duration counts from the last download or revalidation by the local
+    /// clock, and ignores the server's `Age` header. It also applies to a
+    /// cached "not found" answer for the sharded index: with `Override(1h)`, an
+    /// index published after a `404` is found once the hour has passed.
+    Override(Duration),
 }
 
 /// Defines how to use the repodata cache.

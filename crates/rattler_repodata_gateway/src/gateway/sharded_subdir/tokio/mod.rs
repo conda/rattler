@@ -1,5 +1,8 @@
 mod index;
 
+#[cfg(test)]
+pub(crate) use index::set_cached_index_modified;
+
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -14,7 +17,7 @@ use super::{
 };
 use crate::{
     GatewayError, Reporter,
-    fetch::{CacheAction, FetchRepoDataError},
+    fetch::{CacheAction, CacheFreshness, FetchRepoDataError},
     gateway::{
         error::SubdirNotFoundError,
         subdir::{FetchedPackage, SubdirClient},
@@ -48,6 +51,9 @@ const SHARDS_CACHE_DIR: &str = "shards-v1";
 pub struct ShardCachePolicy {
     /// How fetching shards should interact with the cache.
     pub action: CacheAction,
+
+    /// Controls how long the cached shard index is considered fresh.
+    pub freshness: CacheFreshness,
 
     /// See [`crate::SourceConfig::missing_shards_are_empty`].
     pub missing_shards_are_empty: bool,
@@ -100,6 +106,7 @@ impl ShardedSubdir {
             &index_base_url,
             &cache_dir,
             cache_policy.action,
+            cache_policy.freshness,
             concurrent_requests_semaphore.clone(),
             reporter,
         )
