@@ -1,23 +1,21 @@
 use std::{
     io,
-    ops::Deref,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     str::FromStr,
 };
 
-use serde::{Deserialize, Serialize};
-use serde_with::serde_as;
+use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
+use typed_path::{Utf8Component, Utf8UnixPathBuf, Utf8WindowsComponent};
 
-/// A non-empty path relative to the package root, without roots, drive
-/// prefixes or parent components. A leading `./` is removed. This lexical
-/// check uses the host's path syntax and does not resolve symlinks.
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "PathBuf")]
-pub struct PackageRelativePath(
-    #[serde_as(serialize_as = "crate::utils::serde::NormalizedPath")] PathBuf,
-);
+use crate::Subdir;
+
+/// A non-empty package path without a root or parent components.
+/// CEP 34 uses `/` on every platform. Parsing a manifest does not require
+/// its filenames to be representable on the machine inspecting it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PackageRelativePath(Utf8UnixPathBuf);
 
 /// A path that cannot name an entry relative to the package root.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -30,24 +28,82 @@ impl From<InvalidPackageRelativePath> for io::Error {
     }
 }
 
+impl PackageRelativePath {
+    /// The normalized, slash-separated spelling used in `paths.json`.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// Check the filename components for the target, independently of the host.
+    pub fn validate_for_platform(
+        &self,
+        platform: Subdir,
+    ) -> Result<(), InvalidPackageRelativePath> {
+        if platform.is_windows() {
+            self.validate_windows()?;
+        }
+        Ok(())
+    }
+
+    /// Borrow a path for local filesystem access without reinterpreting a
+    /// filename as a drive or multiple components. Does not resolve symlinks.
+    pub fn as_native_path(&self) -> Result<&Path, InvalidPackageRelativePath> {
+        #[cfg(windows)]
+        self.validate_windows()?;
+        Ok(Path::new(self.as_str()))
+    }
+
+    fn validate_windows(&self) -> Result<(), InvalidPackageRelativePath> {
+        if self
+            .as_str()
+            .split('/')
+            .any(|part| !Utf8WindowsComponent::Normal(part).is_valid())
+        {
+            return Err(InvalidPackageRelativePath(self.as_str().into()));
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<String> for PackageRelativePath {
+    type Error = InvalidPackageRelativePath;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        if path.starts_with('/') || path.contains('\0') {
+            return Err(InvalidPackageRelativePath(path.into()));
+        }
+        let mut needs_normalization = false;
+        for part in path.split('/') {
+            match part {
+                ".." => return Err(InvalidPackageRelativePath(path.into())),
+                "" | "." => needs_normalization = true,
+                _ => {}
+            }
+        }
+        let path = Utf8UnixPathBuf::from(path);
+        if !needs_normalization {
+            return Ok(Self(path));
+        }
+        let normalized = path.normalize();
+        if normalized.as_str().is_empty() {
+            return Err(InvalidPackageRelativePath(path.as_str().into()));
+        }
+        Ok(Self(normalized))
+    }
+}
+
+/// Native paths use the host's separators, unlike manifest strings.
 impl TryFrom<PathBuf> for PackageRelativePath {
     type Error = InvalidPackageRelativePath;
 
     fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
-        let stripped = path.strip_prefix(".").ok();
-        let relative = stripped.unwrap_or(&path);
-        if relative.as_os_str().is_empty()
-            || !relative.components().all(|component| match component {
-                Component::Normal(_) => true,
-                Component::CurDir
-                | Component::ParentDir
-                | Component::RootDir
-                | Component::Prefix(_) => false,
-            })
-        {
-            return Err(InvalidPackageRelativePath(path));
-        }
-        Ok(Self(stripped.map(Path::to_owned).unwrap_or(path)))
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|path| InvalidPackageRelativePath(path.into()))?;
+        #[cfg(windows)]
+        let path = path.replace('\\', "/");
+        Self::try_from(path)
     }
 }
 
@@ -55,26 +111,12 @@ impl FromStr for PackageRelativePath {
     type Err = InvalidPackageRelativePath;
 
     fn from_str(path: &str) -> Result<Self, Self::Err> {
-        PathBuf::from(path).try_into()
+        path.to_owned().try_into()
     }
 }
 
-impl Deref for PackageRelativePath {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl AsRef<Path> for PackageRelativePath {
-    fn as_ref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl From<PackageRelativePath> for PathBuf {
-    fn from(path: PackageRelativePath) -> Self {
-        path.0
+impl Serialize for PackageRelativePath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }

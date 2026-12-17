@@ -44,7 +44,7 @@ use crate::vfs_ops::FileKind;
 pub(crate) const INDEX_PATH: &str = "info/rattler-vfs-index.rkyv";
 
 /// Bump whenever the layout or the meaning of the stored data changes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Bytes before the archive in [`INDEX_PATH`]: a magic number and the
 /// xxh3 hash of the archive. Sixteen bytes keep the archive aligned in the
@@ -394,7 +394,7 @@ pub(crate) fn load_or_build(package_dir: &Path, platform: Subdir) -> anyhow::Res
             mtime_secs: 0,
             mtime_nanos: 0,
         }),
-    );
+    )?;
     let bytes = rkyv::to_bytes::<rancor::Error>(&index)?;
     // Validate what we're about to hand out like a loaded index, so
     // `IndexBytes::archived` can skip validation.
@@ -442,25 +442,30 @@ fn build(
     entry_points: Vec<IndexEntryPoint>,
     platform: Subdir,
     paths_json_stamp: Stamp,
-) -> PackageIndex {
+) -> anyhow::Result<PackageIndex> {
     // Files are independent and the expensive ones (scanning large binaries)
     // dominate, so index them in parallel.
     let files = paths_json
         .paths
         .par_iter()
         .map(|entry| index_file(package_dir, entry, platform))
-        .collect();
-    PackageIndex {
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(PackageIndex {
         version: VERSION,
         target_family: target_family(platform),
         paths_json: paths_json_stamp,
         entry_points,
         files,
-    }
+    })
 }
 
-fn index_file(package_dir: &Path, entry: &PathsEntry, platform: Subdir) -> IndexFile {
-    let path = package_dir.join(&entry.relative_path);
+fn index_file(
+    package_dir: &Path,
+    entry: &PathsEntry,
+    platform: Subdir,
+) -> anyhow::Result<IndexFile> {
+    entry.relative_path.validate_for_platform(platform)?;
+    let path = package_dir.join(entry.relative_path.as_native_path()?);
     let stat = fs::symlink_metadata(&path).ok().map(|metadata| {
         let kind = if metadata.is_dir() {
             FileKind::Directory
@@ -520,15 +525,8 @@ fn index_file(package_dir: &Path, entry: &PathsEntry, platform: Subdir) -> Index
                 },
             }),
         });
-    IndexFile {
-        // Join the components with `/` rather than rewriting separators: on
-        // Unix a backslash is an ordinary file-name character.
-        path: entry
-            .relative_path
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
+    Ok(IndexFile {
+        path: entry.relative_path.as_str().to_owned(),
         path_type: match entry.path_type {
             PathType::HardLink => 0,
             PathType::SoftLink => 1,
@@ -536,7 +534,7 @@ fn index_file(package_dir: &Path, entry: &PathsEntry, platform: Subdir) -> Index
         },
         stat,
         placeholder,
-    }
+    })
 }
 
 /// Where `placeholder` occurs in the file at `path`, preferring the offsets

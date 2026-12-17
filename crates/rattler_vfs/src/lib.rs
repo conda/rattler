@@ -201,7 +201,9 @@ pub(crate) fn path_parse(
 
     for path in &paths_json.paths {
         let placed = place_package_file(
-            &path.relative_path,
+            path.relative_path
+                .as_native_path()
+                .expect("valid fixture path"),
             python_info,
             env_paths,
             directory_indices,

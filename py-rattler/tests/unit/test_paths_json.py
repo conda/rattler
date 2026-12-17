@@ -5,6 +5,11 @@ import pytest
 from rattler import PathsEntry, PathsJson, PathType
 
 
+def test_unix_package_path() -> None:
+    paths = PathsJson.from_str('{"paths_version":1,"paths":[{"_path":"C:tool","path_type":"hardlink"}]}')
+    assert paths.paths[0].relative_path == Path("C:tool")
+
+
 def test_invalid_package_path() -> None:
     with pytest.raises(ValueError):
         PathsEntry("../file", False, PathType("hardlink"), None, None, None)

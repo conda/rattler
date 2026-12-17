@@ -516,7 +516,7 @@ fn write_entry(
 ) -> Result<PathsEntry, ExtractError> {
     let relative_path = PackageRelativePath::try_from(relative_path)
         .map_err(|error| ExtractError::InvalidArchivePath(error.0))?;
-    let full_path = destination.join(&relative_path);
+    let full_path = destination.join(relative_path.as_native_path().map_err(io::Error::from)?);
     if let Some(parent) = full_path.parent() {
         std::fs::create_dir_all(parent)?;
     }

@@ -125,7 +125,7 @@ impl PathsJson {
                 let no_link = no_link.contains(&path);
                 let relative_path = PackageRelativePath::try_from(path)?;
                 Ok(PathsEntry {
-                    path_type: path_type(&relative_path)?,
+                    path_type: path_type(relative_path.as_native_path()?)?,
                     prefix_placeholder: prefix.map(|entry| PrefixPlaceholder {
                         file_mode: entry.file_mode,
                         placeholder: (*entry.prefix).to_owned(),
@@ -700,8 +700,7 @@ fn is_no_link_default(value: &bool) -> bool {
 
 #[cfg(test)]
 mod test {
-    use std::path::Path;
-
+    use crate::Subdir;
     use crate::package::{Files, PackageFile, PrefixPlaceholder};
 
     use super::{
@@ -740,12 +739,7 @@ mod test {
             "../file",
             "x/../share/file",
             "/bin/tool",
-            #[cfg(windows)]
-            r"C:tool",
-            #[cfg(windows)]
-            r"C:\bin\tool",
-            #[cfg(windows)]
-            r"\bin\tool",
+            "bin/\0tool",
         ] {
             let manifest = serde_json::json!({
                 "paths_version": 1,
@@ -773,10 +767,41 @@ mod test {
     }
 
     #[test]
+    fn package_paths_are_independent_of_the_host() -> serde_json::Result<()> {
+        for path in [r"C:tool", r"C:\bin\tool", r"\bin\tool", r"share/a\b.txt"] {
+            let entry: PathsEntry = serde_json::from_value(serde_json::json!({
+                "_path": path, "path_type": "hardlink"
+            }))?;
+            assert_eq!(entry.relative_path.as_str(), path);
+            assert!(
+                entry
+                    .relative_path
+                    .validate_for_platform(Subdir::Linux64)
+                    .is_ok()
+            );
+            assert!(
+                entry
+                    .relative_path
+                    .validate_for_platform(Subdir::Win64)
+                    .is_err()
+            );
+            assert_eq!(entry.relative_path.as_native_path().is_err(), cfg!(windows));
+            assert_eq!(serde_json::to_value(entry)?["_path"], path);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn normalizes_package_path() -> serde_json::Result<()> {
         let entry: PathsEntry =
-            serde_json::from_str(r#"{"_path":"./bin/tool","path_type":"hardlink"}"#)?;
-        assert_eq!(entry.relative_path.as_ref(), Path::new("bin/tool"));
+            serde_json::from_str(r#"{"_path":"./bin//./tool","path_type":"hardlink"}"#)?;
+        assert_eq!(entry.relative_path.as_str(), "bin/tool");
+        assert!(
+            entry
+                .relative_path
+                .validate_for_platform(Subdir::Win64)
+                .is_ok()
+        );
         assert_eq!(serde_json::to_value(entry)?["_path"], "bin/tool");
         Ok(())
     }
@@ -916,7 +941,7 @@ mod test {
             paths_json
                 .paths
                 .iter()
-                .map(|p| p.relative_path.to_str().unwrap())
+                .map(|p| p.relative_path.as_str())
                 .collect::<Vec<_>>(),
             vec!["a/file", "m/file", "z/file"]
         );
@@ -940,7 +965,7 @@ mod test {
             paths_json
                 .paths
                 .iter()
-                .map(|p| p.relative_path.to_str().unwrap())
+                .map(|p| p.relative_path.as_str())
                 .collect::<Vec<_>>(),
             vec!["a/file", "m/file", "z/file"]
         );
@@ -1005,10 +1030,7 @@ mod test {
         assert_eq!(paths_json.paths.len(), 4);
 
         // First entry: binary with offset groups under two encodings.
-        assert_eq!(
-            paths_json.paths[0].relative_path.as_ref(),
-            PathBuf::from("bin/example")
-        );
+        assert_eq!(paths_json.paths[0].relative_path.as_str(), "bin/example");
         assert_eq!(paths_json.paths[0].size_in_bytes, Some(1024));
         let prefix = paths_json.paths[0].prefix_placeholder.as_ref().unwrap();
         assert_eq!(prefix.file_mode, FileMode::Binary);
@@ -1412,7 +1434,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(unix)]
     pub fn test_backslash_in_file_name() {
         // On Unix a backslash is an ordinary character in a file name, not a
         // path separator.

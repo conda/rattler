@@ -244,7 +244,7 @@ impl PyPathsEntry {
     /// The relative path from the root of the package
     #[getter]
     pub fn relative_path(&self) -> PathBuf {
-        self.inner.relative_path.to_path_buf()
+        self.inner.relative_path.as_str().into()
     }
 
     /// Set the relative path from the root of the package

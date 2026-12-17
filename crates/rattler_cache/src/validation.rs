@@ -16,7 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rattler_conda_types::package::{IndexJson, PackageFile, PathType, PathsEntry, PathsJson};
+use rattler_conda_types::package::{
+    IndexJson, InvalidPackageRelativePath, PackageFile, PathType, PathsEntry, PathsJson,
+};
 use rattler_digest::{HashingWriter, Sha256};
 use rattler_package_streaming::wheel::{CONVERSION_VERSION, WheelJson};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -82,6 +84,10 @@ pub enum PackageValidationError {
 /// seems to be corrupted.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageEntryValidationError {
+    /// The package path cannot be used on the local filesystem.
+    #[error(transparent)]
+    InvalidPackagePath(#[from] InvalidPackageRelativePath),
+
     /// An error occurred while reading the metadata of the file.
     #[error("failed to retrieve file metadata'")]
     GetMetadataFailed(#[source] std::io::Error),
@@ -218,7 +224,7 @@ pub fn validate_package_directory_from_paths(
         .with_min_len(1000)
         .try_for_each(|entry| {
             validate_package_entry(package_dir, entry, mode)
-                .map_err(|e| (entry.relative_path.to_path_buf(), e))
+                .map_err(|e| (entry.relative_path.as_str().into(), e))
         })
 }
 
@@ -229,7 +235,7 @@ fn validate_package_entry(
     entry: &PathsEntry,
     mode: ValidationMode,
 ) -> Result<(), PackageEntryValidationError> {
-    let path = package_dir.join(&entry.relative_path);
+    let path = package_dir.join(entry.relative_path.as_native_path()?);
 
     // Validate based on the type of path
     match entry.path_type {
@@ -347,6 +353,7 @@ fn validate_package_directory_entry(
 #[cfg(test)]
 mod test {
     use std::io::Write;
+    use std::path::Path;
 
     use assert_matches::assert_matches;
     use rattler_conda_types::package::{PackageFile, PathType, PathsJson};
@@ -403,7 +410,7 @@ mod test {
         // Change the file by writing a single character to the start of the file
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .open(temp_dir.path().join(&entry.relative_path))
+            .open(temp_dir.path().join(entry.relative_path.as_str()))
             .unwrap();
         file.write_all(&[255]).unwrap();
         drop(file);
@@ -415,7 +422,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::HashMismatch(_, _)
-            )) if path == entry.relative_path.as_ref()
+            )) if path == Path::new(entry.relative_path.as_str())
         );
     }
 
@@ -455,7 +462,7 @@ mod test {
             .expect("package does not contain a file");
 
         // Replace the symlink with its content
-        let entry_path = temp_dir.path().join(&entry.relative_path);
+        let entry_path = temp_dir.path().join(entry.relative_path.as_str());
         let contents = std::fs::read(&entry_path).unwrap();
         std::fs::remove_file(&entry_path).unwrap();
         std::fs::write(entry_path, contents).unwrap();
@@ -466,7 +473,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::ExpectedSymlink
-            )) if path == entry.relative_path.as_ref()
+            )) if path == Path::new(entry.relative_path.as_str())
         );
     }
 

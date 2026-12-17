@@ -331,10 +331,10 @@ fn print_paths(paths: &PathsJson, limit: i64) {
         match entry.size_in_bytes {
             Some(size) => println!(
                 "  - {} ({})",
-                entry.relative_path.display(),
+                entry.relative_path.as_str(),
                 HumanBytes(size)
             ),
-            None => println!("  - {}", entry.relative_path.display()),
+            None => println!("  - {}", entry.relative_path.as_str()),
         }
     }
     if total > limit {
