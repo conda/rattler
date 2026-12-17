@@ -24,6 +24,10 @@ pub struct SourceConfig {
     pub cache_action: CacheAction,
 
     /// Controls how long cached repodata is considered fresh.
+    ///
+    /// This applies when a subdirectory is loaded. A [`crate::Gateway`] keeps
+    /// loaded subdirectories in memory and does not check them again until
+    /// [`crate::Gateway::clear_repodata_cache`] is called.
     pub cache_freshness: CacheFreshness,
 
     /// When the gateway may only read from the cache, report a package whose

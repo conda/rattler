@@ -178,7 +178,16 @@ pub async fn fetch_index(
         } else {
             let now = SystemTime::now();
             let override_is_fresh = match cache_freshness {
-                CacheFreshness::Override(max_age) => cache_header.policy.age(now) < max_age,
+                // Measured from the last time the cache file was written (on a
+                // download, a `304` or a 404) rather than from `CachePolicy::age`,
+                // which also counts the server's `Age` header. A modification time
+                // in the future is treated as stale.
+                CacheFreshness::Override(max_age) => tokio_fs::metadata(&cache_path)
+                    .await
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .is_some_and(|age| age < max_age),
                 CacheFreshness::AlwaysRevalidate | CacheFreshness::HttpCacheControl => false,
             };
             let mut revalidation_request = SimpleRequest::get(&canonical_shards_url);
@@ -579,32 +588,15 @@ async fn read_cached_index<R: AsyncRead + Unpin>(
     Ok(cache_header)
 }
 
-/// Replaces the caching policy of a cached shard index with one for `response`
-/// as if it had been received `age` ago, keeping the cached index itself.
+/// Sets the modification time of a cached shard index `age` back, as if it
+/// was last validated `age` ago.
 #[cfg(test)]
-pub(crate) async fn backdate_cached_index(
-    cache_path: &Path,
-    shards_url: &Url,
-    response: &http::Response<()>,
-    age: std::time::Duration,
-) {
-    let policy = CachePolicy::new_options(
-        &SimpleRequest::get(shards_url),
-        response,
-        SystemTime::now() - age,
-        http_cache_semantics::CacheOptions::default(),
-    );
-    let file = tokio::fs::OpenOptions::new()
-        .read(true)
+pub(crate) fn backdate_cached_index(cache_path: &Path, age: std::time::Duration) {
+    std::fs::File::options()
         .write(true)
         .open(cache_path)
-        .await
-        .unwrap();
-    let mut reader = BufReader::new(file);
-    read_cached_index(&mut reader).await.unwrap();
-    let (_, bytes) = read_shard_index_with_bytes(&mut reader).await.unwrap();
-    write_shard_index_cache(&mut reader.into_inner(), policy, bytes)
-        .await
+        .unwrap()
+        .set_modified(SystemTime::now() - age)
         .unwrap();
 }
 

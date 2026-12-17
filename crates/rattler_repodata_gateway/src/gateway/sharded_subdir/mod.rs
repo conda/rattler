@@ -363,18 +363,25 @@ mod tests {
         /// Serves an index that stays fresh for an hour, so `UseCacheOnly`
         /// accepts the cached copy in the cold-shard tests.
         async fn new(shard_response: MockShardResponse) -> Self {
-            Self::start(shard_response, "max-age=3600").await
+            Self::start(shard_response, "max-age=3600", "0").await
         }
 
         /// Serves an index that is stale as soon as it is cached, so the next
         /// load revalidates it.
         async fn with_stale_index(shard_response: MockShardResponse) -> Self {
-            Self::start(shard_response, "max-age=0").await
+            Self::start(shard_response, "max-age=0", "0").await
+        }
+
+        /// Like [`Self::with_stale_index`], with the index sent with
+        /// `Age: 7200` as a caching CDN would.
+        async fn with_stale_index_behind_cdn(shard_response: MockShardResponse) -> Self {
+            Self::start(shard_response, "max-age=0", "7200").await
         }
 
         async fn start(
             shard_response: MockShardResponse,
             index_cache_control: &'static str,
+            index_age: &'static str,
         ) -> Self {
             // Create a minimal sharded index with one package
             let mut shards = ahash::HashMap::default();
@@ -430,6 +437,7 @@ mod tests {
                                     .header("Content-Type", "application/octet-stream")
                                     .header("Cache-Control", index_cache_control)
                                     .header("ETag", "\"test-index\"")
+                                    .header("Age", index_age)
                                     .body(Body::from(compressed_index.clone()))
                                     .unwrap()
                             };
@@ -592,11 +600,12 @@ mod tests {
         assert_eq!(server.index_revalidation_count(), 2);
     }
 
-    /// An overridden TTL keeps the index fresh whatever the server says, then
-    /// revalidates it, which starts the TTL again.
+    /// An overridden TTL keeps the index fresh whatever the server says
+    /// (`max-age=0`, `Age: 7200`), then revalidates it, which starts the TTL
+    /// again.
     #[tokio::test]
     async fn shard_index_freshness_override_ignores_max_age() {
-        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let server = MockShardedServer::with_stale_index_behind_cdn(MockShardResponse::Empty).await;
         let cache_dir = tempfile::tempdir().unwrap();
         let ttl = CacheFreshness::Override(Duration::from_secs(3600));
 
@@ -610,26 +619,36 @@ mod tests {
         assert_eq!(server.index_request_count(), 1);
 
         // Older than the override: revalidated, and the `304` refreshes it.
-        let shards_url = server
-            .url()
-            .join("linux-64/")
-            .unwrap()
-            .join(REPODATA_SHARDS_FILENAME)
-            .unwrap();
-        let response = http::Response::builder()
-            .header("Cache-Control", "max-age=0")
-            .header("ETag", "\"test-index\"")
-            .body(())
-            .unwrap();
         super::tokio::backdate_cached_index(
             &server.index_cache_path(cache_dir.path()),
-            &shards_url,
-            &response,
             Duration::from_secs(2 * 3600),
-        )
-        .await;
+        );
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
+            .unwrap();
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
+        assert_eq!(server.index_request_count(), 2);
+        assert_eq!(server.index_revalidation_count(), 1);
+    }
+
+    /// A cached index with a modification time in the future, for example
+    /// after the clock was set back, is not fresh by an overridden TTL.
+    #[tokio::test]
+    async fn shard_index_freshness_override_rejects_future_mtime() {
+        let server = MockShardedServer::with_stale_index(MockShardResponse::Empty).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let ttl = CacheFreshness::Override(Duration::from_secs(3600));
+
+        load_index_with_freshness(&server, cache_dir.path(), ttl)
+            .await
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(server.index_cache_path(cache_dir.path()))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(2 * 3600))
             .unwrap();
         load_index_with_freshness(&server, cache_dir.path(), ttl)
             .await
