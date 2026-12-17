@@ -1,4 +1,5 @@
 use crate::package::PackageFile;
+use crate::utils::path::is_unsafe_package_path;
 use std::path::{Path, PathBuf};
 
 /// Representation of the `info/files` file in older package archives.
@@ -14,9 +15,22 @@ impl PackageFile for Files {
     }
 
     fn from_str(str: &str) -> Result<Self, std::io::Error> {
-        Ok(Self {
-            files: str.lines().map(PathBuf::from).collect(),
-        })
+        let files = str
+            .lines()
+            .map(|line| {
+                if is_unsafe_package_path(line) {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!(
+                            "path '{line}' in info/files is empty, absolute or contains a '.' or '..' component"
+                        ),
+                    ))
+                } else {
+                    Ok(PathBuf::from(line))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { files })
     }
 }
 
@@ -42,5 +56,19 @@ mod test {
                 ]
             }
         );
+    }
+
+    #[test]
+    pub fn test_parse_files_rejects_path_outside_package() {
+        for path in [
+            "../etc/passwd",
+            "/etc/passwd",
+            "lib\\..\\..\\x",
+            "C:\\x",
+            "./lib/x",
+        ] {
+            let err = Files::from_str(&format!("lib/libz.a\n{path}")).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{path}");
+        }
     }
 }

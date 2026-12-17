@@ -10,7 +10,7 @@ use rattler_digest::Sha256;
 use std::path::{Component, PathBuf};
 use std::{fs::File, io, io::Write, path::Path};
 
-use super::Prefix;
+use super::{Prefix, prefix_boundary::PrefixBoundary};
 
 /// Relative path proven to stay inside the install prefix when joined
 /// to it. Only constructible via [`ensure_entry_point_relative_path`];
@@ -257,6 +257,43 @@ pub fn python_entry_point_template(
     )
 }
 
+/// Creates the file `<prefix>/<relative_path>` for writing.
+///
+/// [`ValidatedRelativePath`] proves that the path itself stays inside the
+/// prefix, but not where the file system takes it: another package can have
+/// installed a symlink as the directory of the entry points, or as the entry
+/// point itself. The directory therefore has to resolve to a location inside
+/// the prefix, and a file or symlink that is already there is replaced instead
+/// of written to.
+fn create_validated_entry_point_file(
+    prefix: &Path,
+    relative_path: &ValidatedRelativePath,
+) -> io::Result<File> {
+    let absolute = relative_path.absolute_under(prefix);
+    if let Some(parent) = absolute.parent() {
+        std::fs::create_dir_all(parent)?;
+        PrefixBoundary::new(prefix)
+            .check_resolves_inside(parent)
+            .map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "cannot create an entry point in '{}': {e}",
+                        parent.display()
+                    ),
+                )
+            })?;
+    }
+    let create = || File::options().write(true).create_new(true).open(&absolute);
+    match create() {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            std::fs::remove_file(&absolute)?;
+            create()
+        }
+        result => result,
+    }
+}
+
 /// Writes `contents` to `<prefix>/<relative_path>` and returns its hash
 /// and size.
 fn write_validated_entry_point_file(
@@ -264,12 +301,9 @@ fn write_validated_entry_point_file(
     relative_path: &ValidatedRelativePath,
     contents: impl AsRef<[u8]>,
 ) -> io::Result<(Output<Sha256>, usize)> {
-    let absolute = relative_path.absolute_under(prefix);
-    if let Some(parent) = absolute.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let file = create_validated_entry_point_file(prefix, relative_path)?;
     let bytes = contents.as_ref();
-    let mut writer = HashingWriter::<_, Sha256>::new(File::create(&absolute)?);
+    let mut writer = HashingWriter::<_, Sha256>::new(file);
     writer.write_all(bytes)?;
     let (_, hash) = writer.finalize();
     Ok((hash, bytes.len()))
@@ -281,11 +315,7 @@ fn write_validated_entry_point_bytes(
     relative_path: &ValidatedRelativePath,
     bytes: &[u8],
 ) -> io::Result<()> {
-    let absolute = relative_path.absolute_under(prefix);
-    if let Some(parent) = absolute.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(absolute, bytes)
+    create_validated_entry_point_file(prefix, relative_path)?.write_all(bytes)
 }
 
 /// Sets the executable bit on `<prefix>/<relative_path>`.
