@@ -1643,7 +1643,7 @@ mod test {
                 r#"{"name":"test-pkg","version":"1.0","build":"0","build_number":0}"#,
             )?),
             paths_json: Some(serde_json::from_str(
-                r#"{"paths_version":1,"paths":[{"_path":"C:tool","path_type":"hardlink"}]}"#,
+                r#"{"paths_version":1,"paths":[{"_path":"x/../C:tool","path_type":"hardlink"}]}"#,
             )?),
             platform: Some(Subdir::Win64),
             ..InstallOptions::default()
@@ -1661,6 +1661,7 @@ mod test {
                 ..options
             };
             link_package(package.path(), &prefix, &driver, options).await?;
+            assert!(!environment.path().join("x").exists());
             assert_eq!(
                 fs_err::read_to_string(environment.path().join("C:tool"))?,
                 "content"

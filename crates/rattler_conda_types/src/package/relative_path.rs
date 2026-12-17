@@ -4,13 +4,15 @@ use std::{
     str::FromStr,
 };
 
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use serde_with::DeserializeAs;
 use thiserror::Error;
 use typed_path::{Utf8Component, Utf8UnixPathBuf, Utf8WindowsComponent};
 
 use crate::Subdir;
 
-/// A non-empty package path without a root or parent components.
+/// A normalized, non-empty path relative to the package root. Direct construction
+/// rejects `..` components. Manifest strings preserve literal backslashes.
 /// CEP 34 uses `/` on every platform. Parsing a manifest does not require
 /// its filenames to be representable on the machine inspecting it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -65,30 +67,63 @@ impl PackageRelativePath {
     }
 }
 
+/// Older `paths.json` entries can contain redundant parent components.
+/// Resolve them before any consumer compares or joins the path.
+pub(super) struct CompatiblePackagePath;
+
+impl<'de> DeserializeAs<'de, PackageRelativePath> for CompatiblePackagePath {
+    fn deserialize_as<D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<PackageRelativePath, D::Error> {
+        PackageRelativePath::parse(String::deserialize(deserializer)?, ParseMode::Compatible)
+            .map_err(D::Error::custom)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum ParseMode {
+    Strict,
+    Compatible,
+}
+
+impl PackageRelativePath {
+    fn parse(path: String, mode: ParseMode) -> Result<Self, InvalidPackageRelativePath> {
+        if path.starts_with('/') || path.contains('\0') {
+            return Err(InvalidPackageRelativePath(path.into()));
+        }
+        // `normalize` silently discards excess parents, so check the depth first.
+        let mut depth = 0usize;
+        let mut needs_normalization = false;
+        for part in path.split('/') {
+            match part {
+                ".." if mode == ParseMode::Strict || depth == 0 => {
+                    return Err(InvalidPackageRelativePath(path.into()));
+                }
+                ".." => {
+                    depth -= 1;
+                    needs_normalization = true;
+                }
+                "" | "." => needs_normalization = true,
+                _ => depth += 1,
+            }
+        }
+        if depth == 0 {
+            return Err(InvalidPackageRelativePath(path.into()));
+        }
+        let path = Utf8UnixPathBuf::from(path);
+        Ok(Self(if needs_normalization {
+            path.normalize()
+        } else {
+            path
+        }))
+    }
+}
+
 impl TryFrom<String> for PackageRelativePath {
     type Error = InvalidPackageRelativePath;
 
     fn try_from(path: String) -> Result<Self, Self::Error> {
-        if path.starts_with('/') || path.contains('\0') {
-            return Err(InvalidPackageRelativePath(path.into()));
-        }
-        let mut needs_normalization = false;
-        for part in path.split('/') {
-            match part {
-                ".." => return Err(InvalidPackageRelativePath(path.into())),
-                "" | "." => needs_normalization = true,
-                _ => {}
-            }
-        }
-        let path = Utf8UnixPathBuf::from(path);
-        if !needs_normalization {
-            return Ok(Self(path));
-        }
-        let normalized = path.normalize();
-        if normalized.as_str().is_empty() {
-            return Err(InvalidPackageRelativePath(path.as_str().into()));
-        }
-        Ok(Self(normalized))
+        Self::parse(path, ParseMode::Strict)
     }
 }
 

@@ -1,4 +1,7 @@
-use super::{InvalidPackageRelativePath, PackageFile, PackageRelativePath};
+use super::{
+    InvalidPackageRelativePath, PackageFile, PackageRelativePath,
+    relative_path::CompatiblePackagePath,
+};
 use crate::{
     package::has_prefix::HasPrefixEntry,
     package::{Files, HasPrefix, NoLink, NoSoftlink},
@@ -322,8 +325,10 @@ pub struct PathsEntry {
     // The alphabetical order of the fields is important for the serialization of the struct.
     // ['_path', 'no_link', 'path_type', 'prefix_placeholder', 'sha256', 'size_in_bytes']
     // rename can't be sorted by the macro yet.
-    /// The relative path from the root of the package
+    /// The normalized path from the package root. Deserialization resolves
+    /// legacy `..` components only when they stay within the package.
     #[serde(rename = "_path")]
+    #[serde_as(deserialize_as = "CompatiblePackagePath")]
     pub relative_path: PackageRelativePath,
 
     /// Whether or not this file should be linked or not when installing the package.
@@ -701,7 +706,7 @@ fn is_no_link_default(value: &bool) -> bool {
 #[cfg(test)]
 mod test {
     use crate::Subdir;
-    use crate::package::{Files, PackageFile, PrefixPlaceholder};
+    use crate::package::{Files, PackageFile, PackageRelativePath, PrefixPlaceholder};
 
     use super::{
         FileMode, InvalidOffsetsError, OffsetEncoding, OffsetGroup, OffsetRanges, PathBuf,
@@ -737,7 +742,10 @@ mod test {
             "",
             ".",
             "../file",
-            "x/../share/file",
+            "x/..",
+            "x/../../share/file",
+            "x//./../../file",
+            "x/../y/../../file",
             "/bin/tool",
             "bin/\0tool",
         ] {
@@ -755,7 +763,7 @@ mod test {
     #[test]
     fn rejects_invalid_legacy_path_before_lookup() {
         let files = Files {
-            files: vec![PathBuf::from("x/../share/file")],
+            files: vec![PathBuf::from("x/../../share/file")],
         };
         let result = PathsJson::from_deprecated(files, None, None, None, |_| {
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
@@ -768,7 +776,13 @@ mod test {
 
     #[test]
     fn package_paths_are_independent_of_the_host() -> serde_json::Result<()> {
-        for path in [r"C:tool", r"C:\bin\tool", r"\bin\tool", r"share/a\b.txt"] {
+        for path in [
+            r"C:tool",
+            r"C:\bin\tool",
+            r"\bin\tool",
+            r"share/a\b.txt",
+            r"bin\tool.exe",
+        ] {
             let entry: PathsEntry = serde_json::from_value(serde_json::json!({
                 "_path": path, "path_type": "hardlink"
             }))?;
@@ -793,8 +807,12 @@ mod test {
 
     #[test]
     fn normalizes_package_path() -> serde_json::Result<()> {
-        let entry: PathsEntry =
-            serde_json::from_str(r#"{"_path":"./bin//./tool","path_type":"hardlink"}"#)?;
+        let path = "x/y/../../bin//./lib/../tool";
+        assert!(path.parse::<PackageRelativePath>().is_err());
+        assert!(serde_json::from_value::<PackageRelativePath>(path.into()).is_err());
+        let entry: PathsEntry = serde_json::from_value(serde_json::json!({
+            "_path": path, "path_type": "hardlink"
+        }))?;
         assert_eq!(entry.relative_path.as_str(), "bin/tool");
         assert!(
             entry

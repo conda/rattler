@@ -14,7 +14,8 @@ def test_invalid_package_path() -> None:
     with pytest.raises(ValueError):
         PathsEntry("../file", False, PathType("hardlink"), None, None, None)
 
-    entry = PathsEntry("bin/tool", False, PathType("hardlink"), None, None, None)
+    paths = PathsJson.from_str('{"paths_version":1,"paths":[{"_path":"x/../bin/tool","path_type":"hardlink"}]}')
+    entry = paths.paths[0]
     with pytest.raises(ValueError):
         entry.relative_path = "x/../file"
     assert entry.relative_path == Path("bin/tool")
