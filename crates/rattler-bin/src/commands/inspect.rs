@@ -329,12 +329,8 @@ fn print_paths(paths: &PathsJson, limit: i64) {
     let limit = usize::try_from(limit).unwrap_or(total);
     for entry in paths.paths.iter().take(limit) {
         match entry.size_in_bytes {
-            Some(size) => println!(
-                "  - {} ({})",
-                entry.relative_path.as_str(),
-                HumanBytes(size)
-            ),
-            None => println!("  - {}", entry.relative_path.as_str()),
+            Some(size) => println!("  - {} ({})", entry.relative_path, HumanBytes(size)),
+            None => println!("  - {}", entry.relative_path),
         }
     }
     if total > limit {

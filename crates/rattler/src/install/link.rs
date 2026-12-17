@@ -251,7 +251,7 @@ pub fn link_file(
             Some(Ok(offsets)) => Some(offsets),
             Some(Err(error)) => {
                 tracing::warn!(
-                    path = %path_json_entry.relative_path.as_str(),
+                    path = %path_json_entry.relative_path,
                     %error,
                     "prefix replacement offsets are invalid; falling back to search-based replacement"
                 );
@@ -272,7 +272,7 @@ pub fn link_file(
                 Ok(()) => true,
                 Err(OffsetReplaceError::InconsistentMetadata(error)) => {
                     tracing::warn!(
-                        path = %path_json_entry.relative_path.as_str(),
+                        path = %path_json_entry.relative_path,
                         %error,
                         "prefix replacement offsets are inconsistent with the file; falling back \
                          to search-based replacement"
@@ -396,7 +396,7 @@ pub fn link_file(
             {
                 tracing::warn!(
                     "skipping symlink entry '{}': source missing in package cache (likely skipped during extraction)",
-                    path_json_entry.relative_path.as_str()
+                    path_json_entry.relative_path
                 );
                 return Ok(None);
             }

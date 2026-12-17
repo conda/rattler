@@ -1,12 +1,12 @@
 use std::{
-    io,
+    fmt, io,
     ops::Deref,
     path::{Path, PathBuf},
     str::FromStr,
 };
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
-use serde_with::DeserializeAs;
+use serde::{Deserialize, Deserializer, de::Error as _};
+use serde_with::{DeserializeAs, SerializeDisplay};
 use thiserror::Error;
 use typed_path::{Utf8Component, Utf8UnixPath, Utf8UnixPathBuf, Utf8WindowsComponent};
 
@@ -18,7 +18,7 @@ use crate::Subdir;
 /// its filenames to be representable on the machine inspecting it.
 /// Dereferences to [`Utf8UnixPath`] for path operations. Use
 /// [`Self::as_native_path`] for local filesystem access.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, SerializeDisplay)]
 #[serde(try_from = "String")]
 pub struct PackageRelativePath(Utf8UnixPathBuf);
 
@@ -162,8 +162,8 @@ impl FromStr for PackageRelativePath {
     }
 }
 
-impl Serialize for PackageRelativePath {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+impl fmt::Display for PackageRelativePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }

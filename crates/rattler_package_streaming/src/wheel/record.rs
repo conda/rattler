@@ -16,7 +16,7 @@ pub(super) fn for_cache(paths: &[PathsEntry], dist_info: &Path) -> Result<Vec<u8
     for entry in paths {
         let relative = match entry.relative_path.strip_prefix(SITE_PACKAGES) {
             Ok(path) => path.as_str().to_owned(),
-            Err(_) => format!("../{}", entry.relative_path.as_str()),
+            Err(_) => format!("../{}", entry.relative_path),
         };
         let hash = entry
             .sha256
