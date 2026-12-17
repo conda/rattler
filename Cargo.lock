@@ -5528,6 +5528,7 @@ dependencies = [
  "strum",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tools",
  "tracing",
  "typed-path",

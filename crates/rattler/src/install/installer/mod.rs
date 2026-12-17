@@ -93,6 +93,55 @@ pub struct Installer {
     external_symlink_policy: ExternalSymlinkPolicy,
     #[cfg(feature = "sigstore")]
     attestation_policy: Arc<rattler_sigstore::VerificationPolicy>,
+    /// Why the `attestation-verification` section passed to
+    /// [`Installer::set_config`] could not be applied. Installing fails
+    /// instead of silently skipping verification.
+    #[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+    attestation_config_error: Option<String>,
+}
+
+/// Adapts the `attestation-verification` section of the configuration to
+/// `rattler_sigstore`'s per-record policy.
+#[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+#[derive(Debug)]
+struct ConfigAttestationPolicies(
+    rattler_config::config::attestation_verification::AttestationRules,
+);
+
+#[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+impl rattler_sigstore::RecordPolicies for ConfigAttestationPolicies {
+    fn policy_for(&self, record: &RepoDataRecord) -> Option<rattler_sigstore::RecordPolicy> {
+        use rattler_config::config::attestation_verification::{
+            AttestationMismatchPolicy, MissingAttestationPolicy,
+        };
+        use rattler_sigstore::{AttestationMismatch, MissingAttestation};
+
+        // The channel the record was solved from, which a mirror does not
+        // change. Without it, fall back to the directory above the subdir of
+        // the download URL.
+        let channel = record
+            .channel
+            .as_deref()
+            .and_then(|channel| url::Url::parse(channel).ok())
+            .or_else(|| {
+                let mut url = record.url.clone();
+                url.path_segments_mut().ok()?.pop().pop();
+                Some(url)
+            })?;
+        let rule = self.0.rule_for(&channel, &record.package_record)?;
+        Some(rattler_sigstore::RecordPolicy {
+            publishers: rule.publishers.to_vec(),
+            missing: match rule.missing {
+                MissingAttestationPolicy::Ignore => MissingAttestation::Ignore,
+                MissingAttestationPolicy::Warn => MissingAttestation::Warn,
+                MissingAttestationPolicy::Error => MissingAttestation::Error,
+            },
+            mismatch: match rule.mismatch {
+                AttestationMismatchPolicy::Warn => AttestationMismatch::Warn,
+                AttestationMismatchPolicy::Error => AttestationMismatch::Error,
+            },
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -205,6 +254,13 @@ impl Installer {
     /// `concurrency.downloads`, and link-script execution from
     /// `run-post-link-scripts`.
     ///
+    /// With the `sigstore` feature, a non-empty `attestation-verification`
+    /// section replaces the attestation policy (see
+    /// [`Installer::with_attestation_policy`]): the packages of each
+    /// configured channel must be signed by one of its publishers. If the
+    /// section cannot be resolved, which a validated configuration rules
+    /// out, installing fails with [`InstallerError::InvalidAttestationConfig`].
+    ///
     /// Accepts a [`rattler_config::config::CommonConfig`]; a
     /// `&ConfigBase<T>` of any extension coerces into it.
     #[cfg(feature = "rattler_config")]
@@ -225,6 +281,18 @@ impl Installer {
                 run_post_link_scripts,
                 rattler_config::config::run_post_link_scripts::RunPostLinkScripts::Insecure
             ));
+        }
+        #[cfg(feature = "sigstore")]
+        if !config.attestation_verification.is_default() {
+            match config.attestation_rules() {
+                Ok(rules) => {
+                    self.attestation_config_error = None;
+                    self.set_attestation_policy(rattler_sigstore::VerificationPolicy::PerRecord(
+                        rattler_sigstore::PerRecordConfig::new(ConfigAttestationPolicies(rules)),
+                    ));
+                }
+                Err(err) => self.attestation_config_error = Some(err.to_string()),
+            }
         }
         self
     }
@@ -640,6 +708,11 @@ impl Installer {
         let io_semaphore = self
             .io_semaphore
             .unwrap_or_else(|| Arc::new(Semaphore::new(100)));
+
+        #[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+        if let Some(err) = self.attestation_config_error {
+            return Err(InstallerError::InvalidAttestationConfig(err));
+        }
 
         // Verify the complete set before any transaction operation can mutate
         // installed package metadata or files. This prevents one rejected
@@ -1763,6 +1836,65 @@ mod tests {
                 std::task::Poll::Ready(Err(InstallerError::AttestationRejected(..)))
             ));
         }
+    }
+
+    #[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+    #[tokio::test]
+    async fn configured_channels_apply_their_missing_attestation_policy() {
+        let config = |missing: &str| {
+            rattler_config::ConfigBase::<rattler_config::NoExtension>::from_toml_str(&format!(
+                r#"
+                [attestation-verification.channels."https://example.org/channel"]
+                missing = "{missing}"
+                publishers = ["github:org/repo"]
+                "#
+            ))
+            .unwrap()
+            .0
+        };
+        let install = |config: rattler_config::config::CommonConfig, channel: &str| {
+            let mut record = create_dummy_repo_record();
+            record.channel = Some(channel.to_string());
+            async move {
+                let (_temp_dir, target_prefix) = create_test_environment();
+                Installer::new()
+                    .with_config(&config)
+                    .install(&target_prefix, vec![record])
+                    .await
+            }
+        };
+
+        // The fixture advertises no attestation.
+        let result = install(config("error").common, "https://example.org/channel/").await;
+        assert!(
+            matches!(
+                &result,
+                Err(InstallerError::AttestationRejected(_, err))
+                    if matches!(**err, rattler_sigstore::SigstoreError::NoAttestationsAdvertised(_))
+            ),
+            "{result:?}"
+        );
+        assert!(
+            install(config("warn").common, "https://example.org/channel/")
+                .await
+                .is_ok()
+        );
+        assert!(
+            install(config("error").common, "https://example.org/other/")
+                .await
+                .is_ok()
+        );
+
+        // A section that does not resolve fails instead of skipping checks.
+        let mut invalid = config("error").common;
+        invalid.attestation_verification.channels.insert(
+            "https://example.org/channel/".to_string(),
+            invalid.attestation_verification.channels[0].clone(),
+        );
+        assert!(matches!(
+            install(invalid, "https://example.org/other/").await,
+            Err(InstallerError::InvalidAttestationConfig(_))
+        ));
     }
 
     #[cfg(feature = "sigstore")]

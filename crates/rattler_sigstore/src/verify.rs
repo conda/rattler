@@ -38,7 +38,10 @@ use url::Url;
 
 use crate::{
     error::{SigstoreError, SigstoreResult},
-    policy::{ChannelCheck, Publisher, VerificationPolicy, normalize_channel_url},
+    policy::{
+        AttestationMismatch, ChannelCheck, EffectivePolicy, MissingAttestation, VerificationPolicy,
+        normalize_channel_url, publisher_matches,
+    },
     sidecar::{AttestationSidecar, fetch_sidecar},
 };
 
@@ -448,17 +451,17 @@ pub async fn verify_record(
     record: &RepoDataRecord,
     client: &ClientWithMiddleware,
 ) -> SigstoreResult<VerificationOutcome> {
-    if !policy.is_enabled() {
+    let Some(effective) = policy.effective(record) else {
         return Ok(VerificationOutcome::default());
-    }
-    if let Some(err) = record_metadata_error(record) {
-        return lenient(policy, err);
+    };
+    if let Some(outcome) = check_record_metadata(&effective, record) {
+        return outcome;
     }
     let trusted_root = match production_trusted_root().await {
         Ok(root) => root,
-        Err(err) => return lenient(policy, err),
+        Err(err) => return lenient(effective.record.mismatch, err),
     };
-    verify_record_with_trusted_root(policy, record, client, trusted_root).await
+    verify_effective(&effective, record, client, trusted_root).await
 }
 
 /// Like [`verify_record`] but with an explicitly provided trusted root.
@@ -468,52 +471,75 @@ pub async fn verify_record_with_trusted_root(
     client: &ClientWithMiddleware,
     trusted_root: &TrustedRoot,
 ) -> SigstoreResult<VerificationOutcome> {
-    let Some(config) = policy.config() else {
+    let Some(effective) = policy.effective(record) else {
         return Ok(VerificationOutcome::default());
     };
-    if let Some(err) = record_metadata_error(record) {
-        return lenient(policy, err);
+    if let Some(outcome) = check_record_metadata(&effective, record) {
+        return outcome;
     }
+    verify_effective(&effective, record, client, trusted_root).await
+}
 
-    let sidecar = match fetch_sidecar(client, record, config.max_sidecar_size()).await {
+async fn verify_effective(
+    effective: &EffectivePolicy,
+    record: &RepoDataRecord,
+    client: &ClientWithMiddleware,
+    trusted_root: &TrustedRoot,
+) -> SigstoreResult<VerificationOutcome> {
+    let mismatch = effective.record.mismatch;
+    let sidecar = match fetch_sidecar(client, record, effective.max_sidecar_size).await {
         Ok(Some(sidecar)) => sidecar,
         // The metadata check above established that the record advertises a
         // sidecar.
         Ok(None) => unreachable!("record metadata changed during verification"),
-        Err(err) => return lenient(policy, err),
+        Err(err) => return lenient(mismatch, err),
     };
 
     let outcome = apply_policy(
         record,
         &sidecar,
-        config.publisher(),
-        config.channel_check(),
+        &effective.record.publishers,
+        effective.channel_check,
         trusted_root,
     );
     match outcome {
         Ok(outcome) => Ok(outcome),
-        Err(err) => lenient(policy, err),
+        Err(err) => lenient(mismatch, err),
     }
 }
 
-/// Returns an error for record metadata that makes attestation verification
-/// impossible, without loading the trusted root or fetching a sidecar.
-fn record_metadata_error(record: &RepoDataRecord) -> Option<SigstoreError> {
+/// Handles record metadata that makes attestation verification impossible,
+/// without loading the trusted root or fetching a sidecar. A record without
+/// an advertised attestation follows the `missing` policy, one without a
+/// sha256 the `mismatch` policy.
+fn check_record_metadata(
+    effective: &EffectivePolicy,
+    record: &RepoDataRecord,
+) -> Option<SigstoreResult<VerificationOutcome>> {
     let filename = record.identifier.to_file_name();
     if record.package_record.attestations_sha256.is_none() {
-        return Some(SigstoreError::NoAttestationsAdvertised(filename));
+        let err = SigstoreError::NoAttestationsAdvertised(filename);
+        return Some(match effective.record.missing {
+            MissingAttestation::Error => Err(err),
+            MissingAttestation::Warn => Ok(VerificationOutcome::warning(err.to_string())),
+            MissingAttestation::Ignore => Ok(VerificationOutcome::default()),
+        });
     }
     if record.package_record.sha256.is_none() {
-        return Some(SigstoreError::MissingPackageSha256(filename));
+        return Some(lenient(
+            effective.record.mismatch,
+            SigstoreError::MissingPackageSha256(filename),
+        ));
     }
     None
 }
 
-/// Verifies the bundles of `sidecar` and picks the first one matching `publisher`.
+/// Verifies the bundles of `sidecar` and picks the first one matching one of
+/// `publishers`.
 fn apply_policy(
     record: &RepoDataRecord,
     sidecar: &AttestationSidecar,
-    publisher: &Publisher,
+    publishers: &[rattler_conda_types::TrustedPublisher],
     channel_check: ChannelCheck,
     trusted_root: &TrustedRoot,
 ) -> SigstoreResult<VerificationOutcome> {
@@ -526,10 +552,9 @@ fn apply_policy(
         .collect();
 
     for attestation in verification.verified {
-        let accepted = publisher.matches(
-            attestation.identity.as_deref(),
-            attestation.issuer.as_deref(),
-        );
+        let accepted = publishers
+            .iter()
+            .any(|publisher| publisher_matches(publisher, &attestation));
         if accepted {
             tracing::debug!(
                 "attestation {} of {} verified (identity: {:?}, issuer: {:?})",
@@ -544,7 +569,7 @@ fn apply_policy(
             });
         }
         reasons.push(format!(
-            "bundle {}: valid signature by {} (issuer {}) does not match the trusted publisher",
+            "bundle {}: valid signature by {} (issuer {}) does not match a trusted publisher",
             attestation.index,
             attestation
                 .identity
@@ -560,22 +585,24 @@ fn apply_policy(
     })
 }
 
-/// Turns `err` into a warning outcome in `Warn` mode and propagates it in
-/// `Require` mode.
-fn lenient(policy: &VerificationPolicy, err: SigstoreError) -> SigstoreResult<VerificationOutcome> {
-    if policy.is_required() {
-        Err(err)
-    } else {
-        tracing::debug!("attestation verification problem downgraded to a warning: {err}");
-        Ok(VerificationOutcome::warning(err.to_string()))
+/// Turns `err` into a warning outcome when mismatches only warn, and
+/// propagates it otherwise.
+fn lenient(
+    mismatch: AttestationMismatch,
+    err: SigstoreError,
+) -> SigstoreResult<VerificationOutcome> {
+    match mismatch {
+        AttestationMismatch::Error => Err(err),
+        AttestationMismatch::Warn => {
+            tracing::debug!("attestation verification problem downgraded to a warning: {err}");
+            Ok(VerificationOutcome::warning(err.to_string()))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-
-    use crate::VerificationConfig;
 
     use super::*;
 
@@ -651,14 +678,14 @@ mod tests {
     #[test]
     fn trusted_root_failure_obeys_verification_policy() {
         let warning = lenient(
-            &VerificationPolicy::Warn(VerificationConfig::new(Publisher::new())),
+            AttestationMismatch::Warn,
             SigstoreError::TrustedRoot("offline".to_string()),
         )
         .unwrap();
         assert_eq!(warning.warnings.len(), 1);
 
         let required = lenient(
-            &VerificationPolicy::Require(VerificationConfig::new(Publisher::new())),
+            AttestationMismatch::Error,
             SigstoreError::TrustedRoot("offline".to_string()),
         );
         assert!(matches!(required, Err(SigstoreError::TrustedRoot(_))));

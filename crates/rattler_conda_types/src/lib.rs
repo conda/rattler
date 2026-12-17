@@ -34,6 +34,7 @@ mod package_name;
 pub mod prefix;
 pub mod prefix_data;
 pub mod prefix_record;
+pub mod publisher;
 mod record_traits;
 
 #[cfg(test)]
@@ -71,6 +72,9 @@ pub use package_name::{
 pub use parse_mode::{ParseMatchSpecOptions, ParseStrictnessWithNameMatcher};
 pub use prefix_data::PrefixData;
 pub use prefix_record::PrefixRecord;
+pub use publisher::{
+    ParsePublisherError, PublisherProvider, RepositoryPublisher, TrustedPublisher,
+};
 #[cfg(feature = "semver")]
 pub use rattler_conda_version::version::VersionToSemverError;
 pub use rattler_conda_version::version::{

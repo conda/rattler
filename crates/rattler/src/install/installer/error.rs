@@ -84,6 +84,12 @@ pub enum InstallerError {
     #[cfg(feature = "sigstore")]
     #[error("attestation verification failed for {0}")]
     AttestationRejected(String, #[source] Box<rattler_sigstore::SigstoreError>),
+
+    /// The `attestation-verification` section of the configuration could not
+    /// be resolved, so the attestation policy is unknown.
+    #[cfg(all(feature = "sigstore", feature = "rattler_config"))]
+    #[error("invalid attestation-verification configuration: {0}")]
+    InvalidAttestationConfig(String),
 }
 
 impl From<Cancelled> for InstallerError {
