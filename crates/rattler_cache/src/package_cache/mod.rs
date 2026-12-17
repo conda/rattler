@@ -353,13 +353,13 @@ impl WriteAttempts {
         layer: &PackageCacheLayer,
         error: PackageCacheLayerError,
     ) -> Result<(), PackageCacheError> {
-        let denied = matches!(&error, PackageCacheLayerError::DestinationWrite(_, e)
-            if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem));
-        if layer.writable.is_none()
-            && !matches!(error, PackageCacheLayerError::DestinationWrite(..))
-        {
+        let PackageCacheLayerError::DestinationWrite(_, cause) = &error else {
             return Err(error.into());
-        }
+        };
+        let denied = matches!(
+            cause.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+        );
         let failure = LayerWriteError {
             path: layer.path.clone(),
             source: error,
@@ -428,6 +428,10 @@ impl PackageCacheLayer {
         }
     }
 
+    fn default_cache(path: impl Into<PathBuf>) -> Self {
+        Self::new(path).with_writable(Some(true))
+    }
+
     /// Sets the write policy: detect (`None`), required, or forbidden.
     pub fn with_writable(mut self, writable: Option<bool>) -> Self {
         self.writable = writable;
@@ -477,15 +481,15 @@ impl PackageCacheLayer {
         self.filter.accepts(cache_key)
     }
 
-    /// Determine if the layer is read-only, either because it was marked
-    /// read-only with [`Self::with_writable`] or because the filesystem does
-    /// not permit writing to it.
+    /// Only consult filesystem hints when no explicit write policy is set.
+    /// Required layers must surface actual write failures rather than be skipped.
     pub fn is_readonly(&self) -> bool {
-        self.writable == Some(false)
-            || self
-                .path
-                .metadata()
-                .is_ok_and(|m| m.permissions().readonly())
+        if let Some(writable) = self.writable {
+            return !writable;
+        }
+        self.path
+            .metadata()
+            .is_ok_and(|m| m.permissions().readonly())
             || is_mounted_readonly(&self.path)
     }
 
@@ -579,13 +583,9 @@ impl PackageCacheLayer {
 }
 
 impl PackageCache {
-    /// Constructs a new [`PackageCache`] with only one layer.
+    /// Constructs a new [`PackageCache`] with one required writable layer.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self::new_layered(
-            std::iter::once(path.into()),
-            false,
-            ValidationMode::default(),
-        )
+        Self::from_layers([PackageCacheLayer::default_cache(path)], false)
     }
 
     /// Adds the origin (url or path) to the cache key to avoid unwanted cache
@@ -775,7 +775,7 @@ impl PackageCache {
     /// - A collection of read-only layers.
     /// - A collection of writable layers.
     ///
-    /// The permissions are checked at the time of the function call.
+    /// Layers without an explicit policy are checked at the time of the call.
     pub fn split_layers(&self) -> (Vec<&PackageCacheLayer>, Vec<&PackageCacheLayer>) {
         self.inner
             .layers
@@ -2259,6 +2259,20 @@ mod test {
     }
 
     #[test]
+    fn default_cache_does_not_infer_writability_from_permissions() {
+        let dir = tempdir().unwrap();
+        let original = dir.path().metadata().unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(dir.path(), readonly).unwrap();
+
+        assert!(PackageCacheLayer::new(dir.path()).is_readonly());
+        assert!(!PackageCache::new(dir.path()).layers()[0].is_readonly());
+
+        std::fs::set_permissions(dir.path(), original).unwrap();
+    }
+
+    #[test]
     fn test_layer_accessors_preserve_configuration_and_order() {
         let readonly = tempdir().unwrap();
         let writable = tempdir().unwrap();
@@ -2387,7 +2401,7 @@ mod test {
         let cache = PackageCache::from_layers(
             [
                 PackageCacheLayer::new(shared.path()).with_writable(Some(false)),
-                PackageCacheLayer::new(local.path()),
+                PackageCacheLayer::new(local.path()).with_writable(Some(true)),
             ],
             false,
         );
