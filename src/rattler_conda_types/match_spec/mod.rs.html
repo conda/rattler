@@ -693,7 +693,7 @@
 <a href=#691 id=691 data-nosnippet>691</a>
 <a href=#692 id=692 data-nosnippet>692</a>    <span class="kw">use crate</span>::{
 <a href=#693 id=693 data-nosnippet>693</a>        Flag, MatchSpec, NamelessMatchSpec, PackageName, PackageRecord, ParseMatchSpecError,
-<a href=#694 id=694 data-nosnippet>694</a>        ParseMatchSpecOptions,
+<a href=#694 id=694 data-nosnippet>694</a>        ParseMatchSpecOptions, ParseStrictness,
 <a href=#695 id=695 data-nosnippet>695</a>        ParseStrictness::<span class="kw-2">*</span>,
 <a href=#696 id=696 data-nosnippet>696</a>        RepoDataRecord, RepodataRevision, StringMatcher, Version,
 <a href=#697 id=697 data-nosnippet>697</a>        match_spec::Matches,
@@ -818,7 +818,7 @@
 <a href=#816 id=816 data-nosnippet>816</a>            md5: parse_digest_from_hex::&lt;Md5&gt;(<span class="string">"dede6252c964db3f3e41c7d30d07f6bf"</span>),
 <a href=#817 id=817 data-nosnippet>817</a>            ..PackageRecord::new(
 <a href=#818 id=818 data-nosnippet>818</a>                PackageName::new_unchecked(<span class="string">"mamba"</span>),
-<a href=#819 id=819 data-nosnippet>819</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#819 id=819 data-nosnippet>819</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#820 id=820 data-nosnippet>820</a>                <span class="string">"foo_bar_py310_1"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#821 id=821 data-nosnippet>821</a>            )
 <a href=#822 id=822 data-nosnippet>822</a>        };
@@ -893,7 +893,7 @@
 <a href=#891 id=891 data-nosnippet>891</a>            flags: <span class="macro">vec!</span>[Flag::new_unchecked(<span class="string">"cuda"</span>), Flag::new_unchecked(<span class="string">"blas:mkl"</span>)],
 <a href=#892 id=892 data-nosnippet>892</a>            ..PackageRecord::new(
 <a href=#893 id=893 data-nosnippet>893</a>                PackageName::new_unchecked(<span class="string">"mamba"</span>),
-<a href=#894 id=894 data-nosnippet>894</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#894 id=894 data-nosnippet>894</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#895 id=895 data-nosnippet>895</a>                <span class="string">"foo_bar_py310_1"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#896 id=896 data-nosnippet>896</a>            )
 <a href=#897 id=897 data-nosnippet>897</a>        };
@@ -978,7 +978,7 @@
 <a href=#976 id=976 data-nosnippet>976</a>        <span class="kw">let </span>repodata_record = RepoDataRecord {
 <a href=#977 id=977 data-nosnippet>977</a>            package_record: PackageRecord::new(
 <a href=#978 id=978 data-nosnippet>978</a>                PackageName::new_unchecked(<span class="string">"mamba"</span>),
-<a href=#979 id=979 data-nosnippet>979</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#979 id=979 data-nosnippet>979</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#980 id=980 data-nosnippet>980</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#981 id=981 data-nosnippet>981</a>            ),
 <a href=#982 id=982 data-nosnippet>982</a>            identifier: <span class="string">"mamba-1.0-py37_0.conda"
@@ -1014,7 +1014,7 @@
 <a href=#1012 id=1012 data-nosnippet>1012</a>        <span class="kw">let </span><span class="kw-2">mut </span>repodata_record = RepoDataRecord {
 <a href=#1013 id=1013 data-nosnippet>1013</a>            package_record: PackageRecord::new(
 <a href=#1014 id=1014 data-nosnippet>1014</a>                PackageName::new_unchecked(<span class="string">"mamba"</span>),
-<a href=#1015 id=1015 data-nosnippet>1015</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#1015 id=1015 data-nosnippet>1015</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1016 id=1016 data-nosnippet>1016</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1017 id=1017 data-nosnippet>1017</a>            ),
 <a href=#1018 id=1018 data-nosnippet>1018</a>            identifier: <span class="string">"mamba-1.0-py37_0.conda"
@@ -1043,7 +1043,7 @@
 <a href=#1041 id=1041 data-nosnippet>1041</a>        <span class="kw">let </span>repodata_record_no_license = RepoDataRecord {
 <a href=#1042 id=1042 data-nosnippet>1042</a>            package_record: PackageRecord::new(
 <a href=#1043 id=1043 data-nosnippet>1043</a>                PackageName::new_unchecked(<span class="string">"mamba"</span>),
-<a href=#1044 id=1044 data-nosnippet>1044</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#1044 id=1044 data-nosnippet>1044</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1045 id=1045 data-nosnippet>1045</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1046 id=1046 data-nosnippet>1046</a>            ),
 <a href=#1047 id=1047 data-nosnippet>1047</a>            identifier: <span class="string">"mamba-1.0-py37_0.conda"
@@ -1114,7 +1114,7 @@
 <a href=#1112 id=1112 data-nosnippet>1112</a>    </span><span class="kw">fn </span>test_match_generic_virtual_package(<span class="attr">#[case] </span>spec_str: <span class="kw-2">&amp;</span>str, <span class="attr">#[case] </span>expected: bool) {
 <a href=#1113 id=1113 data-nosnippet>1113</a>        <span class="kw">let </span>virtual_package = <span class="kw">crate</span>::GenericVirtualPackage {
 <a href=#1114 id=1114 data-nosnippet>1114</a>            name: PackageName::new_unchecked(<span class="string">"foo"</span>),
-<a href=#1115 id=1115 data-nosnippet>1115</a>            version: Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#1115 id=1115 data-nosnippet>1115</a>            version: Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1116 id=1116 data-nosnippet>1116</a>            build_string: <span class="string">"py37_0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1117 id=1117 data-nosnippet>1117</a>        };
 <a href=#1118 id=1118 data-nosnippet>1118</a>
@@ -1197,17 +1197,17 @@
 <a href=#1195 id=1195 data-nosnippet>1195</a>        .unwrap();
 <a href=#1196 id=1196 data-nosnippet>1196</a>        <span class="macro">assert!</span>(spec.matches(<span class="kw-2">&amp;</span>PackageRecord::new(
 <a href=#1197 id=1197 data-nosnippet>1197</a>            PackageName::from_str(<span class="string">"foo"</span>).unwrap(),
-<a href=#1198 id=1198 data-nosnippet>1198</a>            Version::from_str(<span class="string">"13.0"</span>).unwrap(),
+<a href=#1198 id=1198 data-nosnippet>1198</a>            Version::from_str(<span class="string">"13.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1199 id=1199 data-nosnippet>1199</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1200 id=1200 data-nosnippet>1200</a>        )));
 <a href=#1201 id=1201 data-nosnippet>1201</a>        <span class="macro">assert!</span>(!spec.matches(<span class="kw-2">&amp;</span>PackageRecord::new(
 <a href=#1202 id=1202 data-nosnippet>1202</a>            PackageName::from_str(<span class="string">"foo"</span>).unwrap(),
-<a href=#1203 id=1203 data-nosnippet>1203</a>            Version::from_str(<span class="string">"11.0"</span>).unwrap(),
+<a href=#1203 id=1203 data-nosnippet>1203</a>            Version::from_str(<span class="string">"11.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1204 id=1204 data-nosnippet>1204</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1205 id=1205 data-nosnippet>1205</a>        )));
 <a href=#1206 id=1206 data-nosnippet>1206</a>        <span class="macro">assert!</span>(spec.matches(<span class="kw-2">&amp;</span>PackageRecord::new(
 <a href=#1207 id=1207 data-nosnippet>1207</a>            PackageName::from_str(<span class="string">"foo-bar"</span>).unwrap(),
-<a href=#1208 id=1208 data-nosnippet>1208</a>            Version::from_str(<span class="string">"12.0"</span>).unwrap(),
+<a href=#1208 id=1208 data-nosnippet>1208</a>            Version::from_str(<span class="string">"12.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1209 id=1209 data-nosnippet>1209</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1210 id=1210 data-nosnippet>1210</a>        )));
 <a href=#1211 id=1211 data-nosnippet>1211</a>
@@ -1221,13 +1221,13 @@
 <a href=#1219 id=1219 data-nosnippet>1219</a>        .unwrap();
 <a href=#1220 id=1220 data-nosnippet>1220</a>        <span class="macro">assert!</span>(!spec.matches(<span class="kw-2">&amp;</span>PackageRecord::new(
 <a href=#1221 id=1221 data-nosnippet>1221</a>            PackageName::from_str(<span class="string">"foo-bar"</span>).unwrap(),
-<a href=#1222 id=1222 data-nosnippet>1222</a>            Version::from_str(<span class="string">"12.0"</span>).unwrap(),
+<a href=#1222 id=1222 data-nosnippet>1222</a>            Version::from_str(<span class="string">"12.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1223 id=1223 data-nosnippet>1223</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1224 id=1224 data-nosnippet>1224</a>        )));
 <a href=#1225 id=1225 data-nosnippet>1225</a>        <span class="macro">assert!</span>(spec.matches(<span class="kw-2">&amp;</span>{
 <a href=#1226 id=1226 data-nosnippet>1226</a>            <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#1227 id=1227 data-nosnippet>1227</a>                PackageName::from_str(<span class="string">"foo-bar"</span>).unwrap(),
-<a href=#1228 id=1228 data-nosnippet>1228</a>                Version::from_str(<span class="string">"12.0"</span>).unwrap(),
+<a href=#1228 id=1228 data-nosnippet>1228</a>                Version::from_str(<span class="string">"12.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1229 id=1229 data-nosnippet>1229</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1230 id=1230 data-nosnippet>1230</a>            );
 <a href=#1231 id=1231 data-nosnippet>1231</a>            record.license = <span class="prelude-val">Some</span>(<span class="string">"MIT"</span>.into());

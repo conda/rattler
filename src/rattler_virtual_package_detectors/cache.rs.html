@@ -390,11 +390,11 @@
 <a href=#388 id=388 data-nosnippet>388</a>
 <a href=#389 id=389 data-nosnippet>389</a><span class="attr">#[cfg(test)]
 <a href=#390 id=390 data-nosnippet>390</a></span><span class="kw">mod </span>tests {
-<a href=#391 id=391 data-nosnippet>391</a>    <span class="attr">#[cfg(unix)]
-<a href=#392 id=392 data-nosnippet>392</a>    </span><span class="kw">use </span>std::{ffi::OsString, os::unix::ffi::OsStringExt};
-<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">use </span>std::{str::FromStr, sync::Arc};
+<a href=#391 id=391 data-nosnippet>391</a>    <span class="kw">use </span>std::sync::Arc;
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="attr">#[cfg(unix)]
+<a href=#393 id=393 data-nosnippet>393</a>    </span><span class="kw">use </span>std::{ffi::OsString, os::unix::ffi::OsStringExt};
 <a href=#394 id=394 data-nosnippet>394</a>
-<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">use </span>rattler_conda_types::Version;
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="kw">use </span>rattler_conda_types::{ParseStrictness, Version};
 <a href=#396 id=396 data-nosnippet>396</a>    <span class="kw">use </span>url::Url;
 <a href=#397 id=397 data-nosnippet>397</a>
 <a href=#398 id=398 data-nosnippet>398</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
@@ -433,7 +433,7 @@
 <a href=#431 id=431 data-nosnippet>431</a>            virtual_packages: IndexMap::from([(
 <a href=#432 id=432 data-nosnippet>432</a>                PackageName::try_from(<span class="string">"__a"</span>).unwrap(),
 <a href=#433 id=433 data-nosnippet>433</a>                <span class="prelude-val">Some</span>(DetectedVersion {
-<a href=#434 id=434 data-nosnippet>434</a>                    version: Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#434 id=434 data-nosnippet>434</a>                    version: Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#435 id=435 data-nosnippet>435</a>                    build_string: <span class="string">"0"</span>.to_string(),
 <a href=#436 id=436 data-nosnippet>436</a>                }),
 <a href=#437 id=437 data-nosnippet>437</a>            )]),

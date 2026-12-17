@@ -2338,7 +2338,7 @@
 <a href=#2336 id=2336 data-nosnippet>2336</a>    <span class="kw">use </span>std::str::FromStr;
 <a href=#2337 id=2337 data-nosnippet>2337</a>
 <a href=#2338 id=2338 data-nosnippet>2338</a>    <span class="kw">use </span>indexmap::IndexMap;
-<a href=#2339 id=2339 data-nosnippet>2339</a>    <span class="kw">use </span>rattler_conda_types::{Flag, package::ArchiveIdentifier};
+<a href=#2339 id=2339 data-nosnippet>2339</a>    <span class="kw">use </span>rattler_conda_types::{Flag, ParseStrictness, package::ArchiveIdentifier};
 <a href=#2340 id=2340 data-nosnippet>2340</a>
 <a href=#2341 id=2341 data-nosnippet>2341</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
 <a href=#2342 id=2342 data-nosnippet>2342</a>
@@ -2347,7 +2347,7 @@
 <a href=#2345 id=2345 data-nosnippet>2345</a>        <span class="kw">let </span>identifier = ArchiveIdentifier::from_str(<span class="string">"demo-1.0-py_0"</span>).unwrap();
 <a href=#2346 id=2346 data-nosnippet>2346</a>        <span class="kw">let </span>package_record = PackageRecord::new(
 <a href=#2347 id=2347 data-nosnippet>2347</a>            PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2348 id=2348 data-nosnippet>2348</a>            Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2348 id=2348 data-nosnippet>2348</a>            Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2349 id=2349 data-nosnippet>2349</a>            <span class="string">"py_0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2350 id=2350 data-nosnippet>2350</a>        );
 <a href=#2351 id=2351 data-nosnippet>2351</a>        <span class="kw">let </span>wheel_url = UrlOrPath::Path(<span class="string">"demo-1.0-py_0.whl"</span>.to_string());
@@ -2567,7 +2567,7 @@
 <a href=#2565 id=2565 data-nosnippet>2565</a>            identifier.clone(),
 <a href=#2566 id=2566 data-nosnippet>2566</a>            PackageRecord::new(
 <a href=#2567 id=2567 data-nosnippet>2567</a>                PackageName::new_unchecked(<span class="string">"v3-demo"</span>),
-<a href=#2568 id=2568 data-nosnippet>2568</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2568 id=2568 data-nosnippet>2568</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2569 id=2569 data-nosnippet>2569</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2570 id=2570 data-nosnippet>2570</a>            ),
 <a href=#2571 id=2571 data-nosnippet>2571</a>        );
@@ -2656,7 +2656,7 @@
 <a href=#2654 id=2654 data-nosnippet>2654</a>        <span class="kw">let </span>indexed = IndexedPackageRecord {
 <a href=#2655 id=2655 data-nosnippet>2655</a>            record: PackageRecord::new(
 <a href=#2656 id=2656 data-nosnippet>2656</a>                PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2657 id=2657 data-nosnippet>2657</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2657 id=2657 data-nosnippet>2657</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2658 id=2658 data-nosnippet>2658</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2659 id=2659 data-nosnippet>2659</a>            ),
 <a href=#2660 id=2660 data-nosnippet>2660</a>            repodata_revision: RepodataRevision::from(<span class="number">4</span>),
@@ -2682,7 +2682,7 @@
 <a href=#2680 id=2680 data-nosnippet>2680</a>        <span class="kw">let </span>indexed = IndexedPackageRecord {
 <a href=#2681 id=2681 data-nosnippet>2681</a>            record: PackageRecord::new(
 <a href=#2682 id=2682 data-nosnippet>2682</a>                PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2683 id=2683 data-nosnippet>2683</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2683 id=2683 data-nosnippet>2683</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2684 id=2684 data-nosnippet>2684</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2685 id=2685 data-nosnippet>2685</a>            ),
 <a href=#2686 id=2686 data-nosnippet>2686</a>            repodata_revision: RepodataRevision::V3,
@@ -2715,7 +2715,7 @@
 <a href=#2713 id=2713 data-nosnippet>2713</a>        };
 <a href=#2714 id=2714 data-nosnippet>2714</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#2715 id=2715 data-nosnippet>2715</a>            PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2716 id=2716 data-nosnippet>2716</a>            Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2716 id=2716 data-nosnippet>2716</a>            Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2717 id=2717 data-nosnippet>2717</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2718 id=2718 data-nosnippet>2718</a>        );
 <a href=#2719 id=2719 data-nosnippet>2719</a>        record.depends = <span class="macro">vec!</span>[<span class="string">"python[extras=[\"test\"]]"</span>.to_string()];
@@ -2769,7 +2769,7 @@
 <a href=#2767 id=2767 data-nosnippet>2767</a>        <span class="kw">let </span>identifier = ArchiveIdentifier::from_str(<span class="string">"demo-1.0-0"</span>).unwrap();
 <a href=#2768 id=2768 data-nosnippet>2768</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#2769 id=2769 data-nosnippet>2769</a>            PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2770 id=2770 data-nosnippet>2770</a>            Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2770 id=2770 data-nosnippet>2770</a>            Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2771 id=2771 data-nosnippet>2771</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2772 id=2772 data-nosnippet>2772</a>        );
 <a href=#2773 id=2773 data-nosnippet>2773</a>        <span class="kw">let </span>patch = serde_json::from_value(<span class="macro">serde_json::json!</span>({
@@ -2804,7 +2804,7 @@
 <a href=#2802 id=2802 data-nosnippet>2802</a>        <span class="kw">let </span>filename = DistArchiveIdentifier::try_from_filename(<span class="string">"demo-1.0-0.tar.bz2"</span>).unwrap();
 <a href=#2803 id=2803 data-nosnippet>2803</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#2804 id=2804 data-nosnippet>2804</a>            PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2805 id=2805 data-nosnippet>2805</a>            Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2805 id=2805 data-nosnippet>2805</a>            Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2806 id=2806 data-nosnippet>2806</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2807 id=2807 data-nosnippet>2807</a>        );
 <a href=#2808 id=2808 data-nosnippet>2808</a>        record.depends = <span class="macro">vec!</span>[<span class="string">"python &gt;=3.10"</span>.to_string()];
@@ -2840,7 +2840,7 @@
 <a href=#2838 id=2838 data-nosnippet>2838</a>        <span class="kw">let </span>filename = DistArchiveIdentifier::try_from_filename(<span class="string">"demo-1.0-0.conda"</span>).unwrap();
 <a href=#2839 id=2839 data-nosnippet>2839</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#2840 id=2840 data-nosnippet>2840</a>            PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2841 id=2841 data-nosnippet>2841</a>            Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2841 id=2841 data-nosnippet>2841</a>            Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2842 id=2842 data-nosnippet>2842</a>            <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2843 id=2843 data-nosnippet>2843</a>        );
 <a href=#2844 id=2844 data-nosnippet>2844</a>        record.flags = <span class="macro">vec!</span>[Flag::new_unchecked(<span class="string">"cuda"</span>)];
@@ -2875,7 +2875,7 @@
 <a href=#2873 id=2873 data-nosnippet>2873</a>        <span class="kw">let </span>indexed_record = |revision| IndexedPackageRecord {
 <a href=#2874 id=2874 data-nosnippet>2874</a>            record: PackageRecord::new(
 <a href=#2875 id=2875 data-nosnippet>2875</a>                PackageName::new_unchecked(<span class="string">"demo"</span>),
-<a href=#2876 id=2876 data-nosnippet>2876</a>                Version::from_str(<span class="string">"1.0"</span>).unwrap(),
+<a href=#2876 id=2876 data-nosnippet>2876</a>                Version::from_str(<span class="string">"1.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#2877 id=2877 data-nosnippet>2877</a>                <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2878 id=2878 data-nosnippet>2878</a>            ),
 <a href=#2879 id=2879 data-nosnippet>2879</a>            repodata_revision: revision,

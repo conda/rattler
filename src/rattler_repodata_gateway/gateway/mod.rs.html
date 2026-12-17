@@ -571,7 +571,7 @@
 <a href=#569 id=569 data-nosnippet>569</a>    <span class="kw">use </span>itertools::Itertools;
 <a href=#570 id=570 data-nosnippet>570</a>    <span class="kw">use </span>rattler_cache::{default_cache_dir, package_cache::PackageCache};
 <a href=#571 id=571 data-nosnippet>571</a>    <span class="kw">use </span>rattler_conda_types::{
-<a href=#572 id=572 data-nosnippet>572</a>        Channel, ChannelConfig, MatchSpec, PackageName,
+<a href=#572 id=572 data-nosnippet>572</a>        Channel, ChannelConfig, MatchSpec, PackageName, ParseStrictness,
 <a href=#573 id=573 data-nosnippet>573</a>        ParseStrictness::{Lenient, Strict},
 <a href=#574 id=574 data-nosnippet>574</a>        ParseStrictnessWithNameMatcher, RepoDataRecord, RepodataRevisions, Shard, ShardedRepodata,
 <a href=#575 id=575 data-nosnippet>575</a>        ShardedSubdirInfo, Subdir,
@@ -2115,7 +2115,7 @@
 <a href=#2113 id=2113 data-nosnippet>2113</a>        <span class="kw">let </span>package_record = PackageRecord {
 <a href=#2114 id=2114 data-nosnippet>2114</a>            attestations_sha256: <span class="prelude-val">None</span>,
 <a href=#2115 id=2115 data-nosnippet>2115</a>            name: PackageName::from_str(name).unwrap(),
-<a href=#2116 id=2116 data-nosnippet>2116</a>            version: VersionWithSource::from_str(version).unwrap(),
+<a href=#2116 id=2116 data-nosnippet>2116</a>            version: VersionWithSource::from_str(version, ParseStrictness::Strict).unwrap(),
 <a href=#2117 id=2117 data-nosnippet>2117</a>            build: <span class="string">"0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#2118 id=2118 data-nosnippet>2118</a>            build_number: <span class="number">0</span>,
 <a href=#2119 id=2119 data-nosnippet>2119</a>            subdir: subdir.to_string(),

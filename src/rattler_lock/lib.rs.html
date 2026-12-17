@@ -2430,140 +2430,137 @@
 <a href=#2428 id=2428 data-nosnippet>2428</a>    }
 <a href=#2429 id=2429 data-nosnippet>2429</a>
 <a href=#2430 id=2430 data-nosnippet>2430</a>    <span class="kw">mod </span>environment_packages_hash {
-<a href=#2431 id=2431 data-nosnippet>2431</a>        <span class="kw">use </span>std::{
-<a href=#2432 id=2432 data-nosnippet>2432</a>            hash::{Hash, Hasher},
-<a href=#2433 id=2433 data-nosnippet>2433</a>            str::FromStr,
-<a href=#2434 id=2434 data-nosnippet>2434</a>        };
-<a href=#2435 id=2435 data-nosnippet>2435</a>
-<a href=#2436 id=2436 data-nosnippet>2436</a>        <span class="kw">use </span>rattler_conda_types::{
-<a href=#2437 id=2437 data-nosnippet>2437</a>            PackageName, PackageRecord, Version,
-<a href=#2438 id=2438 data-nosnippet>2438</a>            package::{BuildString, DistArchiveIdentifier},
-<a href=#2439 id=2439 data-nosnippet>2439</a>        };
-<a href=#2440 id=2440 data-nosnippet>2440</a>        <span class="kw">use </span>url::Url;
-<a href=#2441 id=2441 data-nosnippet>2441</a>
-<a href=#2442 id=2442 data-nosnippet>2442</a>        <span class="kw">use crate</span>::{
-<a href=#2443 id=2443 data-nosnippet>2443</a>            CondaBinaryData, CondaPackageData, EnvironmentPackages, LockedPackage, PackageHandle,
-<a href=#2444 id=2444 data-nosnippet>2444</a>            PackageIndex,
-<a href=#2445 id=2445 data-nosnippet>2445</a>        };
-<a href=#2446 id=2446 data-nosnippet>2446</a>
-<a href=#2447 id=2447 data-nosnippet>2447</a>        <span class="kw">fn </span>hash_of(value: <span class="kw-2">&amp;</span><span class="kw">impl </span>Hash) -&gt; u64 {
-<a href=#2448 id=2448 data-nosnippet>2448</a>            <span class="kw">let </span><span class="kw-2">mut </span>hasher = std::collections::hash_map::DefaultHasher::new();
-<a href=#2449 id=2449 data-nosnippet>2449</a>            value.hash(<span class="kw-2">&amp;mut </span>hasher);
-<a href=#2450 id=2450 data-nosnippet>2450</a>            hasher.finish()
-<a href=#2451 id=2451 data-nosnippet>2451</a>        }
-<a href=#2452 id=2452 data-nosnippet>2452</a>
-<a href=#2453 id=2453 data-nosnippet>2453</a>        <span class="kw">fn </span>make_package(name: <span class="kw-2">&amp;</span>str, version: <span class="kw-2">&amp;</span>str) -&gt; LockedPackage {
-<a href=#2454 id=2454 data-nosnippet>2454</a>            LockedPackage::Conda(CondaPackageData::Binary(Box::new(CondaBinaryData {
-<a href=#2455 id=2455 data-nosnippet>2455</a>                package_record: PackageRecord {
-<a href=#2456 id=2456 data-nosnippet>2456</a>                    subdir: <span class="string">"linux-64"</span>.into(),
-<a href=#2457 id=2457 data-nosnippet>2457</a>                    ..PackageRecord::new(
-<a href=#2458 id=2458 data-nosnippet>2458</a>                        PackageName::new_unchecked(name),
-<a href=#2459 id=2459 data-nosnippet>2459</a>                        Version::from_str(version).unwrap(),
-<a href=#2460 id=2460 data-nosnippet>2460</a>                        <span class="string">"build0"</span>.parse::&lt;BuildString&gt;().unwrap(),
-<a href=#2461 id=2461 data-nosnippet>2461</a>                    )
-<a href=#2462 id=2462 data-nosnippet>2462</a>                },
-<a href=#2463 id=2463 data-nosnippet>2463</a>                location: Url::parse(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
-<a href=#2464 id=2464 data-nosnippet>2464</a>                    <span class="string">"https://example.com/{name}-{version}-build0.tar.bz2"
-<a href=#2465 id=2465 data-nosnippet>2465</a>                </span>))
-<a href=#2466 id=2466 data-nosnippet>2466</a>                .unwrap()
-<a href=#2467 id=2467 data-nosnippet>2467</a>                .into(),
-<a href=#2468 id=2468 data-nosnippet>2468</a>                file_name: <span class="macro">format!</span>(<span class="string">"{name}-{version}-build0.tar.bz2"</span>)
-<a href=#2469 id=2469 data-nosnippet>2469</a>                    .parse::&lt;DistArchiveIdentifier&gt;()
-<a href=#2470 id=2470 data-nosnippet>2470</a>                    .unwrap(),
-<a href=#2471 id=2471 data-nosnippet>2471</a>                channel: <span class="prelude-val">None</span>,
-<a href=#2472 id=2472 data-nosnippet>2472</a>            })))
-<a href=#2473 id=2473 data-nosnippet>2473</a>        }
-<a href=#2474 id=2474 data-nosnippet>2474</a>
-<a href=#2475 id=2475 data-nosnippet>2475</a>        <span class="kw">fn </span>packages() -&gt; Vec&lt;LockedPackage&gt; {
-<a href=#2476 id=2476 data-nosnippet>2476</a>            <span class="macro">vec!</span>[
-<a href=#2477 id=2477 data-nosnippet>2477</a>                make_package(<span class="string">"alpha"</span>, <span class="string">"1.0.0"</span>),
-<a href=#2478 id=2478 data-nosnippet>2478</a>                make_package(<span class="string">"beta"</span>, <span class="string">"2.0.0"</span>),
-<a href=#2479 id=2479 data-nosnippet>2479</a>                make_package(<span class="string">"gamma"</span>, <span class="string">"3.0.0"</span>),
-<a href=#2480 id=2480 data-nosnippet>2480</a>            ]
-<a href=#2481 id=2481 data-nosnippet>2481</a>        }
-<a href=#2482 id=2482 data-nosnippet>2482</a>
-<a href=#2483 id=2483 data-nosnippet>2483</a>        <span class="kw">fn </span>env_with(indices: <span class="kw-2">&amp;</span>[usize], packages: <span class="kw-2">&amp;</span>[LockedPackage]) -&gt; EnvironmentPackages {
-<a href=#2484 id=2484 data-nosnippet>2484</a>            EnvironmentPackages::from_indices(
-<a href=#2485 id=2485 data-nosnippet>2485</a>                indices.iter().map(|<span class="kw-2">&amp;</span>index| PackageIndex(index)),
-<a href=#2486 id=2486 data-nosnippet>2486</a>                packages,
-<a href=#2487 id=2487 data-nosnippet>2487</a>            )
-<a href=#2488 id=2488 data-nosnippet>2488</a>            .unwrap()
-<a href=#2489 id=2489 data-nosnippet>2489</a>        }
-<a href=#2490 id=2490 data-nosnippet>2490</a>
-<a href=#2491 id=2491 data-nosnippet>2491</a>        <span class="attr">#[test]
-<a href=#2492 id=2492 data-nosnippet>2492</a>        </span><span class="kw">fn </span>empty_sets_are_equal() {
-<a href=#2493 id=2493 data-nosnippet>2493</a>            <span class="kw">let </span>packages = packages();
-<a href=#2494 id=2494 data-nosnippet>2494</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>packages);
-<a href=#2495 id=2495 data-nosnippet>2495</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>packages);
-<a href=#2496 id=2496 data-nosnippet>2496</a>            <span class="macro">assert_eq!</span>(a, b);
-<a href=#2497 id=2497 data-nosnippet>2497</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
-<a href=#2498 id=2498 data-nosnippet>2498</a>        }
-<a href=#2499 id=2499 data-nosnippet>2499</a>
-<a href=#2500 id=2500 data-nosnippet>2500</a>        <span class="attr">#[test]
-<a href=#2501 id=2501 data-nosnippet>2501</a>        </span><span class="kw">fn </span>same_packages_same_order() {
-<a href=#2502 id=2502 data-nosnippet>2502</a>            <span class="kw">let </span>packages = packages();
-<a href=#2503 id=2503 data-nosnippet>2503</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2504 id=2504 data-nosnippet>2504</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2505 id=2505 data-nosnippet>2505</a>            <span class="macro">assert_eq!</span>(a, b);
-<a href=#2506 id=2506 data-nosnippet>2506</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
-<a href=#2507 id=2507 data-nosnippet>2507</a>        }
-<a href=#2508 id=2508 data-nosnippet>2508</a>
-<a href=#2509 id=2509 data-nosnippet>2509</a>        <span class="attr">#[test]
-<a href=#2510 id=2510 data-nosnippet>2510</a>        </span><span class="kw">fn </span>same_packages_different_order() {
-<a href=#2511 id=2511 data-nosnippet>2511</a>            <span class="kw">let </span>packages = packages();
-<a href=#2512 id=2512 data-nosnippet>2512</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2513 id=2513 data-nosnippet>2513</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">0</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2514 id=2514 data-nosnippet>2514</a>            <span class="macro">assert_eq!</span>(a, b);
-<a href=#2515 id=2515 data-nosnippet>2515</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
-<a href=#2516 id=2516 data-nosnippet>2516</a>        }
-<a href=#2517 id=2517 data-nosnippet>2517</a>
-<a href=#2518 id=2518 data-nosnippet>2518</a>        <span class="attr">#[test]
-<a href=#2519 id=2519 data-nosnippet>2519</a>        </span><span class="kw">fn </span>different_packages_differ() {
-<a href=#2520 id=2520 data-nosnippet>2520</a>            <span class="kw">let </span>packages = packages();
-<a href=#2521 id=2521 data-nosnippet>2521</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2522 id=2522 data-nosnippet>2522</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">2</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2523 id=2523 data-nosnippet>2523</a>            <span class="macro">assert_ne!</span>(a, b);
-<a href=#2524 id=2524 data-nosnippet>2524</a>            <span class="macro">assert_ne!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
-<a href=#2525 id=2525 data-nosnippet>2525</a>        }
-<a href=#2526 id=2526 data-nosnippet>2526</a>
-<a href=#2527 id=2527 data-nosnippet>2527</a>        <span class="attr">#[test]
-<a href=#2528 id=2528 data-nosnippet>2528</a>        </span><span class="kw">fn </span>duplicates_are_deduplicated() {
-<a href=#2529 id=2529 data-nosnippet>2529</a>            <span class="kw">let </span>packages = packages();
-<a href=#2530 id=2530 data-nosnippet>2530</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2531 id=2531 data-nosnippet>2531</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2532 id=2532 data-nosnippet>2532</a>            <span class="macro">assert_eq!</span>(a, b);
-<a href=#2533 id=2533 data-nosnippet>2533</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
-<a href=#2534 id=2534 data-nosnippet>2534</a>        }
-<a href=#2535 id=2535 data-nosnippet>2535</a>
-<a href=#2536 id=2536 data-nosnippet>2536</a>        <span class="attr">#[test]
-<a href=#2537 id=2537 data-nosnippet>2537</a>        </span><span class="kw">fn </span>insert_preserves_sorted_invariant() {
-<a href=#2538 id=2538 data-nosnippet>2538</a>            <span class="kw">let </span>packages = packages();
-<a href=#2539 id=2539 data-nosnippet>2539</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">2</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2540 id=2540 data-nosnippet>2540</a>            env.insert(PackageHandle::new(PackageIndex(<span class="number">0</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]))
-<a href=#2541 id=2541 data-nosnippet>2541</a>                .unwrap();
-<a href=#2542 id=2542 data-nosnippet>2542</a>            <span class="kw">let </span>ids = env.to_selector_ids();
-<a href=#2543 id=2543 data-nosnippet>2543</a>            <span class="kw">let </span><span class="kw-2">mut </span>sorted = ids.clone();
-<a href=#2544 id=2544 data-nosnippet>2544</a>            sorted.sort();
-<a href=#2545 id=2545 data-nosnippet>2545</a>            <span class="macro">assert_eq!</span>(ids, sorted);
-<a href=#2546 id=2546 data-nosnippet>2546</a>        }
-<a href=#2547 id=2547 data-nosnippet>2547</a>
-<a href=#2548 id=2548 data-nosnippet>2548</a>        <span class="attr">#[test]
-<a href=#2549 id=2549 data-nosnippet>2549</a>        </span><span class="kw">fn </span>insert_duplicate_pair_returns_false() {
-<a href=#2550 id=2550 data-nosnippet>2550</a>            <span class="kw">let </span>packages = packages();
-<a href=#2551 id=2551 data-nosnippet>2551</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2552 id=2552 data-nosnippet>2552</a>            <span class="macro">assert!</span>(
-<a href=#2553 id=2553 data-nosnippet>2553</a>                !env.insert(PackageHandle::new(PackageIndex(<span class="number">0</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]))
-<a href=#2554 id=2554 data-nosnippet>2554</a>                    .unwrap()
-<a href=#2555 id=2555 data-nosnippet>2555</a>            );
-<a href=#2556 id=2556 data-nosnippet>2556</a>        }
-<a href=#2557 id=2557 data-nosnippet>2557</a>
-<a href=#2558 id=2558 data-nosnippet>2558</a>        <span class="attr">#[test]
-<a href=#2559 id=2559 data-nosnippet>2559</a>        </span><span class="kw">fn </span>insert_reused_selector_with_different_index_errors() {
-<a href=#2560 id=2560 data-nosnippet>2560</a>            <span class="kw">let </span>packages = packages();
-<a href=#2561 id=2561 data-nosnippet>2561</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>], <span class="kw-2">&amp;</span>packages);
-<a href=#2562 id=2562 data-nosnippet>2562</a>            <span class="kw">let </span>result = env.insert(PackageHandle::new(PackageIndex(<span class="number">1</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]));
-<a href=#2563 id=2563 data-nosnippet>2563</a>            <span class="macro">assert!</span>(result.is_err());
-<a href=#2564 id=2564 data-nosnippet>2564</a>        }
-<a href=#2565 id=2565 data-nosnippet>2565</a>    }
-<a href=#2566 id=2566 data-nosnippet>2566</a>}
+<a href=#2431 id=2431 data-nosnippet>2431</a>        <span class="kw">use </span>std::hash::{Hash, Hasher};
+<a href=#2432 id=2432 data-nosnippet>2432</a>
+<a href=#2433 id=2433 data-nosnippet>2433</a>        <span class="kw">use </span>rattler_conda_types::{
+<a href=#2434 id=2434 data-nosnippet>2434</a>            PackageName, PackageRecord, ParseStrictness, Version,
+<a href=#2435 id=2435 data-nosnippet>2435</a>            package::{BuildString, DistArchiveIdentifier},
+<a href=#2436 id=2436 data-nosnippet>2436</a>        };
+<a href=#2437 id=2437 data-nosnippet>2437</a>        <span class="kw">use </span>url::Url;
+<a href=#2438 id=2438 data-nosnippet>2438</a>
+<a href=#2439 id=2439 data-nosnippet>2439</a>        <span class="kw">use crate</span>::{
+<a href=#2440 id=2440 data-nosnippet>2440</a>            CondaBinaryData, CondaPackageData, EnvironmentPackages, LockedPackage, PackageHandle,
+<a href=#2441 id=2441 data-nosnippet>2441</a>            PackageIndex,
+<a href=#2442 id=2442 data-nosnippet>2442</a>        };
+<a href=#2443 id=2443 data-nosnippet>2443</a>
+<a href=#2444 id=2444 data-nosnippet>2444</a>        <span class="kw">fn </span>hash_of(value: <span class="kw-2">&amp;</span><span class="kw">impl </span>Hash) -&gt; u64 {
+<a href=#2445 id=2445 data-nosnippet>2445</a>            <span class="kw">let </span><span class="kw-2">mut </span>hasher = std::collections::hash_map::DefaultHasher::new();
+<a href=#2446 id=2446 data-nosnippet>2446</a>            value.hash(<span class="kw-2">&amp;mut </span>hasher);
+<a href=#2447 id=2447 data-nosnippet>2447</a>            hasher.finish()
+<a href=#2448 id=2448 data-nosnippet>2448</a>        }
+<a href=#2449 id=2449 data-nosnippet>2449</a>
+<a href=#2450 id=2450 data-nosnippet>2450</a>        <span class="kw">fn </span>make_package(name: <span class="kw-2">&amp;</span>str, version: <span class="kw-2">&amp;</span>str) -&gt; LockedPackage {
+<a href=#2451 id=2451 data-nosnippet>2451</a>            LockedPackage::Conda(CondaPackageData::Binary(Box::new(CondaBinaryData {
+<a href=#2452 id=2452 data-nosnippet>2452</a>                package_record: PackageRecord {
+<a href=#2453 id=2453 data-nosnippet>2453</a>                    subdir: <span class="string">"linux-64"</span>.into(),
+<a href=#2454 id=2454 data-nosnippet>2454</a>                    ..PackageRecord::new(
+<a href=#2455 id=2455 data-nosnippet>2455</a>                        PackageName::new_unchecked(name),
+<a href=#2456 id=2456 data-nosnippet>2456</a>                        Version::from_str(version, ParseStrictness::Strict).unwrap(),
+<a href=#2457 id=2457 data-nosnippet>2457</a>                        <span class="string">"build0"</span>.parse::&lt;BuildString&gt;().unwrap(),
+<a href=#2458 id=2458 data-nosnippet>2458</a>                    )
+<a href=#2459 id=2459 data-nosnippet>2459</a>                },
+<a href=#2460 id=2460 data-nosnippet>2460</a>                location: Url::parse(<span class="kw-2">&amp;</span><span class="macro">format!</span>(
+<a href=#2461 id=2461 data-nosnippet>2461</a>                    <span class="string">"https://example.com/{name}-{version}-build0.tar.bz2"
+<a href=#2462 id=2462 data-nosnippet>2462</a>                </span>))
+<a href=#2463 id=2463 data-nosnippet>2463</a>                .unwrap()
+<a href=#2464 id=2464 data-nosnippet>2464</a>                .into(),
+<a href=#2465 id=2465 data-nosnippet>2465</a>                file_name: <span class="macro">format!</span>(<span class="string">"{name}-{version}-build0.tar.bz2"</span>)
+<a href=#2466 id=2466 data-nosnippet>2466</a>                    .parse::&lt;DistArchiveIdentifier&gt;()
+<a href=#2467 id=2467 data-nosnippet>2467</a>                    .unwrap(),
+<a href=#2468 id=2468 data-nosnippet>2468</a>                channel: <span class="prelude-val">None</span>,
+<a href=#2469 id=2469 data-nosnippet>2469</a>            })))
+<a href=#2470 id=2470 data-nosnippet>2470</a>        }
+<a href=#2471 id=2471 data-nosnippet>2471</a>
+<a href=#2472 id=2472 data-nosnippet>2472</a>        <span class="kw">fn </span>packages() -&gt; Vec&lt;LockedPackage&gt; {
+<a href=#2473 id=2473 data-nosnippet>2473</a>            <span class="macro">vec!</span>[
+<a href=#2474 id=2474 data-nosnippet>2474</a>                make_package(<span class="string">"alpha"</span>, <span class="string">"1.0.0"</span>),
+<a href=#2475 id=2475 data-nosnippet>2475</a>                make_package(<span class="string">"beta"</span>, <span class="string">"2.0.0"</span>),
+<a href=#2476 id=2476 data-nosnippet>2476</a>                make_package(<span class="string">"gamma"</span>, <span class="string">"3.0.0"</span>),
+<a href=#2477 id=2477 data-nosnippet>2477</a>            ]
+<a href=#2478 id=2478 data-nosnippet>2478</a>        }
+<a href=#2479 id=2479 data-nosnippet>2479</a>
+<a href=#2480 id=2480 data-nosnippet>2480</a>        <span class="kw">fn </span>env_with(indices: <span class="kw-2">&amp;</span>[usize], packages: <span class="kw-2">&amp;</span>[LockedPackage]) -&gt; EnvironmentPackages {
+<a href=#2481 id=2481 data-nosnippet>2481</a>            EnvironmentPackages::from_indices(
+<a href=#2482 id=2482 data-nosnippet>2482</a>                indices.iter().map(|<span class="kw-2">&amp;</span>index| PackageIndex(index)),
+<a href=#2483 id=2483 data-nosnippet>2483</a>                packages,
+<a href=#2484 id=2484 data-nosnippet>2484</a>            )
+<a href=#2485 id=2485 data-nosnippet>2485</a>            .unwrap()
+<a href=#2486 id=2486 data-nosnippet>2486</a>        }
+<a href=#2487 id=2487 data-nosnippet>2487</a>
+<a href=#2488 id=2488 data-nosnippet>2488</a>        <span class="attr">#[test]
+<a href=#2489 id=2489 data-nosnippet>2489</a>        </span><span class="kw">fn </span>empty_sets_are_equal() {
+<a href=#2490 id=2490 data-nosnippet>2490</a>            <span class="kw">let </span>packages = packages();
+<a href=#2491 id=2491 data-nosnippet>2491</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>packages);
+<a href=#2492 id=2492 data-nosnippet>2492</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[], <span class="kw-2">&amp;</span>packages);
+<a href=#2493 id=2493 data-nosnippet>2493</a>            <span class="macro">assert_eq!</span>(a, b);
+<a href=#2494 id=2494 data-nosnippet>2494</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
+<a href=#2495 id=2495 data-nosnippet>2495</a>        }
+<a href=#2496 id=2496 data-nosnippet>2496</a>
+<a href=#2497 id=2497 data-nosnippet>2497</a>        <span class="attr">#[test]
+<a href=#2498 id=2498 data-nosnippet>2498</a>        </span><span class="kw">fn </span>same_packages_same_order() {
+<a href=#2499 id=2499 data-nosnippet>2499</a>            <span class="kw">let </span>packages = packages();
+<a href=#2500 id=2500 data-nosnippet>2500</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2501 id=2501 data-nosnippet>2501</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2502 id=2502 data-nosnippet>2502</a>            <span class="macro">assert_eq!</span>(a, b);
+<a href=#2503 id=2503 data-nosnippet>2503</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
+<a href=#2504 id=2504 data-nosnippet>2504</a>        }
+<a href=#2505 id=2505 data-nosnippet>2505</a>
+<a href=#2506 id=2506 data-nosnippet>2506</a>        <span class="attr">#[test]
+<a href=#2507 id=2507 data-nosnippet>2507</a>        </span><span class="kw">fn </span>same_packages_different_order() {
+<a href=#2508 id=2508 data-nosnippet>2508</a>            <span class="kw">let </span>packages = packages();
+<a href=#2509 id=2509 data-nosnippet>2509</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2510 id=2510 data-nosnippet>2510</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">0</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2511 id=2511 data-nosnippet>2511</a>            <span class="macro">assert_eq!</span>(a, b);
+<a href=#2512 id=2512 data-nosnippet>2512</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
+<a href=#2513 id=2513 data-nosnippet>2513</a>        }
+<a href=#2514 id=2514 data-nosnippet>2514</a>
+<a href=#2515 id=2515 data-nosnippet>2515</a>        <span class="attr">#[test]
+<a href=#2516 id=2516 data-nosnippet>2516</a>        </span><span class="kw">fn </span>different_packages_differ() {
+<a href=#2517 id=2517 data-nosnippet>2517</a>            <span class="kw">let </span>packages = packages();
+<a href=#2518 id=2518 data-nosnippet>2518</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2519 id=2519 data-nosnippet>2519</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">2</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2520 id=2520 data-nosnippet>2520</a>            <span class="macro">assert_ne!</span>(a, b);
+<a href=#2521 id=2521 data-nosnippet>2521</a>            <span class="macro">assert_ne!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
+<a href=#2522 id=2522 data-nosnippet>2522</a>        }
+<a href=#2523 id=2523 data-nosnippet>2523</a>
+<a href=#2524 id=2524 data-nosnippet>2524</a>        <span class="attr">#[test]
+<a href=#2525 id=2525 data-nosnippet>2525</a>        </span><span class="kw">fn </span>duplicates_are_deduplicated() {
+<a href=#2526 id=2526 data-nosnippet>2526</a>            <span class="kw">let </span>packages = packages();
+<a href=#2527 id=2527 data-nosnippet>2527</a>            <span class="kw">let </span>a = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2528 id=2528 data-nosnippet>2528</a>            <span class="kw">let </span>b = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2529 id=2529 data-nosnippet>2529</a>            <span class="macro">assert_eq!</span>(a, b);
+<a href=#2530 id=2530 data-nosnippet>2530</a>            <span class="macro">assert_eq!</span>(hash_of(<span class="kw-2">&amp;</span>a), hash_of(<span class="kw-2">&amp;</span>b));
+<a href=#2531 id=2531 data-nosnippet>2531</a>        }
+<a href=#2532 id=2532 data-nosnippet>2532</a>
+<a href=#2533 id=2533 data-nosnippet>2533</a>        <span class="attr">#[test]
+<a href=#2534 id=2534 data-nosnippet>2534</a>        </span><span class="kw">fn </span>insert_preserves_sorted_invariant() {
+<a href=#2535 id=2535 data-nosnippet>2535</a>            <span class="kw">let </span>packages = packages();
+<a href=#2536 id=2536 data-nosnippet>2536</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">2</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2537 id=2537 data-nosnippet>2537</a>            env.insert(PackageHandle::new(PackageIndex(<span class="number">0</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]))
+<a href=#2538 id=2538 data-nosnippet>2538</a>                .unwrap();
+<a href=#2539 id=2539 data-nosnippet>2539</a>            <span class="kw">let </span>ids = env.to_selector_ids();
+<a href=#2540 id=2540 data-nosnippet>2540</a>            <span class="kw">let </span><span class="kw-2">mut </span>sorted = ids.clone();
+<a href=#2541 id=2541 data-nosnippet>2541</a>            sorted.sort();
+<a href=#2542 id=2542 data-nosnippet>2542</a>            <span class="macro">assert_eq!</span>(ids, sorted);
+<a href=#2543 id=2543 data-nosnippet>2543</a>        }
+<a href=#2544 id=2544 data-nosnippet>2544</a>
+<a href=#2545 id=2545 data-nosnippet>2545</a>        <span class="attr">#[test]
+<a href=#2546 id=2546 data-nosnippet>2546</a>        </span><span class="kw">fn </span>insert_duplicate_pair_returns_false() {
+<a href=#2547 id=2547 data-nosnippet>2547</a>            <span class="kw">let </span>packages = packages();
+<a href=#2548 id=2548 data-nosnippet>2548</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>, <span class="number">1</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2549 id=2549 data-nosnippet>2549</a>            <span class="macro">assert!</span>(
+<a href=#2550 id=2550 data-nosnippet>2550</a>                !env.insert(PackageHandle::new(PackageIndex(<span class="number">0</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]))
+<a href=#2551 id=2551 data-nosnippet>2551</a>                    .unwrap()
+<a href=#2552 id=2552 data-nosnippet>2552</a>            );
+<a href=#2553 id=2553 data-nosnippet>2553</a>        }
+<a href=#2554 id=2554 data-nosnippet>2554</a>
+<a href=#2555 id=2555 data-nosnippet>2555</a>        <span class="attr">#[test]
+<a href=#2556 id=2556 data-nosnippet>2556</a>        </span><span class="kw">fn </span>insert_reused_selector_with_different_index_errors() {
+<a href=#2557 id=2557 data-nosnippet>2557</a>            <span class="kw">let </span>packages = packages();
+<a href=#2558 id=2558 data-nosnippet>2558</a>            <span class="kw">let </span><span class="kw-2">mut </span>env = env_with(<span class="kw-2">&amp;</span>[<span class="number">0</span>], <span class="kw-2">&amp;</span>packages);
+<a href=#2559 id=2559 data-nosnippet>2559</a>            <span class="kw">let </span>result = env.insert(PackageHandle::new(PackageIndex(<span class="number">1</span>), <span class="kw-2">&amp;</span>packages[<span class="number">0</span>]));
+<a href=#2560 id=2560 data-nosnippet>2560</a>            <span class="macro">assert!</span>(result.is_err());
+<a href=#2561 id=2561 data-nosnippet>2561</a>        }
+<a href=#2562 id=2562 data-nosnippet>2562</a>    }
+<a href=#2563 id=2563 data-nosnippet>2563</a>}
 </code></pre></div></section></main></body></html>

@@ -8,7 +8,7 @@
 <a href=#6 id=6 data-nosnippet>6</a><span class="kw">use </span>pep508_rs::Requirement;
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>rattler_conda_lock::{Document, LockFile <span class="kw">as </span>CepLockFile, Manager, NodePath, Package};
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>rattler_conda_types::{
-<a href=#9 id=9 data-nosnippet>9</a>    PackageName, PackageRecord, Subdir, VersionWithSource, package::BuildString,
+<a href=#9 id=9 data-nosnippet>9</a>    PackageName, PackageRecord, ParseStrictness, Subdir, VersionWithSource, package::BuildString,
 <a href=#10 id=10 data-nosnippet>10</a>};
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">use </span>rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 <a href=#12 id=12 data-nosnippet>12</a>
@@ -330,125 +330,126 @@
 <a href=#328 id=328 data-nosnippet>328</a>                    CondaLockErrorKind::InvalidCondaName(error),
 <a href=#329 id=329 data-nosnippet>329</a>                )
 <a href=#330 id=330 data-nosnippet>330</a>            })<span class="question-mark">?</span>;
-<a href=#331 id=331 data-nosnippet>331</a>            <span class="kw">let </span>version = VersionWithSource::from_str(<span class="kw-2">&amp;</span>package.version).map_err(|error| {
-<a href=#332 id=332 data-nosnippet>332</a>                CondaLockError::new(
-<a href=#333 id=333 data-nosnippet>333</a>                    path.field(<span class="string">"version"</span>),
-<a href=#334 id=334 data-nosnippet>334</a>                    CondaLockErrorKind::InvalidCondaVersion(error),
-<a href=#335 id=335 data-nosnippet>335</a>                )
-<a href=#336 id=336 data-nosnippet>336</a>            })<span class="question-mark">?</span>;
-<a href=#337 id=337 data-nosnippet>337</a>            <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(name, version, build);
-<a href=#338 id=338 data-nosnippet>338</a>            <span class="comment">// Matches the historical importer: a build string without a trailing
-<a href=#339 id=339 data-nosnippet>339</a>            // number carries no build number, and CEP-37 never stores one.
-<a href=#340 id=340 data-nosnippet>340</a>            </span>record.build_number =
-<a href=#341 id=341 data-nosnippet>341</a>                derive_build_number_from_build(record.build.as_str()).unwrap_or(<span class="number">0</span>);
-<a href=#342 id=342 data-nosnippet>342</a>            record.subdir = derived.subdir.unwrap_or_else(|| package.platform.clone());
-<a href=#343 id=343 data-nosnippet>343</a>            <span class="kw">if </span>record.subdir != <span class="string">"noarch" </span>&amp;&amp; record.subdir != package.platform {
-<a href=#344 id=344 data-nosnippet>344</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(
-<a href=#345 id=345 data-nosnippet>345</a>                    CondaLockError::new(url_path, CondaLockErrorKind::SubdirMismatch)
-<a href=#346 id=346 data-nosnippet>346</a>                        .with_related_path(path.field(<span class="string">"platform"</span>), <span class="string">"selected platform"</span>),
-<a href=#347 id=347 data-nosnippet>347</a>                );
-<a href=#348 id=348 data-nosnippet>348</a>            }
-<a href=#349 id=349 data-nosnippet>349</a>            (record.arch, record.platform) = derive_arch_and_platform(<span class="kw-2">&amp;</span>record.subdir);
-<a href=#350 id=350 data-nosnippet>350</a>            record.noarch = derive_noarch_type(<span class="kw-2">&amp;</span>record.subdir, record.build.as_str());
-<a href=#351 id=351 data-nosnippet>351</a>            record.md5 = md5;
-<a href=#352 id=352 data-nosnippet>352</a>            record.sha256 = sha256;
-<a href=#353 id=353 data-nosnippet>353</a>            <span class="kw">let </span><span class="kw-2">mut </span>normalized = BTreeMap::new();
-<a href=#354 id=354 data-nosnippet>354</a>            <span class="kw">for </span>(name, value) <span class="kw">in </span><span class="kw-2">&amp;</span>package.dependencies {
-<a href=#355 id=355 data-nosnippet>355</a>                <span class="kw">let </span>dependency_path = dependencies_path.field(name);
-<a href=#356 id=356 data-nosnippet>356</a>                <span class="kw">let </span>text = <span class="macro">format!</span>(<span class="string">"{name} {value}"</span>);
-<a href=#357 id=357 data-nosnippet>357</a>                <span class="kw">let </span>dependency = conda_spec(<span class="kw-2">&amp;</span>text, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
-<a href=#358 id=358 data-nosnippet>358</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(original) = normalized.insert(dependency.name, dependency_path.clone())
-<a href=#359 id=359 data-nosnippet>359</a>                {
-<a href=#360 id=360 data-nosnippet>360</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
-<a href=#361 id=361 data-nosnippet>361</a>                        dependency_path,
-<a href=#362 id=362 data-nosnippet>362</a>                        CondaLockErrorKind::AmbiguousDependencyName,
-<a href=#363 id=363 data-nosnippet>363</a>                    )
-<a href=#364 id=364 data-nosnippet>364</a>                    .with_related_path(original, <span class="string">"original dependency"</span>));
-<a href=#365 id=365 data-nosnippet>365</a>                }
-<a href=#366 id=366 data-nosnippet>366</a>                record.depends.push(text);
-<a href=#367 id=367 data-nosnippet>367</a>            }
-<a href=#368 id=368 data-nosnippet>368</a>            <span class="prelude-val">Ok</span>(LockedPackage::Conda(
-<a href=#369 id=369 data-nosnippet>369</a>                CondaBinaryData {
-<a href=#370 id=370 data-nosnippet>370</a>                    package_record: record,
-<a href=#371 id=371 data-nosnippet>371</a>                    location,
-<a href=#372 id=372 data-nosnippet>372</a>                    file_name,
-<a href=#373 id=373 data-nosnippet>373</a>                    channel: derived.channel,
-<a href=#374 id=374 data-nosnippet>374</a>                }
-<a href=#375 id=375 data-nosnippet>375</a>                .into(),
-<a href=#376 id=376 data-nosnippet>376</a>            ))
-<a href=#377 id=377 data-nosnippet>377</a>        }
-<a href=#378 id=378 data-nosnippet>378</a>        Manager::Pip =&gt; {
-<a href=#379 id=379 data-nosnippet>379</a>            <span class="kw">if </span>package.build.is_some() {
-<a href=#380 id=380 data-nosnippet>380</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
-<a href=#381 id=381 data-nosnippet>381</a>                    path.field(<span class="string">"build"</span>),
-<a href=#382 id=382 data-nosnippet>382</a>                    CondaLockErrorKind::PythonBuildString,
-<a href=#383 id=383 data-nosnippet>383</a>                ));
-<a href=#384 id=384 data-nosnippet>384</a>            }
-<a href=#385 id=385 data-nosnippet>385</a>            <span class="kw">let </span><span class="kw-2">mut </span>requires_dist = Vec::with_capacity(package.dependencies.len());
-<a href=#386 id=386 data-nosnippet>386</a>            <span class="kw">let </span><span class="kw-2">mut </span>normalized = BTreeMap::new();
-<a href=#387 id=387 data-nosnippet>387</a>            <span class="kw">for </span>(name, value) <span class="kw">in </span><span class="kw-2">&amp;</span>package.dependencies {
-<a href=#388 id=388 data-nosnippet>388</a>                <span class="kw">let </span>dependency_path = dependencies_path.field(name);
-<a href=#389 id=389 data-nosnippet>389</a>                <span class="kw">let </span>constraint = python_constraint(value, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
-<a href=#390 id=390 data-nosnippet>390</a>                <span class="kw">let </span>requirement =
-<a href=#391 id=391 data-nosnippet>391</a>                    Requirement::from_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"{name}{constraint}"</span>)).map_err(|error| {
-<a href=#392 id=392 data-nosnippet>392</a>                        CondaLockError::new(
-<a href=#393 id=393 data-nosnippet>393</a>                            dependency_path.clone(),
-<a href=#394 id=394 data-nosnippet>394</a>                            CondaLockErrorKind::InvalidRequirement(Box::new(error)),
-<a href=#395 id=395 data-nosnippet>395</a>                        )
-<a href=#396 id=396 data-nosnippet>396</a>                    })<span class="question-mark">?</span>;
-<a href=#397 id=397 data-nosnippet>397</a>                <span class="kw">let </span>dependency = python_spec(<span class="kw-2">&amp;</span>requirement, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
-<a href=#398 id=398 data-nosnippet>398</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(original) = normalized.insert(dependency.name, dependency_path.clone())
-<a href=#399 id=399 data-nosnippet>399</a>                {
-<a href=#400 id=400 data-nosnippet>400</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
-<a href=#401 id=401 data-nosnippet>401</a>                        dependency_path,
-<a href=#402 id=402 data-nosnippet>402</a>                        CondaLockErrorKind::AmbiguousDependencyName,
-<a href=#403 id=403 data-nosnippet>403</a>                    )
-<a href=#404 id=404 data-nosnippet>404</a>                    .with_related_path(original, <span class="string">"original dependency"</span>));
-<a href=#405 id=405 data-nosnippet>405</a>                }
-<a href=#406 id=406 data-nosnippet>406</a>                requires_dist.push(requirement);
-<a href=#407 id=407 data-nosnippet>407</a>            }
-<a href=#408 id=408 data-nosnippet>408</a>            <span class="kw">let </span>data = PypiDistributionData {
-<a href=#409 id=409 data-nosnippet>409</a>                name: package.name.parse().map_err(|error| {
-<a href=#410 id=410 data-nosnippet>410</a>                    CondaLockError::new(
-<a href=#411 id=411 data-nosnippet>411</a>                        path.field(<span class="string">"name"</span>),
-<a href=#412 id=412 data-nosnippet>412</a>                        CondaLockErrorKind::InvalidPythonName(error),
-<a href=#413 id=413 data-nosnippet>413</a>                    )
-<a href=#414 id=414 data-nosnippet>414</a>                })<span class="question-mark">?</span>,
-<a href=#415 id=415 data-nosnippet>415</a>                version: package.version.parse().map_err(|error| {
-<a href=#416 id=416 data-nosnippet>416</a>                    CondaLockError::new(
-<a href=#417 id=417 data-nosnippet>417</a>                        path.field(<span class="string">"version"</span>),
-<a href=#418 id=418 data-nosnippet>418</a>                        CondaLockErrorKind::InvalidPythonVersion(error),
-<a href=#419 id=419 data-nosnippet>419</a>                    )
-<a href=#420 id=420 data-nosnippet>420</a>                })<span class="question-mark">?</span>,
-<a href=#421 id=421 data-nosnippet>421</a>                location: Verbatim::new_with_given(UrlOrPath::Url(url), package.url.clone()),
-<a href=#422 id=422 data-nosnippet>422</a>                index_url: <span class="prelude-val">None</span>,
-<a href=#423 id=423 data-nosnippet>423</a>                hash: PackageHashes::from_hashes(md5, sha256),
-<a href=#424 id=424 data-nosnippet>424</a>                requires_dist,
-<a href=#425 id=425 data-nosnippet>425</a>                requires_python: <span class="prelude-val">None</span>,
-<a href=#426 id=426 data-nosnippet>426</a>            };
-<a href=#427 id=427 data-nosnippet>427</a>            <span class="prelude-val">Ok</span>(LockedPackage::Pypi(data.into()))
-<a href=#428 id=428 data-nosnippet>428</a>        }
-<a href=#429 id=429 data-nosnippet>429</a>    }
-<a href=#430 id=430 data-nosnippet>430</a>}
-<a href=#431 id=431 data-nosnippet>431</a>
-<a href=#432 id=432 data-nosnippet>432</a><span class="doccomment">/// Translates the constraint spellings conda-lock writes into a PEP 508 suffix.
-<a href=#433 id=433 data-nosnippet>433</a>///
-<a href=#434 id=434 data-nosnippet>434</a>/// `*` is unconstrained and a bare version literal is an exact pin. Alternatives
-<a href=#435 id=435 data-nosnippet>435</a>/// separated by `||` have no PEP 508 equivalent and are rejected.
-<a href=#436 id=436 data-nosnippet>436</a></span><span class="kw">fn </span>python_constraint(value: <span class="kw-2">&amp;</span>str, path: <span class="kw-2">&amp;</span>NodePath) -&gt; <span class="prelude-ty">Result</span>&lt;String, CondaLockError&gt; {
-<a href=#437 id=437 data-nosnippet>437</a>    <span class="kw">let </span>value = value.trim();
-<a href=#438 id=438 data-nosnippet>438</a>    <span class="kw">if </span>value == <span class="string">"*" </span>|| value.is_empty() {
-<a href=#439 id=439 data-nosnippet>439</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(String::new());
-<a href=#440 id=440 data-nosnippet>440</a>    }
-<a href=#441 id=441 data-nosnippet>441</a>    <span class="kw">if </span>value.contains(<span class="string">"||"</span>) {
-<a href=#442 id=442 data-nosnippet>442</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
-<a href=#443 id=443 data-nosnippet>443</a>            path.clone(),
-<a href=#444 id=444 data-nosnippet>444</a>            CondaLockErrorKind::AlternativeConstraints,
-<a href=#445 id=445 data-nosnippet>445</a>        ));
-<a href=#446 id=446 data-nosnippet>446</a>    }
-<a href=#447 id=447 data-nosnippet>447</a>    <span class="kw">if </span>pep440_rs::Version::from_str(value).is_ok() {
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="macro">format!</span>(<span class="string">"=={value}"</span>));
-<a href=#449 id=449 data-nosnippet>449</a>    }
-<a href=#450 id=450 data-nosnippet>450</a>    <span class="prelude-val">Ok</span>(value.to_owned())
-<a href=#451 id=451 data-nosnippet>451</a>}
+<a href=#331 id=331 data-nosnippet>331</a>            <span class="kw">let </span>version = VersionWithSource::from_str(<span class="kw-2">&amp;</span>package.version, ParseStrictness::Strict)
+<a href=#332 id=332 data-nosnippet>332</a>                .map_err(|error| {
+<a href=#333 id=333 data-nosnippet>333</a>                    CondaLockError::new(
+<a href=#334 id=334 data-nosnippet>334</a>                        path.field(<span class="string">"version"</span>),
+<a href=#335 id=335 data-nosnippet>335</a>                        CondaLockErrorKind::InvalidCondaVersion(error),
+<a href=#336 id=336 data-nosnippet>336</a>                    )
+<a href=#337 id=337 data-nosnippet>337</a>                })<span class="question-mark">?</span>;
+<a href=#338 id=338 data-nosnippet>338</a>            <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(name, version, build);
+<a href=#339 id=339 data-nosnippet>339</a>            <span class="comment">// Matches the historical importer: a build string without a trailing
+<a href=#340 id=340 data-nosnippet>340</a>            // number carries no build number, and CEP-37 never stores one.
+<a href=#341 id=341 data-nosnippet>341</a>            </span>record.build_number =
+<a href=#342 id=342 data-nosnippet>342</a>                derive_build_number_from_build(record.build.as_str()).unwrap_or(<span class="number">0</span>);
+<a href=#343 id=343 data-nosnippet>343</a>            record.subdir = derived.subdir.unwrap_or_else(|| package.platform.clone());
+<a href=#344 id=344 data-nosnippet>344</a>            <span class="kw">if </span>record.subdir != <span class="string">"noarch" </span>&amp;&amp; record.subdir != package.platform {
+<a href=#345 id=345 data-nosnippet>345</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(
+<a href=#346 id=346 data-nosnippet>346</a>                    CondaLockError::new(url_path, CondaLockErrorKind::SubdirMismatch)
+<a href=#347 id=347 data-nosnippet>347</a>                        .with_related_path(path.field(<span class="string">"platform"</span>), <span class="string">"selected platform"</span>),
+<a href=#348 id=348 data-nosnippet>348</a>                );
+<a href=#349 id=349 data-nosnippet>349</a>            }
+<a href=#350 id=350 data-nosnippet>350</a>            (record.arch, record.platform) = derive_arch_and_platform(<span class="kw-2">&amp;</span>record.subdir);
+<a href=#351 id=351 data-nosnippet>351</a>            record.noarch = derive_noarch_type(<span class="kw-2">&amp;</span>record.subdir, record.build.as_str());
+<a href=#352 id=352 data-nosnippet>352</a>            record.md5 = md5;
+<a href=#353 id=353 data-nosnippet>353</a>            record.sha256 = sha256;
+<a href=#354 id=354 data-nosnippet>354</a>            <span class="kw">let </span><span class="kw-2">mut </span>normalized = BTreeMap::new();
+<a href=#355 id=355 data-nosnippet>355</a>            <span class="kw">for </span>(name, value) <span class="kw">in </span><span class="kw-2">&amp;</span>package.dependencies {
+<a href=#356 id=356 data-nosnippet>356</a>                <span class="kw">let </span>dependency_path = dependencies_path.field(name);
+<a href=#357 id=357 data-nosnippet>357</a>                <span class="kw">let </span>text = <span class="macro">format!</span>(<span class="string">"{name} {value}"</span>);
+<a href=#358 id=358 data-nosnippet>358</a>                <span class="kw">let </span>dependency = conda_spec(<span class="kw-2">&amp;</span>text, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
+<a href=#359 id=359 data-nosnippet>359</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(original) = normalized.insert(dependency.name, dependency_path.clone())
+<a href=#360 id=360 data-nosnippet>360</a>                {
+<a href=#361 id=361 data-nosnippet>361</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
+<a href=#362 id=362 data-nosnippet>362</a>                        dependency_path,
+<a href=#363 id=363 data-nosnippet>363</a>                        CondaLockErrorKind::AmbiguousDependencyName,
+<a href=#364 id=364 data-nosnippet>364</a>                    )
+<a href=#365 id=365 data-nosnippet>365</a>                    .with_related_path(original, <span class="string">"original dependency"</span>));
+<a href=#366 id=366 data-nosnippet>366</a>                }
+<a href=#367 id=367 data-nosnippet>367</a>                record.depends.push(text);
+<a href=#368 id=368 data-nosnippet>368</a>            }
+<a href=#369 id=369 data-nosnippet>369</a>            <span class="prelude-val">Ok</span>(LockedPackage::Conda(
+<a href=#370 id=370 data-nosnippet>370</a>                CondaBinaryData {
+<a href=#371 id=371 data-nosnippet>371</a>                    package_record: record,
+<a href=#372 id=372 data-nosnippet>372</a>                    location,
+<a href=#373 id=373 data-nosnippet>373</a>                    file_name,
+<a href=#374 id=374 data-nosnippet>374</a>                    channel: derived.channel,
+<a href=#375 id=375 data-nosnippet>375</a>                }
+<a href=#376 id=376 data-nosnippet>376</a>                .into(),
+<a href=#377 id=377 data-nosnippet>377</a>            ))
+<a href=#378 id=378 data-nosnippet>378</a>        }
+<a href=#379 id=379 data-nosnippet>379</a>        Manager::Pip =&gt; {
+<a href=#380 id=380 data-nosnippet>380</a>            <span class="kw">if </span>package.build.is_some() {
+<a href=#381 id=381 data-nosnippet>381</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
+<a href=#382 id=382 data-nosnippet>382</a>                    path.field(<span class="string">"build"</span>),
+<a href=#383 id=383 data-nosnippet>383</a>                    CondaLockErrorKind::PythonBuildString,
+<a href=#384 id=384 data-nosnippet>384</a>                ));
+<a href=#385 id=385 data-nosnippet>385</a>            }
+<a href=#386 id=386 data-nosnippet>386</a>            <span class="kw">let </span><span class="kw-2">mut </span>requires_dist = Vec::with_capacity(package.dependencies.len());
+<a href=#387 id=387 data-nosnippet>387</a>            <span class="kw">let </span><span class="kw-2">mut </span>normalized = BTreeMap::new();
+<a href=#388 id=388 data-nosnippet>388</a>            <span class="kw">for </span>(name, value) <span class="kw">in </span><span class="kw-2">&amp;</span>package.dependencies {
+<a href=#389 id=389 data-nosnippet>389</a>                <span class="kw">let </span>dependency_path = dependencies_path.field(name);
+<a href=#390 id=390 data-nosnippet>390</a>                <span class="kw">let </span>constraint = python_constraint(value, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
+<a href=#391 id=391 data-nosnippet>391</a>                <span class="kw">let </span>requirement =
+<a href=#392 id=392 data-nosnippet>392</a>                    Requirement::from_str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"{name}{constraint}"</span>)).map_err(|error| {
+<a href=#393 id=393 data-nosnippet>393</a>                        CondaLockError::new(
+<a href=#394 id=394 data-nosnippet>394</a>                            dependency_path.clone(),
+<a href=#395 id=395 data-nosnippet>395</a>                            CondaLockErrorKind::InvalidRequirement(Box::new(error)),
+<a href=#396 id=396 data-nosnippet>396</a>                        )
+<a href=#397 id=397 data-nosnippet>397</a>                    })<span class="question-mark">?</span>;
+<a href=#398 id=398 data-nosnippet>398</a>                <span class="kw">let </span>dependency = python_spec(<span class="kw-2">&amp;</span>requirement, <span class="kw-2">&amp;</span>dependency_path)<span class="question-mark">?</span>;
+<a href=#399 id=399 data-nosnippet>399</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(original) = normalized.insert(dependency.name, dependency_path.clone())
+<a href=#400 id=400 data-nosnippet>400</a>                {
+<a href=#401 id=401 data-nosnippet>401</a>                    <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
+<a href=#402 id=402 data-nosnippet>402</a>                        dependency_path,
+<a href=#403 id=403 data-nosnippet>403</a>                        CondaLockErrorKind::AmbiguousDependencyName,
+<a href=#404 id=404 data-nosnippet>404</a>                    )
+<a href=#405 id=405 data-nosnippet>405</a>                    .with_related_path(original, <span class="string">"original dependency"</span>));
+<a href=#406 id=406 data-nosnippet>406</a>                }
+<a href=#407 id=407 data-nosnippet>407</a>                requires_dist.push(requirement);
+<a href=#408 id=408 data-nosnippet>408</a>            }
+<a href=#409 id=409 data-nosnippet>409</a>            <span class="kw">let </span>data = PypiDistributionData {
+<a href=#410 id=410 data-nosnippet>410</a>                name: package.name.parse().map_err(|error| {
+<a href=#411 id=411 data-nosnippet>411</a>                    CondaLockError::new(
+<a href=#412 id=412 data-nosnippet>412</a>                        path.field(<span class="string">"name"</span>),
+<a href=#413 id=413 data-nosnippet>413</a>                        CondaLockErrorKind::InvalidPythonName(error),
+<a href=#414 id=414 data-nosnippet>414</a>                    )
+<a href=#415 id=415 data-nosnippet>415</a>                })<span class="question-mark">?</span>,
+<a href=#416 id=416 data-nosnippet>416</a>                version: package.version.parse().map_err(|error| {
+<a href=#417 id=417 data-nosnippet>417</a>                    CondaLockError::new(
+<a href=#418 id=418 data-nosnippet>418</a>                        path.field(<span class="string">"version"</span>),
+<a href=#419 id=419 data-nosnippet>419</a>                        CondaLockErrorKind::InvalidPythonVersion(error),
+<a href=#420 id=420 data-nosnippet>420</a>                    )
+<a href=#421 id=421 data-nosnippet>421</a>                })<span class="question-mark">?</span>,
+<a href=#422 id=422 data-nosnippet>422</a>                location: Verbatim::new_with_given(UrlOrPath::Url(url), package.url.clone()),
+<a href=#423 id=423 data-nosnippet>423</a>                index_url: <span class="prelude-val">None</span>,
+<a href=#424 id=424 data-nosnippet>424</a>                hash: PackageHashes::from_hashes(md5, sha256),
+<a href=#425 id=425 data-nosnippet>425</a>                requires_dist,
+<a href=#426 id=426 data-nosnippet>426</a>                requires_python: <span class="prelude-val">None</span>,
+<a href=#427 id=427 data-nosnippet>427</a>            };
+<a href=#428 id=428 data-nosnippet>428</a>            <span class="prelude-val">Ok</span>(LockedPackage::Pypi(data.into()))
+<a href=#429 id=429 data-nosnippet>429</a>        }
+<a href=#430 id=430 data-nosnippet>430</a>    }
+<a href=#431 id=431 data-nosnippet>431</a>}
+<a href=#432 id=432 data-nosnippet>432</a>
+<a href=#433 id=433 data-nosnippet>433</a><span class="doccomment">/// Translates the constraint spellings conda-lock writes into a PEP 508 suffix.
+<a href=#434 id=434 data-nosnippet>434</a>///
+<a href=#435 id=435 data-nosnippet>435</a>/// `*` is unconstrained and a bare version literal is an exact pin. Alternatives
+<a href=#436 id=436 data-nosnippet>436</a>/// separated by `||` have no PEP 508 equivalent and are rejected.
+<a href=#437 id=437 data-nosnippet>437</a></span><span class="kw">fn </span>python_constraint(value: <span class="kw-2">&amp;</span>str, path: <span class="kw-2">&amp;</span>NodePath) -&gt; <span class="prelude-ty">Result</span>&lt;String, CondaLockError&gt; {
+<a href=#438 id=438 data-nosnippet>438</a>    <span class="kw">let </span>value = value.trim();
+<a href=#439 id=439 data-nosnippet>439</a>    <span class="kw">if </span>value == <span class="string">"*" </span>|| value.is_empty() {
+<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(String::new());
+<a href=#441 id=441 data-nosnippet>441</a>    }
+<a href=#442 id=442 data-nosnippet>442</a>    <span class="kw">if </span>value.contains(<span class="string">"||"</span>) {
+<a href=#443 id=443 data-nosnippet>443</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CondaLockError::new(
+<a href=#444 id=444 data-nosnippet>444</a>            path.clone(),
+<a href=#445 id=445 data-nosnippet>445</a>            CondaLockErrorKind::AlternativeConstraints,
+<a href=#446 id=446 data-nosnippet>446</a>        ));
+<a href=#447 id=447 data-nosnippet>447</a>    }
+<a href=#448 id=448 data-nosnippet>448</a>    <span class="kw">if </span>pep440_rs::Version::from_str(value).is_ok() {
+<a href=#449 id=449 data-nosnippet>449</a>        <span class="kw">return </span><span class="prelude-val">Ok</span>(<span class="macro">format!</span>(<span class="string">"=={value}"</span>));
+<a href=#450 id=450 data-nosnippet>450</a>    }
+<a href=#451 id=451 data-nosnippet>451</a>    <span class="prelude-val">Ok</span>(value.to_owned())
+<a href=#452 id=452 data-nosnippet>452</a>}
 </code></pre></div></section></main></body></html>

@@ -147,13 +147,13 @@
 <a href=#145 id=145 data-nosnippet>145</a>
 <a href=#146 id=146 data-nosnippet>146</a><span class="attr">#[cfg(test)]
 <a href=#147 id=147 data-nosnippet>147</a></span><span class="kw">mod </span>tests {
-<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">use </span>std::str::FromStr;
+<a href=#148 id=148 data-nosnippet>148</a>    <span class="kw">use </span>rattler_conda_types::ParseStrictness;
 <a href=#149 id=149 data-nosnippet>149</a>
 <a href=#150 id=150 data-nosnippet>150</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
 <a href=#151 id=151 data-nosnippet>151</a>
 <a href=#152 id=152 data-nosnippet>152</a>    <span class="attr">#[test]
 <a href=#153 id=153 data-nosnippet>153</a>    </span><span class="kw">fn </span>site_packages_path_must_stay_inside_prefix() {
-<a href=#154 id=154 data-nosnippet>154</a>        <span class="kw">let </span>version = Version::from_str(<span class="string">"3.13.0"</span>).unwrap();
+<a href=#154 id=154 data-nosnippet>154</a>        <span class="kw">let </span>version = Version::from_str(<span class="string">"3.13.0"</span>, ParseStrictness::Strict).unwrap();
 <a href=#155 id=155 data-nosnippet>155</a>        <span class="kw">let </span>info = |path| PythonInfo::from_version(<span class="kw-2">&amp;</span>version, <span class="prelude-val">Some</span>(path), Subdir::Linux64);
 <a href=#156 id=156 data-nosnippet>156</a>
 <a href=#157 id=157 data-nosnippet>157</a>        <span class="macro">assert_eq!</span>(

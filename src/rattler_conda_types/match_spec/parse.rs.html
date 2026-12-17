@@ -1992,7 +1992,7 @@
 <a href=#1990 id=1990 data-nosnippet>1990</a>
 <a href=#1991 id=1991 data-nosnippet>1991</a>        <span class="kw">let </span><span class="kw-2">mut </span>record = PackageRecord::new(
 <a href=#1992 id=1992 data-nosnippet>1992</a>            PackageName::from_str(<span class="string">"numpy"</span>).unwrap(),
-<a href=#1993 id=1993 data-nosnippet>1993</a>            Version::from_str(<span class="string">"1.24.0"</span>).unwrap(),
+<a href=#1993 id=1993 data-nosnippet>1993</a>            Version::from_str(<span class="string">"1.24.0"</span>, ParseStrictness::Strict).unwrap(),
 <a href=#1994 id=1994 data-nosnippet>1994</a>            <span class="string">"py310h1234_0"</span>.parse::&lt;BuildString&gt;().unwrap(),
 <a href=#1995 id=1995 data-nosnippet>1995</a>        );
 <a href=#1996 id=1996 data-nosnippet>1996</a>        record.license_family = <span class="prelude-val">Some</span>(<span class="string">"MIT"</span>.to_string());
@@ -2244,7 +2244,7 @@
 <a href=#2242 id=2242 data-nosnippet>2242</a>        )
 <a href=#2243 id=2243 data-nosnippet>2243</a>        .unwrap();
 <a href=#2244 id=2244 data-nosnippet>2244</a>        <span class="kw">let </span>version_spec = match_spec.version.unwrap();
-<a href=#2245 id=2245 data-nosnippet>2245</a>        <span class="kw">let </span>version = Version::from_str(<span class="string">"0.4.1"</span>).unwrap();
+<a href=#2245 id=2245 data-nosnippet>2245</a>        <span class="kw">let </span>version = Version::from_str(<span class="string">"0.4.1"</span>, ParseStrictness::Strict).unwrap();
 <a href=#2246 id=2246 data-nosnippet>2246</a>        <span class="macro">assert!</span>(version_spec.matches(<span class="kw-2">&amp;</span>version));
 <a href=#2247 id=2247 data-nosnippet>2247</a>    }
 <a href=#2248 id=2248 data-nosnippet>2248</a>
@@ -2262,7 +2262,7 @@
 <a href=#2260 id=2260 data-nosnippet>2260</a>                match_spec
 <a href=#2261 id=2261 data-nosnippet>2261</a>                    .version
 <a href=#2262 id=2262 data-nosnippet>2262</a>                    .unwrap()
-<a href=#2263 id=2263 data-nosnippet>2263</a>                    .matches(<span class="kw-2">&amp;</span>Version::from_str(<span class="string">"3.7b_"</span>).unwrap())
+<a href=#2263 id=2263 data-nosnippet>2263</a>                    .matches(<span class="kw-2">&amp;</span>Version::from_str(<span class="string">"3.7b_"</span>, ParseStrictness::Strict).unwrap())
 <a href=#2264 id=2264 data-nosnippet>2264</a>            );
 <a href=#2265 id=2265 data-nosnippet>2265</a>
 <a href=#2266 id=2266 data-nosnippet>2266</a>            <span class="kw">let </span>match_spec = MatchSpec::from_str(<span class="string">"tmux==3.7b_"</span>, strictness).unwrap();
