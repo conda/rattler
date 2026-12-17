@@ -2,7 +2,10 @@ use pyo3::{
     Bound, Py, PyAny, PyErr, PyResult, Python, exceptions::PyValueError, pyclass, pymethods,
 };
 use pyo3_async_runtimes::tokio::future_into_py;
-use rattler_conda_types::package::{PackageFile, RunExportsJson};
+use rattler_conda_types::{
+    Flag,
+    package::{PackageFile, RunExportsJson},
+};
 use rattler_package_streaming::seek::read_package_file;
 use std::path::PathBuf;
 use url::Url;
@@ -35,12 +38,15 @@ impl From<PyRunExportsJson> for RunExportsJson {
 impl PyRunExportsJson {
     /// Constructor
     #[new]
+    #[pyo3(signature = (weak, strong, noarch, weak_constrains, strong_constrains, flags_from_build=Vec::new(), flags_from_host=Vec::new()))]
     pub fn new(
         weak: Vec<String>,
         strong: Vec<String>,
         noarch: Vec<String>,
         weak_constrains: Vec<String>,
         strong_constrains: Vec<String>,
+        flags_from_build: Vec<String>,
+        flags_from_host: Vec<String>,
     ) -> Self {
         let inner = RunExportsJson {
             weak,
@@ -48,6 +54,8 @@ impl PyRunExportsJson {
             noarch,
             weak_constrains,
             strong_constrains,
+            flags_from_build: to_flags(flags_from_build),
+            flags_from_host: to_flags(flags_from_host),
         };
         Self { inner }
     }
@@ -208,4 +216,40 @@ impl PyRunExportsJson {
             PyValueError::new_err(format!("Failed to serialize RunExportsJson to JSON: {e}"))
         })
     }
+
+    /// Flags added to any package that has this package as a direct build
+    /// dependency.
+    #[getter]
+    pub fn flags_from_build(&self) -> Vec<String> {
+        flags_to_strings(&self.inner.flags_from_build)
+    }
+
+    /// Set the flags exported from the build environment
+    #[setter]
+    pub fn set_flags_from_build(&mut self, flags: Vec<String>) {
+        self.inner.flags_from_build = to_flags(flags);
+    }
+
+    /// Flags added to any package that has this package as a direct host
+    /// dependency.
+    #[getter]
+    pub fn flags_from_host(&self) -> Vec<String> {
+        flags_to_strings(&self.inner.flags_from_host)
+    }
+
+    /// Set the flags exported from the host environment
+    #[setter]
+    pub fn set_flags_from_host(&mut self, flags: Vec<String>) {
+        self.inner.flags_from_host = to_flags(flags);
+    }
+}
+
+/// Like `IndexJson.flags` and `PackageRecord.flags`, flags are not validated,
+/// so flags introduced by newer repodata revisions round-trip.
+fn to_flags(flags: Vec<String>) -> Vec<Flag> {
+    flags.into_iter().map(Flag::new_unchecked).collect()
+}
+
+fn flags_to_strings(flags: &[Flag]) -> Vec<String> {
+    flags.iter().map(ToString::to_string).collect()
 }

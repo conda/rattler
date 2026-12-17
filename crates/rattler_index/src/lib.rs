@@ -1312,7 +1312,13 @@ fn render_record_matchspecs_for_revision(
     matchspecs: Option<ValidatedMatchSpecs>,
     revision: RepodataRevision,
 ) -> Result<(), RepodataError> {
-    for flag in &record.flags {
+    let run_export_flags = record.run_exports.iter().flat_map(|run_exports| {
+        run_exports
+            .flags_from_build
+            .iter()
+            .chain(&run_exports.flags_from_host)
+    });
+    for flag in record.flags.iter().chain(run_export_flags) {
         flag.validate().map_err(anyhow::Error::from)?;
     }
 
@@ -2795,6 +2801,30 @@ mod tests {
         assert_eq!(record.constrains, ["python[version=\">=3.10\"]"]);
         assert_eq!(record.extra_depends["test"], ["pytest[version=\">=8\"]"]);
         assert_eq!(record.flags, [Flag::new_unchecked("cuda")]);
+    }
+
+    #[test]
+    fn invalid_run_export_flags_are_rejected_before_publication() {
+        for run_exports in [
+            serde_json::json!({ "flags_from_build": ["Not A Flag"] }),
+            serde_json::json!({ "flags_from_host": ["Not A Flag"] }),
+        ] {
+            let mut record = PackageRecord::new(
+                PackageName::new_unchecked("demo"),
+                Version::from_str("1.0").unwrap(),
+                "0".parse::<BuildString>().unwrap(),
+            );
+            record.run_exports = Some(serde_json::from_value(run_exports).unwrap());
+            for revision in [RepodataRevision::Legacy, RepodataRevision::V3] {
+                let error = render_record_matchspecs_for_revision(&mut record, None, revision)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("'Not A Flag' is not a valid flag"),
+                    "unexpected error: {error}"
+                );
+            }
+        }
     }
 
     #[test]
