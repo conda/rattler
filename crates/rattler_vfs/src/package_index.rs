@@ -464,8 +464,7 @@ fn index_file(
     entry: &PathsEntry,
     platform: Subdir,
 ) -> anyhow::Result<IndexFile> {
-    entry.relative_path.validate_for_platform(platform)?;
-    let path = package_dir.join(entry.relative_path.as_native_path()?);
+    let path = package_dir.join(entry.relative_path.validated_for_platform(platform)?);
     let stat = fs::symlink_metadata(&path).ok().map(|metadata| {
         let kind = if metadata.is_dir() {
             FileKind::Directory

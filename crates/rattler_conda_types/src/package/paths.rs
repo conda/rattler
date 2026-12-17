@@ -705,6 +705,8 @@ fn is_no_link_default(value: &bool) -> bool {
 
 #[cfg(test)]
 mod test {
+    use std::path::Path;
+
     use crate::Subdir;
     use crate::package::{Files, PackageFile, PackageRelativePath, PrefixPlaceholder};
 
@@ -787,16 +789,14 @@ mod test {
                 "_path": path, "path_type": "hardlink"
             }))?;
             assert_eq!(entry.relative_path.as_str(), path);
-            assert!(
-                entry
-                    .relative_path
-                    .validate_for_platform(Subdir::Linux64)
-                    .is_ok()
+            assert_eq!(
+                entry.relative_path.validated_for_platform(Subdir::Linux64),
+                entry.relative_path.as_native_path()
             );
             assert!(
                 entry
                     .relative_path
-                    .validate_for_platform(Subdir::Win64)
+                    .validated_for_platform(Subdir::Win64)
                     .is_err()
             );
             assert_eq!(entry.relative_path.as_native_path().is_err(), cfg!(windows));
@@ -814,11 +814,9 @@ mod test {
             "_path": path, "path_type": "hardlink"
         }))?;
         assert_eq!(entry.relative_path.as_str(), "bin/tool");
-        assert!(
-            entry
-                .relative_path
-                .validate_for_platform(Subdir::Win64)
-                .is_ok()
+        assert_eq!(
+            entry.relative_path.validated_for_platform(Subdir::Win64),
+            Ok(Path::new("bin/tool"))
         );
         assert_eq!(serde_json::to_value(entry)?["_path"], "bin/tool");
         Ok(())

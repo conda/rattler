@@ -174,7 +174,7 @@ pub fn link_file(
 ) -> Result<Option<LinkedFile>, LinkFileError> {
     let relative_path = path_json_entry
         .relative_path
-        .as_native_path()
+        .validated_for_platform(target_platform)
         .map_err(|error| {
             LinkFileError::IoError(String::from("validating the package path"), error.into())
         })?;

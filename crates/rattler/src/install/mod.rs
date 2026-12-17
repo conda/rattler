@@ -1054,8 +1054,7 @@ fn compute_paths(
 ) -> io::Result<Vec<(PathsEntry, PathBuf)>> {
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
     for entry in &paths_json.paths {
-        entry.relative_path.validate_for_platform(platform)?;
-        let relative_path = entry.relative_path.as_native_path()?;
+        let relative_path = entry.relative_path.validated_for_platform(platform)?;
         let path = if index_json.noarch.is_python() {
             python_info
                 .unwrap()

@@ -48,19 +48,21 @@ impl AsRef<Utf8UnixPath> for PackageRelativePath {
 }
 
 impl PackageRelativePath {
-    /// Check the filename components for the target, independently of the host.
-    pub fn validate_for_platform(
+    /// Borrow a native path for installation on `platform`. The components
+    /// must be usable on both the target and the host, even for cross-installs.
+    /// This lexical check does not resolve symlinks.
+    pub fn validated_for_platform(
         &self,
         platform: Subdir,
-    ) -> Result<(), InvalidPackageRelativePath> {
-        if platform.is_windows() {
+    ) -> Result<&Path, InvalidPackageRelativePath> {
+        if cfg!(windows) || platform.is_windows() {
             self.validate_windows()?;
         }
-        Ok(())
+        Ok(Path::new(self.as_str()))
     }
 
-    /// Borrow a path for local filesystem access without reinterpreting a
-    /// filename as a drive or multiple components. Does not resolve symlinks.
+    /// Borrow a path for host-only operations such as cache validation.
+    /// For installation, use [`Self::validated_for_platform`] instead.
     pub fn as_native_path(&self) -> Result<&Path, InvalidPackageRelativePath> {
         #[cfg(windows)]
         self.validate_windows()?;
