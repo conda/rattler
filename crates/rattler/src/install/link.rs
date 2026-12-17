@@ -172,7 +172,13 @@ pub fn link_file(
     modification_time: filetime::FileTime,
     external_symlink_policy: ExternalSymlinkPolicy,
 ) -> Result<Option<LinkedFile>, LinkFileError> {
-    let source_path = package_dir.join(&path_json_entry.relative_path);
+    let relative_path = path_json_entry
+        .relative_path
+        .validated_for_platform(target_platform)
+        .map_err(|error| {
+            LinkFileError::IoError(String::from("validating the package path"), error.into())
+        })?;
+    let source_path = package_dir.join(relative_path);
 
     let destination_path = target_dir.path().join(&destination_relative_path);
 
@@ -245,7 +251,7 @@ pub fn link_file(
             Some(Ok(offsets)) => Some(offsets),
             Some(Err(error)) => {
                 tracing::warn!(
-                    path = %path_json_entry.relative_path.display(),
+                    path = %path_json_entry.relative_path,
                     %error,
                     "prefix replacement offsets are invalid; falling back to search-based replacement"
                 );
@@ -266,7 +272,7 @@ pub fn link_file(
                 Ok(()) => true,
                 Err(OffsetReplaceError::InconsistentMetadata(error)) => {
                     tracing::warn!(
-                        path = %path_json_entry.relative_path.display(),
+                        path = %path_json_entry.relative_path,
                         %error,
                         "prefix replacement offsets are inconsistent with the file; falling back \
                          to search-based replacement"
@@ -390,7 +396,7 @@ pub fn link_file(
             {
                 tracing::warn!(
                     "skipping symlink entry '{}': source missing in package cache (likely skipped during extraction)",
-                    path_json_entry.relative_path.display()
+                    path_json_entry.relative_path
                 );
                 return Ok(None);
             }
@@ -816,7 +822,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("config.py"),
+            relative_path: "config.py".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: Some(PrefixPlaceholder {
@@ -888,7 +894,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("data.txt"),
+            relative_path: "data.txt".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: None,
@@ -950,7 +956,7 @@ mod test {
         let modification_time = filetime::FileTime::from_unix_time(2_000_000, 0);
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("missing-link"),
+            relative_path: "missing-link".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::SoftLink,
             prefix_placeholder: None,
@@ -1128,7 +1134,7 @@ mod test {
         fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o444)).unwrap();
 
         let entry = PathsEntry {
-            relative_path: PathBuf::from("config.py"),
+            relative_path: "config.py".parse().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: Some(PrefixPlaceholder {

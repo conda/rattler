@@ -23,8 +23,9 @@ use std::{
 use rattler_conda_types::{
     NoArchType, PackageRecord,
     package::{
-        EntryPoint, FileMode, IndexJson, LinkJson, NoArchLinks, PackageFile, ParseEntryPointError,
-        PathType, PathsEntry, PathsJson, PrefixPlaceholder, PythonEntryPoints,
+        EntryPoint, FileMode, IndexJson, LinkJson, NoArchLinks, PackageFile, PackageRelativePath,
+        ParseEntryPointError, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+        PythonEntryPoints,
     },
 };
 use rattler_digest::{HashingReader, Sha256};
@@ -513,7 +514,9 @@ fn write_entry(
     mut content: impl Read,
     unix_mode: Option<u32>,
 ) -> Result<PathsEntry, ExtractError> {
-    let full_path = destination.join(&relative_path);
+    let relative_path = PackageRelativePath::try_from(relative_path)
+        .map_err(|error| ExtractError::InvalidArchivePath(error.0))?;
+    let full_path = destination.join(relative_path.as_native_path().map_err(io::Error::from)?);
     if let Some(parent) = full_path.parent() {
         std::fs::create_dir_all(parent)?;
     }

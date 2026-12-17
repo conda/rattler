@@ -12,7 +12,7 @@
 //! [`PathsJson::from_deprecated_package_directory`] for more information.
 
 use std::{
-    io::{BufReader, ErrorKind},
+    io::{self, BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -218,7 +218,7 @@ pub fn validate_package_directory_from_paths(
         .with_min_len(1000)
         .try_for_each(|entry| {
             validate_package_entry(package_dir, entry, mode)
-                .map_err(|e| (entry.relative_path.clone(), e))
+                .map_err(|e| (entry.relative_path.as_str().into(), e))
         })
 }
 
@@ -229,7 +229,12 @@ fn validate_package_entry(
     entry: &PathsEntry,
     mode: ValidationMode,
 ) -> Result<(), PackageEntryValidationError> {
-    let path = package_dir.join(&entry.relative_path);
+    let path = package_dir.join(
+        entry
+            .relative_path
+            .as_native_path()
+            .map_err(io::Error::from)?,
+    );
 
     // Validate based on the type of path
     match entry.path_type {
@@ -347,6 +352,7 @@ fn validate_package_directory_entry(
 #[cfg(test)]
 mod test {
     use std::io::Write;
+    use std::path::Path;
 
     use assert_matches::assert_matches;
     use rattler_conda_types::package::{PackageFile, PathType, PathsJson};
@@ -403,7 +409,7 @@ mod test {
         // Change the file by writing a single character to the start of the file
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .open(temp_dir.path().join(&entry.relative_path))
+            .open(temp_dir.path().join(entry.relative_path.as_str()))
             .unwrap();
         file.write_all(&[255]).unwrap();
         drop(file);
@@ -415,7 +421,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::HashMismatch(_, _)
-            )) if path == entry.relative_path
+            )) if path == Path::new(entry.relative_path.as_str())
         );
     }
 
@@ -455,7 +461,7 @@ mod test {
             .expect("package does not contain a file");
 
         // Replace the symlink with its content
-        let entry_path = temp_dir.path().join(&entry.relative_path);
+        let entry_path = temp_dir.path().join(entry.relative_path.as_str());
         let contents = std::fs::read(&entry_path).unwrap();
         std::fs::remove_file(&entry_path).unwrap();
         std::fs::write(entry_path, contents).unwrap();
@@ -466,7 +472,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::ExpectedSymlink
-            )) if path == entry.relative_path
+            )) if path == Path::new(entry.relative_path.as_str())
         );
     }
 

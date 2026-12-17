@@ -155,7 +155,7 @@ fn write_package(fixture: &Fixture, subdir: &Path, staging: &Path) {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         paths.push(PathsEntry {
-            relative_path: relative.clone(),
+            relative_path: relative.clone().try_into().expect("valid package path"),
             no_link: false,
             path_type: PathType::HardLink,
             prefix_placeholder: None,

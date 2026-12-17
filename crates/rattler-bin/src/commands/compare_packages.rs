@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use console::style;
@@ -393,15 +393,15 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
         }
     };
 
-    let left: BTreeMap<&Path, &PathsEntry> = left
+    let left: BTreeMap<&str, &PathsEntry> = left
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
-    let right: BTreeMap<&Path, &PathsEntry> = right
+    let right: BTreeMap<&str, &PathsEntry> = right
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
 
     let (mut changed, mut added, mut removed, mut unchanged) = (0usize, 0usize, 0usize, 0usize);
@@ -419,14 +419,14 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
                 } else {
                     "attributes changed".to_string()
                 };
-                println!("  {} {} ({note})", style("~").yellow(), path.display());
+                println!("  {} {path} ({note})", style("~").yellow());
             }
             (None, Some(entry)) => {
                 added += 1;
                 println!(
                     "  {} {} ({})",
                     style("+").green(),
-                    path.display(),
+                    path,
                     fmt_size(entry.size_in_bytes)
                 );
             }
@@ -435,7 +435,7 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
                 println!(
                     "  {} {} ({})",
                     style("-").red(),
-                    path.display(),
+                    path,
                     fmt_size(entry.size_in_bytes)
                 );
             }

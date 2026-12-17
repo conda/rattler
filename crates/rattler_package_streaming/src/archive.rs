@@ -36,7 +36,7 @@
 //!
 //! // One streaming pass over the payload, aborted after the last hit.
 //! let files = archive
-//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.clone()))
+//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.as_str()))
 //!     .await
 //!     .unwrap();
 //! # drop(files);

@@ -37,7 +37,7 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet, binary_heap::PeekMut},
     fs,
     future::ready,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -93,7 +93,7 @@ pub enum InstallError {
     #[error("no target platform was specified and the current host is not a known conda platform")]
     UnknownHostPlatform,
 
-    /// The paths.json file could not be read.
+    /// The paths.json file could not be read or contains paths incompatible with the installation.
     #[error("failed to read 'paths.json'")]
     FailedToReadPathsJson(#[source] std::io::Error),
 
@@ -370,7 +370,13 @@ pub async fn link_package(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(
+        &index_json,
+        &paths_json,
+        options.python_info.as_ref(),
+        platform,
+    )
+    .map_err(InstallError::FailedToReadPathsJson)?;
 
     // register all paths in the install driver path registry
     let clobber_paths = Arc::new(
@@ -476,7 +482,10 @@ pub async fn link_package(
                 Ok(Ok(Some(linked_file))) => linked_file,
                 Ok(Ok(None)) => return Ok(vec![]),
                 Ok(Err(e)) => {
-                    return Err(InstallError::FailedToLink(entry.relative_path.clone(), e));
+                    return Err(InstallError::FailedToLink(
+                        entry.relative_path.as_str().into(),
+                        e,
+                    ));
                 }
                 Err(Ok(payload)) => std::panic::resume_unwind(payload),
                 Err(Err(_err)) => return Err(InstallError::Cancelled),
@@ -486,7 +495,7 @@ pub async fn link_package(
             let paths_entry = prefix_record::PathsEntry {
                 relative_path: result.relative_path,
                 original_path: if is_clobber {
-                    Some(entry.relative_path)
+                    Some(entry.relative_path.as_str().into())
                 } else {
                     None
                 },
@@ -727,7 +736,13 @@ pub fn link_package_sync(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(&index_json, &paths_json, options.python_info.as_ref());
+    let final_paths = compute_paths(
+        &index_json,
+        &paths_json,
+        options.python_info.as_ref(),
+        platform,
+    )
+    .map_err(InstallError::FailedToReadPathsJson)?;
 
     // register all paths in the install driver path registry
     let clobber_paths = clobber_registry
@@ -862,7 +877,7 @@ pub fn link_package_sync(
             } else {
                 let entry = link_path.entry;
                 reflinked_paths_entries.push(prefix_record::PathsEntry {
-                    relative_path: entry.relative_path,
+                    relative_path: link_path.computed_path,
                     path_type: entry.path_type.into(),
                     no_link: entry.no_link,
                     sha256: entry.sha256,
@@ -917,7 +932,7 @@ pub fn link_package_sync(
                     Ok(None) => continue,
                     Err(e) => {
                         return vec![Err(InstallError::FailedToLink(
-                            entry.relative_path.clone(),
+                            entry.relative_path.as_str().into(),
                             e,
                         ))];
                     }
@@ -1035,21 +1050,23 @@ fn compute_paths(
     index_json: &IndexJson,
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
-) -> Vec<(rattler_conda_types::package::PathsEntry, PathBuf)> {
+    platform: Subdir,
+) -> io::Result<Vec<(PathsEntry, PathBuf)>> {
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
     for entry in &paths_json.paths {
+        let relative_path = entry.relative_path.validated_for_platform(platform)?;
         let path = if index_json.noarch.is_python() {
             python_info
                 .unwrap()
-                .get_python_noarch_target_path(&entry.relative_path)
-                .to_path_buf()
+                .get_python_noarch_target_path(relative_path)
+                .into_owned()
         } else {
-            entry.relative_path.clone()
+            relative_path.to_path_buf()
         };
 
         final_paths.push((entry.clone(), path));
     }
-    final_paths
+    Ok(final_paths)
 }
 
 /// A helper function that reads the `paths.json` file from a package unless it
@@ -1345,12 +1362,14 @@ mod test {
 
     use crate::{
         get_test_data_dir,
-        install::{InstallDriver, InstallOptions, Prefix, PythonInfo, link_package},
+        install::{InstallDriver, InstallError, InstallOptions, Prefix, PythonInfo, link_package},
         package_cache::PackageCache,
     };
+    use assert_matches::assert_matches;
     use futures::{StreamExt, stream};
     use rattler_conda_types::{
-        ExplicitEnvironmentSpec, ParseStrictness, Subdir, Version, package::CondaArchiveIdentifier,
+        ExplicitEnvironmentSpec, ParseStrictness, Subdir, Version,
+        package::{CondaArchiveIdentifier, InvalidPackageRelativePath},
     };
     use rattler_lock::LockFile;
     use rattler_networking::LazyClient;
@@ -1610,6 +1629,46 @@ mod test {
         }
     }
 
+    #[tokio::test]
+    async fn test_package_path_target_platform() -> anyhow::Result<()> {
+        let package = tempdir()?;
+        let environment = tempdir()?;
+        let prefix = Prefix::create(environment.path())?;
+        let driver = InstallDriver::default();
+        let options = InstallOptions {
+            index_json: Some(serde_json::from_str(
+                r#"{"name":"test-pkg","version":"1.0","build":"0","build_number":0}"#,
+            )?),
+            paths_json: Some(serde_json::from_str(
+                r#"{"paths_version":1,"paths":[{"_path":"x/../C:tool","path_type":"hardlink"}]}"#,
+            )?),
+            platform: Some(Subdir::Win64),
+            ..InstallOptions::default()
+        };
+        assert_matches!(
+            link_package(package.path(), &prefix, &driver, options.clone()).await,
+            Err(InstallError::FailedToReadPathsJson(error))
+                if error.get_ref().and_then(|cause| cause.downcast_ref::<InvalidPackageRelativePath>())
+                    .is_some_and(|cause| cause.0 == Path::new("C:tool"))
+        );
+
+        #[cfg(unix)]
+        {
+            fs_err::write(package.path().join("C:tool"), "content")?;
+            let options = InstallOptions {
+                platform: Some(Subdir::Linux64),
+                ..options
+            };
+            link_package(package.path(), &prefix, &driver, options).await?;
+            assert!(!environment.path().join("x").exists());
+            assert_eq!(
+                fs_err::read_to_string(environment.path().join("C:tool"))?,
+                "content"
+            );
+        }
+        Ok(())
+    }
+
     /// `link_package_sync` runs the per-file linking in parallel via rayon,
     /// so its result must be sorted by `relative_path` before returning to
     /// produce reproducible `conda-meta/<package>.json` files.
@@ -1671,7 +1730,6 @@ mod test {
         use rattler_conda_types::package::{
             FileMode, IndexJson, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
         };
-        use std::path::PathBuf;
 
         let temp_dir = tempdir().unwrap();
         let package_dir = temp_dir.path().join("pkg");
@@ -1694,7 +1752,7 @@ mod test {
         let paths_json = PathsJson {
             paths: vec![
                 PathsEntry {
-                    relative_path: PathBuf::from("link.txt"),
+                    relative_path: "link.txt".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::SoftLink,
                     prefix_placeholder: None,
@@ -1707,7 +1765,7 @@ mod test {
                     size_in_bytes: Some(14),
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("patched.txt"),
+                    relative_path: "patched.txt".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::HardLink,
                     prefix_placeholder: Some(PrefixPlaceholder {

@@ -1,4 +1,7 @@
-use super::PackageFile;
+use super::{
+    InvalidPackageRelativePath, PackageFile, PackageRelativePath,
+    relative_path::CompatiblePackagePath,
+};
 use crate::{
     package::has_prefix::HasPrefixEntry,
     package::{Files, HasPrefix, NoLink, NoSoftlink},
@@ -87,7 +90,9 @@ impl PathsJson {
     /// - The `no_softlink` file contains files that should not be soft-linked.
     /// - The `path_type` is a function to determine which type of file a specific path is.
     ///   Typically you would implement this with a function to check the filesystem.
-    pub fn from_deprecated<E>(
+    ///
+    /// Each path is validated before it is passed to `path_type`.
+    pub fn from_deprecated<E: From<InvalidPackageRelativePath>>(
         files: Files,
         has_prefix: Option<HasPrefix>,
         no_link: Option<NoLink>,
@@ -120,25 +125,22 @@ impl PathsJson {
             .into_iter()
             .map(|path| {
                 let prefix = has_prefix.get(&path);
-                let path_type = path_type(&path);
-
-                match path_type {
-                    Ok(path_type) => Ok(PathsEntry {
-                        path_type,
-                        prefix_placeholder: prefix.map(|entry| PrefixPlaceholder {
-                            file_mode: entry.file_mode,
-                            placeholder: (*entry.prefix).to_owned(),
-                            experimental_offsets: None,
-                        }),
-                        no_link: no_link.contains(&path),
-                        sha256: None,
-                        size_in_bytes: None,
-                        relative_path: path,
+                let no_link = no_link.contains(&path);
+                let relative_path = PackageRelativePath::try_from(path)?;
+                Ok(PathsEntry {
+                    path_type: path_type(relative_path.as_native_path()?)?,
+                    prefix_placeholder: prefix.map(|entry| PrefixPlaceholder {
+                        file_mode: entry.file_mode,
+                        placeholder: (*entry.prefix).to_owned(),
+                        experimental_offsets: None,
                     }),
-                    Err(e) => Err(e),
-                }
+                    no_link,
+                    sha256: None,
+                    size_in_bytes: None,
+                    relative_path,
+                })
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, E>>()?;
 
         paths.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
 
@@ -323,10 +325,11 @@ pub struct PathsEntry {
     // The alphabetical order of the fields is important for the serialization of the struct.
     // ['_path', 'no_link', 'path_type', 'prefix_placeholder', 'sha256', 'size_in_bytes']
     // rename can't be sorted by the macro yet.
-    /// The relative path from the root of the package
+    /// The normalized path from the package root. Deserialization resolves
+    /// legacy `..` components only when they stay within the package.
     #[serde(rename = "_path")]
-    #[serde_as(as = "crate::utils::serde::NormalizedPath")]
-    pub relative_path: PathBuf,
+    #[serde_as(deserialize_as = "CompatiblePackagePath")]
+    pub relative_path: PackageRelativePath,
 
     /// Whether or not this file should be linked or not when installing the package.
     #[serde(
@@ -704,7 +707,10 @@ fn is_no_link_default(value: &bool) -> bool {
 mod test {
     use std::path::Path;
 
-    use crate::package::{Files, PackageFile, PrefixPlaceholder};
+    use crate::Subdir;
+    use crate::package::{
+        Files, InvalidPackageRelativePath, PackageFile, PackageRelativePath, PrefixPlaceholder,
+    };
 
     use super::{
         FileMode, InvalidOffsetsError, OffsetEncoding, OffsetGroup, OffsetRanges, PathBuf,
@@ -732,6 +738,115 @@ mod test {
         );
         let entry: PathsEntry = serde_json::from_str(&entry).unwrap();
         entry.prefix_placeholder.unwrap().experimental_offsets
+    }
+
+    #[test]
+    fn rejects_invalid_package_paths() {
+        for path in [
+            "",
+            ".",
+            "../file",
+            "x/..",
+            "x/../../share/file",
+            "x//./../../file",
+            "x/../y/../../file",
+            "/bin/tool",
+            "bin/\0tool",
+        ] {
+            let manifest = serde_json::json!({
+                "paths_version": 1,
+                "paths": [{"_path": path, "path_type": "hardlink"}],
+            });
+            assert!(
+                serde_json::from_value::<PathsJson>(manifest).is_err(),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_legacy_path_before_lookup() {
+        let files = Files {
+            files: vec![PathBuf::from("x/../../share/file")],
+        };
+        let result = PathsJson::from_deprecated(files, None, None, None, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        });
+        assert_eq!(
+            result.expect_err("invalid path").kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn package_paths_are_independent_of_the_host() -> serde_json::Result<()> {
+        for path in [
+            r"C:tool",
+            r"C:\bin\tool",
+            r"\bin\tool",
+            r"share/a\b.txt",
+            r"bin\tool.exe",
+        ] {
+            let entry: PathsEntry = serde_json::from_value(serde_json::json!({
+                "_path": path, "path_type": "hardlink"
+            }))?;
+            assert_eq!(entry.relative_path.as_str(), path);
+            assert_eq!(
+                entry.relative_path.validated_for_platform(Subdir::Linux64),
+                entry.relative_path.as_native_path()
+            );
+            assert!(
+                entry
+                    .relative_path
+                    .validated_for_platform(Subdir::Win64)
+                    .is_err()
+            );
+            assert_eq!(entry.relative_path.as_native_path().is_err(), cfg!(windows));
+            assert_eq!(serde_json::to_value(entry)?["_path"], path);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn package_paths_from_native_paths() -> Result<(), InvalidPackageRelativePath> {
+        let destination = Path::new("bin").join("tool");
+        let path = PackageRelativePath::from_path_for_platform(&destination, Subdir::Win64)?;
+        assert_eq!(path.as_str(), "bin/tool");
+        assert_eq!(path.validated_for_platform(Subdir::Win64)?, destination);
+
+        let name = r"bin\tool";
+        assert_eq!(PackageRelativePath::try_from(name)?.as_str(), name);
+        let native = PackageRelativePath::try_from(Path::new(name))?;
+        assert_eq!(
+            native.as_str(),
+            if cfg!(windows) { "bin/tool" } else { name }
+        );
+
+        assert!(PackageRelativePath::from_path_for_platform("C:tool", Subdir::Win64).is_err());
+        assert_eq!(
+            PackageRelativePath::from_path_for_platform("C:tool", Subdir::Linux64).is_err(),
+            cfg!(windows)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn normalizes_package_path() -> serde_json::Result<()> {
+        let path = "x/y/../../bin//./lib/../tool";
+        assert!(path.parse::<PackageRelativePath>().is_err());
+        assert!(PackageRelativePath::try_from(path).is_err());
+        assert!(PackageRelativePath::try_from(Path::new(path)).is_err());
+        assert!(serde_json::from_value::<PackageRelativePath>(path.into()).is_err());
+        let entry: PathsEntry = serde_json::from_value(serde_json::json!({
+            "_path": path, "path_type": "hardlink"
+        }))?;
+        assert_eq!(entry.relative_path.as_str(), "bin/tool");
+        assert_eq!(
+            entry.relative_path.validated_for_platform(Subdir::Win64),
+            Ok(Path::new("bin/tool"))
+        );
+        assert_eq!(serde_json::to_value(entry)?["_path"], "bin/tool");
+        Ok(())
     }
 
     #[test]
@@ -805,7 +920,7 @@ mod test {
         let mut paths = vec![];
         for i in 0..15 {
             paths.push(PathsEntry {
-                relative_path: Path::new("rel").join(format!("path_{i}")),
+                relative_path: format!("rel/path_{i}").parse().expect("valid package path"),
                 path_type: super::PathType::HardLink,
                 prefix_placeholder: None,
                 no_link: false,
@@ -838,7 +953,7 @@ mod test {
         let mut paths_json = PathsJson {
             paths: vec![
                 PathsEntry {
-                    relative_path: PathBuf::from("z/file"),
+                    relative_path: "z/file".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -846,7 +961,7 @@ mod test {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("a/file"),
+                    relative_path: "a/file".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -854,7 +969,7 @@ mod test {
                     size_in_bytes: None,
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("m/file"),
+                    relative_path: "m/file".parse().expect("valid package path"),
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
                     no_link: false,
@@ -869,7 +984,7 @@ mod test {
             paths_json
                 .paths
                 .iter()
-                .map(|p| p.relative_path.to_str().unwrap())
+                .map(|p| p.relative_path.as_str())
                 .collect::<Vec<_>>(),
             vec!["a/file", "m/file", "z/file"]
         );
@@ -893,7 +1008,7 @@ mod test {
             paths_json
                 .paths
                 .iter()
-                .map(|p| p.relative_path.to_str().unwrap())
+                .map(|p| p.relative_path.as_str())
                 .collect::<Vec<_>>(),
             vec!["a/file", "m/file", "z/file"]
         );
@@ -958,10 +1073,7 @@ mod test {
         assert_eq!(paths_json.paths.len(), 4);
 
         // First entry: binary with offset groups under two encodings.
-        assert_eq!(
-            paths_json.paths[0].relative_path,
-            PathBuf::from("bin/example")
-        );
+        assert_eq!(paths_json.paths[0].relative_path.as_str(), "bin/example");
         assert_eq!(paths_json.paths[0].size_in_bytes, Some(1024));
         let prefix = paths_json.paths[0].prefix_placeholder.as_ref().unwrap();
         assert_eq!(prefix.file_mode, FileMode::Binary);
@@ -1052,7 +1164,7 @@ mod test {
         let original = PathsJson {
             paths: vec![
                 PathsEntry {
-                    relative_path: PathBuf::from("bin/tool"),
+                    relative_path: "bin/tool".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::HardLink,
                     prefix_placeholder: Some(PrefixPlaceholder {
@@ -1064,7 +1176,7 @@ mod test {
                     size_in_bytes: Some(4096),
                 },
                 PathsEntry {
-                    relative_path: PathBuf::from("lib/module.py"),
+                    relative_path: "lib/module.py".parse().expect("valid package path"),
                     no_link: false,
                     path_type: PathType::HardLink,
                     prefix_placeholder: None,
@@ -1365,13 +1477,12 @@ mod test {
     }
 
     #[test]
-    #[cfg(unix)]
     pub fn test_backslash_in_file_name() {
         // On Unix a backslash is an ordinary character in a file name, not a
         // path separator.
         let paths_json = PathsJson {
             paths: vec![PathsEntry {
-                relative_path: Path::new("share").join("a\\b.txt"),
+                relative_path: "share/a\\b.txt".parse().expect("valid package path"),
                 path_type: super::PathType::HardLink,
                 prefix_placeholder: None,
                 no_link: false,
