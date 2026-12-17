@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/conda/rattler/compare/rattler_cache-v0.12.10...rattler_cache-v0.13.0) - 2026-12-17
+
+### Added
+
+- *(conda_version)* [**breaking**] add strict and lenient parse modes to versions ([#3399](https://github.com/conda/rattler/pull/3399))
+
+### Fixed
+
+- *(cache)* always treat the default package cache as writable ([#3401](https://github.com/conda/rattler/pull/3401))
+
 ## [0.12.10](https://github.com/conda/rattler/compare/rattler_cache-v0.12.9...rattler_cache-v0.12.10) - 2026-12-16
 
 ### Other
