@@ -42,7 +42,7 @@ impl PackageCache {
         Self::from_package_cache_config(&config.package_cache, default_path)
     }
 
-    /// Searches the configured layers in order, then `default_path`.
+    /// Searches the configured layers in order, then the required writable `default_path`.
     pub fn from_package_cache_config(
         section: &PackageCacheConfig,
         default_path: impl Into<PathBuf>,
@@ -57,7 +57,7 @@ impl PackageCache {
             .iter()
             .map(|layer| PackageCacheLayer::from_config(layer, validation))
             .chain(std::iter::once(
-                PackageCacheLayer::new(default_path).with_validation_mode(validation),
+                PackageCacheLayer::default_cache(default_path).with_validation_mode(validation),
             ));
         Self::from_layers(layers, false)
     }
@@ -68,6 +68,15 @@ mod tests {
     use rattler_config::{ConfigBase, NoExtension};
 
     use super::*;
+
+    #[tokio::test]
+    async fn global_lock_uses_default_cache() {
+        let local = tempfile::tempdir().unwrap();
+        let cache =
+            PackageCache::from_package_cache_config(&PackageCacheConfig::default(), local.path());
+        let _lock = cache.acquire_global_lock().await.unwrap();
+        assert!(local.path().join(".cache.lock").exists());
+    }
 
     #[test]
     fn layers_follow_configuration_then_default() {
@@ -101,6 +110,7 @@ validation = "full"
         assert_eq!(shared.validation_mode(), ValidationMode::Fast);
 
         assert_eq!(team.validation_mode(), ValidationMode::Full);
+        assert_eq!(team.writable, None);
         assert!(!team.is_readonly());
         assert_eq!(
             team.filter().includes(),
@@ -113,6 +123,7 @@ validation = "full"
 
         assert_eq!(default.path(), std::path::Path::new("/home/me/pkgs"));
         assert_eq!(default.validation_mode(), ValidationMode::Fast);
+        assert_eq!(default.writable, Some(true));
         assert!(default.filter().includes().is_empty());
         assert!(!default.is_readonly());
     }
