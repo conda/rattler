@@ -14,10 +14,9 @@ pub(super) fn for_cache(paths: &[PathsEntry], dist_info: &Path) -> Result<Vec<u8
         .has_headers(false)
         .from_writer(Vec::new());
     for entry in paths {
-        let path = entry.relative_path.as_str();
-        let relative = match path.split_once('/') {
-            Some((SITE_PACKAGES, rest)) => rest.to_owned(),
-            _ => format!("../{path}"),
+        let relative = match entry.relative_path.strip_prefix(SITE_PACKAGES) {
+            Ok(path) => path.as_str().to_owned(),
+            Err(_) => format!("../{}", entry.relative_path.as_str()),
         };
         let hash = entry
             .sha256
