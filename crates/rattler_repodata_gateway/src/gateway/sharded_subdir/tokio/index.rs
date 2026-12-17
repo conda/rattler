@@ -172,7 +172,10 @@ pub async fn fetch_index(
                 return Err(create_subdir_not_found_error(channel_base_url));
             }
             if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
-                tracing::debug!("using locally cached shard index for {channel_base_url}");
+                tracing::debug!(
+                    "using locally cached shard index for {}",
+                    channel_base_url.clone().redact()
+                );
                 return Ok(shard_index);
             }
         } else {
@@ -213,7 +216,8 @@ pub async fn fetch_index(
                 None | Some(BeforeRequest::Fresh(_)) => {
                     if cache_header.not_found {
                         tracing::debug!(
-                            "cached not-available response for sharded index at {channel_base_url}"
+                            "cached not-available response for sharded index at {}",
+                            channel_base_url.clone().redact()
                         );
                         return Err(create_subdir_not_found_error(channel_base_url));
                     }
@@ -273,7 +277,9 @@ pub async fn fetch_index(
                             // The server can't be reached to check the cached
                             // not-available response again, so keep using it.
                             tracing::debug!(
-                                "failed to check the cached not-available response for sharded index at {channel_base_url}: {err}"
+                                "failed to check the cached not-available response for sharded index at {}: {}",
+                                channel_base_url.clone().redact(),
+                                err.redact()
                             );
                             return Err(create_subdir_not_found_error(channel_base_url));
                         }
@@ -286,8 +292,9 @@ pub async fn fetch_index(
                     // support sharded repodata.
                     if is_missing_sharded_repodata_status(response.status()) {
                         tracing::debug!(
-                            "sharded index unavailable ({}) at {channel_base_url}, caching this result",
-                            response.status()
+                            "sharded index unavailable ({}) at {}, caching this result",
+                            response.status(),
+                            channel_base_url.clone().redact()
                         );
 
                         // Cache the not-available response
@@ -415,8 +422,9 @@ pub async fn fetch_index(
     // server does not support sharded repodata.
     if is_missing_sharded_repodata_status(response.status()) {
         tracing::debug!(
-            "sharded index unavailable ({}) at {channel_base_url}, caching this result",
-            response.status()
+            "sharded index unavailable ({}) at {}, caching this result",
+            response.status(),
+            channel_base_url.clone().redact()
         );
 
         // Cache the not-available response
