@@ -708,7 +708,9 @@ mod test {
     use std::path::Path;
 
     use crate::Subdir;
-    use crate::package::{Files, PackageFile, PackageRelativePath, PrefixPlaceholder};
+    use crate::package::{
+        Files, InvalidPackageRelativePath, PackageFile, PackageRelativePath, PrefixPlaceholder,
+    };
 
     use super::{
         FileMode, InvalidOffsetsError, OffsetEncoding, OffsetGroup, OffsetRanges, PathBuf,
@@ -806,9 +808,34 @@ mod test {
     }
 
     #[test]
+    fn package_paths_from_native_paths() -> Result<(), InvalidPackageRelativePath> {
+        let destination = Path::new("bin").join("tool");
+        let path = PackageRelativePath::from_path_for_platform(&destination, Subdir::Win64)?;
+        assert_eq!(path.as_str(), "bin/tool");
+        assert_eq!(path.validated_for_platform(Subdir::Win64)?, destination);
+
+        let name = r"bin\tool";
+        assert_eq!(PackageRelativePath::try_from(name)?.as_str(), name);
+        let native = PackageRelativePath::try_from(Path::new(name))?;
+        assert_eq!(
+            native.as_str(),
+            if cfg!(windows) { "bin/tool" } else { name }
+        );
+
+        assert!(PackageRelativePath::from_path_for_platform("C:tool", Subdir::Win64).is_err());
+        assert_eq!(
+            PackageRelativePath::from_path_for_platform("C:tool", Subdir::Linux64).is_err(),
+            cfg!(windows)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn normalizes_package_path() -> serde_json::Result<()> {
         let path = "x/y/../../bin//./lib/../tool";
         assert!(path.parse::<PackageRelativePath>().is_err());
+        assert!(PackageRelativePath::try_from(path).is_err());
+        assert!(PackageRelativePath::try_from(Path::new(path)).is_err());
         assert!(serde_json::from_value::<PackageRelativePath>(path.into()).is_err());
         let entry: PathsEntry = serde_json::from_value(serde_json::json!({
             "_path": path, "path_type": "hardlink"

@@ -48,6 +48,18 @@ impl AsRef<Utf8UnixPath> for PackageRelativePath {
 }
 
 impl PackageRelativePath {
+    /// Build a package path from a native relative path for `platform`.
+    /// Separators follow the host's syntax. The normalized path must pass
+    /// the same host and target checks as [`Self::validated_for_platform`].
+    pub fn from_path_for_platform(
+        path: impl AsRef<Path>,
+        platform: Subdir,
+    ) -> Result<Self, InvalidPackageRelativePath> {
+        let path = Self::try_from(path.as_ref())?;
+        path.validated_for_platform(platform)?;
+        Ok(path)
+    }
+
     /// Borrow a native path for installation on `platform`. The components
     /// must be usable on both the target and the host, even for cross-installs.
     /// This lexical check does not resolve symlinks.
@@ -141,6 +153,15 @@ impl TryFrom<String> for PackageRelativePath {
     }
 }
 
+/// Parse a native path using the host's separators.
+impl TryFrom<&Path> for PackageRelativePath {
+    type Error = InvalidPackageRelativePath;
+
+    fn try_from(path: &Path) -> Result<Self, Self::Error> {
+        Self::try_from(path.to_path_buf())
+    }
+}
+
 /// Native paths use the host's separators, unlike manifest strings.
 impl TryFrom<PathBuf> for PackageRelativePath {
     type Error = InvalidPackageRelativePath;
@@ -153,6 +174,15 @@ impl TryFrom<PathBuf> for PackageRelativePath {
         #[cfg(windows)]
         let path = path.replace('\\', "/");
         Self::try_from(path)
+    }
+}
+
+/// Parse a slash-separated package path, preserving literal backslashes.
+impl TryFrom<&str> for PackageRelativePath {
+    type Error = InvalidPackageRelativePath;
+
+    fn try_from(path: &str) -> Result<Self, Self::Error> {
+        path.parse()
     }
 }
 
