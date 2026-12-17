@@ -20,10 +20,8 @@
 //! Which signing identities are trusted is decided afterwards by the
 //! [`VerificationPolicy`].
 
-use std::str::FromStr;
-
 use jiff::Timestamp;
-use rattler_conda_types::{RepoDataRecord, Version};
+use rattler_conda_types::{ParseStrictness, RepoDataRecord, Version};
 use rattler_redaction::Redact;
 use reqwest_middleware::ClientWithMiddleware;
 use serde::Deserialize;
@@ -282,7 +280,7 @@ fn identifier_matches_record(record: &RepoDataRecord) -> bool {
     let identifier = &record.identifier.identifier;
     let package = &record.package_record;
     identifier.name.to_lowercase() == package.name.as_normalized()
-        && Version::from_str(&identifier.version)
+        && Version::from_str(&identifier.version, ParseStrictness::Strict)
             .is_ok_and(|version| version == *package.version.version())
         && package.build == identifier.build_string.as_str()
 }

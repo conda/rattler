@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use jiff::Timestamp;
 use rattler_conda_types::{
-    Flag, NoArchType, PackageRecord, RepoDataRecord, Version,
+    Flag, NoArchType, PackageRecord, ParseStrictness, RepoDataRecord, Version,
     package::{
         ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
     },
@@ -36,7 +36,9 @@ impl PackageBuilder {
                 package_record: PackageRecord {
                     attestations_sha256: None,
                     name: name.parse().unwrap(),
-                    version: Version::from_str("0.0.0").unwrap().into(),
+                    version: Version::from_str("0.0.0", ParseStrictness::Strict)
+                        .unwrap()
+                        .into(),
                     build: "h123456_0".parse::<BuildString>().unwrap(),
                     build_number: 0,
                     subdir: "linux-64".to_string(),
@@ -95,7 +97,9 @@ impl PackageBuilder {
     }
 
     pub fn version(mut self, version: &str) -> Self {
-        self.record.package_record.version = Version::from_str(version).unwrap().into();
+        self.record.package_record.version = Version::from_str(version, ParseStrictness::Strict)
+            .unwrap()
+            .into();
         self.update_filename();
         self
     }

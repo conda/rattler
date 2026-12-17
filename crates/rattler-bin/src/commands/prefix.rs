@@ -461,7 +461,7 @@ fn select_installed_record<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs::File, str::FromStr};
+    use std::fs::File;
 
     use rattler_conda_types::{Version, compression_level::CompressionLevel, package::BuildString};
     use rattler_package_streaming::write::write_tar_bz2_package;
@@ -631,7 +631,7 @@ mod tests {
     fn test_virtual_package_dependencies_are_validated_for_target_platform() {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("win-only-noarch-package"),
-            Version::from_str("0.0.1").unwrap(),
+            Version::from_str("0.0.1", ParseStrictness::Strict).unwrap(),
             "h123456".parse::<BuildString>().unwrap(),
         );
         record.subdir = Subdir::NoArch.to_string();
@@ -650,7 +650,7 @@ mod tests {
             RepoDataRecord {
                 package_record: PackageRecord::new(
                     PackageName::new_unchecked("my-package"),
-                    Version::from_str("0.0.1").unwrap(),
+                    Version::from_str("0.0.1", ParseStrictness::Strict).unwrap(),
                     "h123456".parse::<BuildString>().unwrap(),
                 ),
                 identifier: "my-package-0.0.1-h123456.conda".parse().unwrap(),

@@ -17,7 +17,7 @@ pub fn osx_version() -> Result<Option<Version>, ParseOsxVersionError> {
 /// Detects the current linux version.
 #[cfg(target_os = "macos")]
 fn try_detect_osx_version() -> Result<Option<Version>, ParseOsxVersionError> {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     let file = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
         .map_err(ParseOsxVersionError::FailedToReadSystemVersion)?;
@@ -33,7 +33,7 @@ fn try_detect_osx_version() -> Result<Option<Version>, ParseOsxVersionError> {
         .as_string()
         .ok_or(ParseOsxVersionError::ProductVersionIsNotAString)?;
 
-    Ok(Some(Version::from_str(version)?))
+    Ok(Some(Version::from_str(version, ParseStrictness::Strict)?))
 }
 
 #[cfg(not(target_os = "macos"))]

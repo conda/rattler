@@ -40,12 +40,11 @@ impl Version {
     /// `1.0.0` becomes `1.0.0.0a0`, while `1.0.0a` is borrowed unchanged.
     ///
     /// ```
-    /// # use rattler_conda_version::Version;
-    /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.0.0").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.0.0", ParseStrictness::Strict).unwrap();
     /// let alpha = version.with_alpha().into_owned();
     ///
-    /// assert_eq!(alpha, Version::from_str("1.0.0.0a0").unwrap());
+    /// assert_eq!(alpha, Version::from_str("1.0.0.0a0", ParseStrictness::Strict).unwrap());
     /// ```
     pub fn with_alpha(&self) -> Cow<'_, Self> {
         let last_segment = self.segments().last().expect("at least one segment");
@@ -85,12 +84,11 @@ impl Version {
     /// Removes the local part from this [`Version`], borrowing when none is present.
     ///
     /// ```
-    /// # use rattler_conda_version::Version;
-    /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.0.0+3.4").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.0.0+3.4", ParseStrictness::Strict).unwrap();
     /// let without_local = version.remove_local().into_owned();
     ///
-    /// assert_eq!(without_local, Version::from_str("1.0.0").unwrap());
+    /// assert_eq!(without_local, Version::from_str("1.0.0", ParseStrictness::Strict).unwrap());
     /// ```
     pub fn remove_local(&self) -> Cow<'_, Self> {
         if let Some(local_segment_index) = self.local_segment_index() {
@@ -116,9 +114,8 @@ impl Version {
     /// bumped textual suffix becomes `a`; for example, `1.1l` becomes `1.2a`.
     ///
     /// ```
-    /// # use rattler_conda_version::{Version, version::VersionBumpType};
-    /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.2.3").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version, version::VersionBumpType};
+    /// let version = Version::from_str("1.2.3", ParseStrictness::Strict).unwrap();
     /// let bumped = version.bump(VersionBumpType::Minor).unwrap();
     /// assert_eq!(bumped.to_string(), "1.3.0");
     /// ```
@@ -303,9 +300,11 @@ impl Version {
 
 #[cfg(test)]
 mod test {
-    use crate::version::{Version, VersionBumpType};
+    use crate::{
+        ParseStrictness,
+        version::{Version, VersionBumpType},
+    };
     use rstest::rstest;
-    use std::str::FromStr;
 
     // Original conda-style tests
     #[rstest]
@@ -314,11 +313,11 @@ mod test {
     #[case("5!1.alpha+3.4", "5!1.1a+3.4")]
     fn bump_last(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Last)
                 .unwrap(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -332,11 +331,11 @@ mod test {
     #[case("9d", "10a")]
     fn bump_major(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Major)
                 .unwrap(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -349,11 +348,11 @@ mod test {
     #[case("0.1.0", "0.2.0")]
     fn bump_minor(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Minor)
                 .unwrap(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -367,11 +366,11 @@ mod test {
     #[case("1.1.1e", "1.1.2a")]
     fn bump_patch(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Patch)
                 .unwrap(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -387,11 +386,11 @@ mod test {
     #[case(2, "9d", "9d.0.1")]
     fn bump_segment(#[case] idx: i32, #[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Segment(idx))
                 .unwrap(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -404,13 +403,13 @@ mod test {
     #[case(2, "5!1.0.0+3.4", "5!1.0.1.0a0+3.4")]
     fn with_alpha(#[case] idx: i32, #[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .bump(VersionBumpType::Segment(idx))
                 .unwrap()
                 .with_alpha()
                 .into_owned(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -422,11 +421,11 @@ mod test {
     #[case("5!1.0.0+3.4alpha.2.4", "5!1.0.0")]
     fn remove_local(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(input)
+            Version::from_str(input, ParseStrictness::Strict)
                 .unwrap()
                 .remove_local()
                 .into_owned(),
-            Version::from_str(expected).unwrap()
+            Version::from_str(expected, ParseStrictness::Strict).unwrap()
         );
     }
 }

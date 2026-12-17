@@ -1,10 +1,10 @@
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use crate::{error::JsError, platform::JsPlatform};
 use rattler_conda_types::{
     Channel, ChannelConfig, Flag, MatchSpec, NoArchType, PackageName, PackageRecord,
-    ParseChannelError, ParseMatchSpecOptions, RepoDataRecord, RepodataRevision, Version,
+    ParseChannelError, ParseMatchSpecOptions, ParseStrictness, RepoDataRecord, RepodataRevision,
+    Version,
     package::{
         ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
     },
@@ -117,7 +117,7 @@ pub async fn simple_solve(
 
             let rec = PackageRecord {
                 name: PackageName::try_from(pkg.package_name.clone())?,
-                version: Version::from_str(&pkg.version)?.into(),
+                version: Version::from_str(&pkg.version, ParseStrictness::Strict)?.into(),
                 build: BuildString::new_unchecked(pkg.build.clone()),
                 build_number: pkg.build_number.unwrap_or_default(),
                 md5: pkg

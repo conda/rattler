@@ -1693,9 +1693,8 @@ fn parse_condition(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
 
-    use rattler_conda_types::Version;
+    use rattler_conda_types::{ParseStrictness, Version};
 
     use super::channel_url_ends_with_name;
     use super::version_runs;
@@ -1703,7 +1702,7 @@ mod tests {
     fn versions(versions: &[&str]) -> Vec<Version> {
         versions
             .iter()
-            .map(|v| Version::from_str(v).unwrap())
+            .map(|v| Version::from_str(v, ParseStrictness::Strict).unwrap())
             .collect()
     }
 

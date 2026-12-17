@@ -48,7 +48,6 @@ pub fn referenced_virtual_packages<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
 
     use crate::{Version, package::BuildString};
 
@@ -57,7 +56,7 @@ mod tests {
     fn record(depends: &[&str], constrains: &[&str]) -> PackageRecord {
         let mut record = PackageRecord::new(
             PackageName::try_from("pkg").unwrap(),
-            Version::from_str("1").unwrap(),
+            Version::from_str("1", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         record.depends = depends.iter().map(ToString::to_string).collect();

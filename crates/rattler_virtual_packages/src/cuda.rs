@@ -18,7 +18,7 @@
 
 use libloading::{Library, Symbol};
 use once_cell::sync::OnceCell;
-use rattler_conda_types::Version;
+use rattler_conda_types::{ParseStrictness, Version};
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,6 @@ use std::{
     os::raw::{c_int, c_uint, c_void},
     path::Path,
     ptr,
-    str::FromStr,
 };
 
 mod cache;
@@ -102,7 +101,11 @@ fn parse_cuda_driver_version(version: c_int) -> Option<Version> {
         tracing::trace!(version, "rejecting implausible CUDA driver version integer");
         return None;
     }
-    Version::from_str(&format!("{}.{}", version / 1000, (version % 1000) / 10)).ok()
+    Version::from_str(
+        &format!("{}.{}", version / 1000, (version % 1000) / 10),
+        ParseStrictness::Strict,
+    )
+    .ok()
 }
 
 /// Validates that a string is in the format "major.minor" where both parts are digits.
@@ -1130,7 +1133,7 @@ fn parse_nvidia_smi_cuda_version(output: &str) -> Option<Version> {
     let version_str = version_match.as_str();
 
     // Parse and return
-    match Version::from_str(version_str) {
+    match Version::from_str(version_str, ParseStrictness::Strict) {
         Ok(version) => {
             tracing::trace!(%version, "detected CUDA driver version via nvidia-smi");
             Some(version)
@@ -1506,7 +1509,7 @@ mod test {
     fn full_info() -> (CudaInfo, CudaInfoSources) {
         (
             CudaInfo {
-                version: Some(Version::from_str("12.4").unwrap()),
+                version: Some(Version::from_str("12.4", ParseStrictness::Strict).unwrap()),
                 arch_info: Some(CudaArchInfo { major: 8, minor: 6 }),
             },
             CudaInfoSources {
@@ -1561,7 +1564,7 @@ mod test {
 
         // Updating the cache should atomically replace the previous file.
         let updated_info = CudaInfo {
-            version: Some(Version::from_str("12.5").unwrap()),
+            version: Some(Version::from_str("12.5", ParseStrictness::Strict).unwrap()),
             arch_info: None,
         };
         let updated_sources = CudaInfoSources {
@@ -1583,7 +1586,7 @@ mod test {
         // A version-only entry (transient arch failure) is readable immediately but expires after
         // ten minutes.
         let version_only = CudaInfo {
-            version: Some(Version::from_str("12.4").unwrap()),
+            version: Some(Version::from_str("12.4", ParseStrictness::Strict).unwrap()),
             arch_info: None,
         };
         cache::write_with_env(
@@ -1720,7 +1723,7 @@ mod test {
         let cached = cache::read_with_env(&env, dir.path()).unwrap();
         assert_eq!(
             cached.info.version,
-            Some(Version::from_str("12.4").unwrap())
+            Some(Version::from_str("12.4", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(
             cached.info.arch_info,
@@ -1778,21 +1781,21 @@ mod test {
         // Valid values are decoded as `major.minor`.
         assert_eq!(
             parse_cuda_driver_version(12_040),
-            Some(Version::from_str("12.4").unwrap())
+            Some(Version::from_str("12.4", ParseStrictness::Strict).unwrap())
         );
         assert_eq!(
             parse_cuda_driver_version(11_080),
-            Some(Version::from_str("11.8").unwrap())
+            Some(Version::from_str("11.8", ParseStrictness::Strict).unwrap())
         );
         // Smallest plausible value (CUDA major 1).
         assert_eq!(
             parse_cuda_driver_version(1_000),
-            Some(Version::from_str("1.0").unwrap())
+            Some(Version::from_str("1.0", ParseStrictness::Strict).unwrap())
         );
         // Largest plausible value (CUDA major 99).
         assert_eq!(
             parse_cuda_driver_version(99_990),
-            Some(Version::from_str("99.99").unwrap())
+            Some(Version::from_str("99.99", ParseStrictness::Strict).unwrap())
         );
 
         // Implausible values are rejected rather than propagating garbage.
@@ -1810,7 +1813,7 @@ mod test {
         let xml = "<nvidia_smi_log>\n  <cuda_version>12.4</cuda_version>\n</nvidia_smi_log>";
         assert_eq!(
             parse_nvidia_smi_cuda_version(xml),
-            Some(Version::from_str("12.4").unwrap())
+            Some(Version::from_str("12.4", ParseStrictness::Strict).unwrap())
         );
 
         // Missing the tag entirely.

@@ -1,10 +1,10 @@
 //! End-to-end tests: serve a sidecar over HTTP, discover it through a record,
 //! and verify the real bundle it contains against the embedded trusted root.
 
-use std::{future::IntoFuture, net::SocketAddr, path::Path, str::FromStr};
+use std::{future::IntoFuture, net::SocketAddr, path::Path};
 
 use rattler_conda_types::{
-    PackageRecord, RepoDataRecord, VersionWithSource,
+    PackageRecord, ParseStrictness, RepoDataRecord, VersionWithSource,
     package::{ArchiveIdentifier, DistArchiveIdentifier},
 };
 use rattler_digest::{Sha256, Sha256Hash};
@@ -46,7 +46,7 @@ fn record(channel_url: &Url, attestations_sha256: Option<Sha256Hash>) -> RepoDat
     } = identifier.identifier.clone();
     let mut package_record = PackageRecord::new(
         name.parse().unwrap(),
-        VersionWithSource::from_str(&version).unwrap(),
+        VersionWithSource::from_str(&version, ParseStrictness::Strict).unwrap(),
         build_string.parse().unwrap(),
     );
     package_record.subdir = "osx-arm64".to_string();
@@ -492,13 +492,15 @@ fn verify_rejects_record_that_differs_from_its_file_name() {
 
     // An equivalent spelling of the same version is the same package.
     let mut same = genuine.clone();
-    same.package_record.version = VersionWithSource::from_str("1.7.12.0").unwrap();
+    same.package_record.version =
+        VersionWithSource::from_str("1.7.12.0", ParseStrictness::Strict).unwrap();
     let result = verify(&same).unwrap();
     assert!(result.rejected.is_empty(), "{:?}", result.rejected);
     assert_eq!(result.verified.len(), 1);
 
     let mut newer = genuine.clone();
-    newer.package_record.version = VersionWithSource::from_str("9.9").unwrap();
+    newer.package_record.version =
+        VersionWithSource::from_str("9.9", ParseStrictness::Strict).unwrap();
     let mut renamed = genuine.clone();
     renamed.package_record.name = "shellcheck".parse().unwrap();
     let mut rebuilt = genuine.clone();

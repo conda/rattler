@@ -514,10 +514,9 @@ pub trait SubdirClient: Send + Sync {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::str::FromStr;
 
     use rattler_conda_types::{
-        NoArchType, PackageRecord, RepoDataRecord, VersionWithSource,
+        NoArchType, PackageRecord, ParseStrictness, RepoDataRecord, VersionWithSource,
         package::{BuildString, DistArchiveIdentifier},
     };
     use url::Url;
@@ -558,7 +557,7 @@ mod tests {
             timestamp: None,
             indexed_timestamp: None,
             track_features: Vec::new(),
-            version: VersionWithSource::from_str("1.0").unwrap(),
+            version: VersionWithSource::from_str("1.0", ParseStrictness::Strict).unwrap(),
             purls: None,
             run_exports: None,
         };

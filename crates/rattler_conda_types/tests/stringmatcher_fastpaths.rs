@@ -1,9 +1,7 @@
-use std::str::FromStr;
-
 use rattler_conda_types::{
     CanonicalMatchSpecError, Flag, GenericVirtualPackage, MatchSpec, Matches, PackageName,
-    PackageRecord, ParseMatchSpecOptions, RepodataRevision, StringMatcher, Version,
-    package::BuildString,
+    PackageRecord, ParseMatchSpecOptions, ParseStrictness, RepodataRevision, StringMatcher,
+    Version, package::BuildString,
 };
 
 fn options() -> ParseMatchSpecOptions {
@@ -23,7 +21,7 @@ fn parsed_matchspec_fastpaths_end_to_end() {
         let spec = MatchSpec::from_str(&format!("python[build='{pattern}']"), options()).unwrap();
         let record = PackageRecord::new(
             PackageName::new_unchecked("python"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             BuildString::new_unchecked(matching),
         );
         assert!(spec.matches(&record), "{pattern:?} against {matching:?}");
@@ -75,7 +73,7 @@ fn flags_fastpaths_end_to_end() {
     let spec = MatchSpec::from_str("python[flags=[cuda*, *blas]]", options()).unwrap();
     let mut record = PackageRecord::new(
         PackageName::new_unchecked("python"),
-        Version::from_str("1.0").unwrap(),
+        Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
         "0".parse::<BuildString>().unwrap(),
     );
     record.flags = vec![

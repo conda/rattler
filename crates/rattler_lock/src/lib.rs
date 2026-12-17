@@ -2428,13 +2428,10 @@ packages:
     }
 
     mod environment_packages_hash {
-        use std::{
-            hash::{Hash, Hasher},
-            str::FromStr,
-        };
+        use std::hash::{Hash, Hasher};
 
         use rattler_conda_types::{
-            PackageName, PackageRecord, Version,
+            PackageName, PackageRecord, ParseStrictness, Version,
             package::{BuildString, DistArchiveIdentifier},
         };
         use url::Url;
@@ -2456,7 +2453,7 @@ packages:
                     subdir: "linux-64".into(),
                     ..PackageRecord::new(
                         PackageName::new_unchecked(name),
-                        Version::from_str(version).unwrap(),
+                        Version::from_str(version, ParseStrictness::Strict).unwrap(),
                         "build0".parse::<BuildString>().unwrap(),
                     )
                 },

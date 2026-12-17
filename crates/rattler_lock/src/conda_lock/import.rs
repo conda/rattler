@@ -6,7 +6,7 @@ use std::{
 use pep508_rs::Requirement;
 use rattler_conda_lock::{Document, LockFile as CepLockFile, Manager, NodePath, Package};
 use rattler_conda_types::{
-    PackageName, PackageRecord, Subdir, VersionWithSource, package::BuildString,
+    PackageName, PackageRecord, ParseStrictness, Subdir, VersionWithSource, package::BuildString,
 };
 use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 
@@ -328,12 +328,13 @@ fn convert(package: &Package, path: &NodePath) -> Result<LockedPackage, CondaLoc
                     CondaLockErrorKind::InvalidCondaName(error),
                 )
             })?;
-            let version = VersionWithSource::from_str(&package.version).map_err(|error| {
-                CondaLockError::new(
-                    path.field("version"),
-                    CondaLockErrorKind::InvalidCondaVersion(error),
-                )
-            })?;
+            let version = VersionWithSource::from_str(&package.version, ParseStrictness::Strict)
+                .map_err(|error| {
+                    CondaLockError::new(
+                        path.field("version"),
+                        CondaLockErrorKind::InvalidCondaVersion(error),
+                    )
+                })?;
             let mut record = PackageRecord::new(name, version, build);
             // Matches the historical importer: a build string without a trailing
             // number carries no build number, and CEP-37 never stores one.

@@ -104,10 +104,9 @@ impl Artifact<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
 
     use rattler_conda_types::{
-        PackageName, PackageRecord, RepoDataRecord, Version,
+        PackageName, PackageRecord, ParseStrictness, RepoDataRecord, Version,
         package::{BuildString, DistArchiveIdentifier},
     };
     use rattler_digest::{Md5, compute_bytes_digest, parse_digest_from_hex};
@@ -124,7 +123,7 @@ mod tests {
     ) -> RepoDataRecord {
         let mut package_record = PackageRecord::new(
             PackageName::try_from(name).unwrap(),
-            Version::from_str(version).unwrap(),
+            Version::from_str(version, ParseStrictness::Strict).unwrap(),
             // Digests must cover legacy builds that predate CEP26 validation.
             BuildString::new_unchecked(build),
         );

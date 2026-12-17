@@ -113,7 +113,8 @@ impl LockFile {
             validate_name(&package.name, package.manager, &path.field("name"))?;
             let valid_version = match package.manager {
                 Manager::Conda => {
-                    package.version.len() <= 64 && Version::from_str(&package.version).is_ok()
+                    package.version.len() <= 64
+                        && Version::from_str(&package.version, ParseStrictness::Strict).is_ok()
                 }
                 Manager::Pip => pep440_rs::Version::from_str(&package.version).is_ok(),
             };

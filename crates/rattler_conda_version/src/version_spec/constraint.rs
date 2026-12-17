@@ -52,7 +52,6 @@ mod test {
     use crate::{ParseStrictness, ParseStrictness::*, Version};
     use assert_matches::assert_matches;
     use rstest::rstest;
-    use std::str::FromStr;
 
     #[rstest]
     fn test_empty(#[values(Lenient, Strict)] strictness: ParseStrictness) {
@@ -111,63 +110,63 @@ mod test {
             Constraint::from_str(">1.2.3", strictness),
             Ok(Constraint::Comparison(
                 RangeOperator::Greater,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("<1.2.3", strictness),
             Ok(Constraint::Comparison(
                 RangeOperator::Less,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("=1.2.3", strictness),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::StartsWith,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("==1.2.3", strictness),
             Ok(Constraint::Exact(
                 EqualityOperator::Equals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("!=1.2.3", strictness),
             Ok(Constraint::Exact(
                 EqualityOperator::NotEquals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("~=1.2.3", strictness),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::Compatible,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str(">=1.2.3", strictness),
             Ok(Constraint::Comparison(
                 RangeOperator::GreaterEquals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("<=1.2.3", strictness),
             Ok(Constraint::Comparison(
                 RangeOperator::LessEquals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str(">=1!1.2", strictness),
             Ok(Constraint::Comparison(
                 RangeOperator::GreaterEquals,
-                Version::from_str("1!1.2").unwrap(),
+                Version::from_str("1!1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
     }
@@ -178,49 +177,49 @@ mod test {
             Constraint::from_str("=1.2.*", Lenient),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::StartsWith,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("!=1.2.*", Lenient),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::NotStartsWith,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str(">=1.2.*", Lenient),
             Ok(Constraint::Comparison(
                 RangeOperator::GreaterEquals,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("==1.2.*", Lenient),
             Ok(Constraint::Exact(
                 EqualityOperator::Equals,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str(">1.2.*", Lenient),
             Ok(Constraint::Comparison(
                 RangeOperator::GreaterEquals,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("<=1.2.*", Lenient),
             Ok(Constraint::Comparison(
                 RangeOperator::LessEquals,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             Constraint::from_str("<1.2.*", Lenient),
             Ok(Constraint::Comparison(
                 RangeOperator::Less,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
     }
@@ -235,7 +234,7 @@ mod test {
             Constraint::from_str("!=1.2.*", Lenient),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::NotStartsWith,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_matches!(
@@ -266,7 +265,7 @@ mod test {
             Constraint::from_str("1.2.*", strictness),
             Ok(Constraint::StrictComparison(
                 StrictRangeOperator::StartsWith,
-                Version::from_str("1.2").unwrap(),
+                Version::from_str("1.2", ParseStrictness::Strict).unwrap(),
             ))
         );
     }
@@ -277,7 +276,7 @@ mod test {
             Constraint::from_str("==1.2.3", strictness),
             Ok(Constraint::Exact(
                 EqualityOperator::Equals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
     }

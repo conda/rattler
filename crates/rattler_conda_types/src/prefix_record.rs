@@ -455,7 +455,7 @@ impl AsRef<PackageRecord> for PrefixRecord {
 mod test {
     use rstest::rstest;
 
-    use crate::get_test_data_dir;
+    use crate::{ParseStrictness, get_test_data_dir};
 
     #[rstest]
     #[case::libsqlite_3_40_0_hcfcfb64_0("libsqlite-3.40.0-hcfcfb64_0.json")]
@@ -475,8 +475,6 @@ mod test {
     /// the last two `-` characters.
     #[test]
     fn test_file_name_round_trips() {
-        use std::str::FromStr;
-
         use itertools::Itertools;
 
         use crate::{
@@ -488,7 +486,7 @@ mod test {
             RepoDataRecord {
                 package_record: PackageRecord::new(
                     PackageName::new_unchecked("foo-bar"),
-                    Version::from_str("1.0").unwrap(),
+                    Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                     "0".parse::<BuildString>().unwrap(),
                 ),
                 identifier: "foo-bar-1.0-py37_0.conda"

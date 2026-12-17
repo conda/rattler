@@ -8,12 +8,13 @@
 //! violation makes the whole report malformed; a client then discards every
 //! result of the detector.
 
-use std::{path::PathBuf, str::FromStr};
+use std::path::PathBuf;
 
 use indexmap::IndexMap;
 use rattler_conda_types::{
-    GenericVirtualPackage, InvalidPackageNameError, PackageName, ParseVersionError, Version,
-    package::BuildString, virtual_package_detector::DetectorRegistration,
+    GenericVirtualPackage, InvalidPackageNameError, PackageName, ParseStrictness,
+    ParseVersionError, Version, package::BuildString,
+    virtual_package_detector::DetectorRegistration,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -279,9 +280,11 @@ fn parse_result(
     };
     let version = match fields.get("version") {
         Some(serde_json::Value::String(version)) => {
-            Version::from_str(version).map_err(|source| ReportError::InvalidVersion {
-                name: name.to_string(),
-                source,
+            Version::from_str(version, ParseStrictness::Strict).map_err(|source| {
+                ReportError::InvalidVersion {
+                    name: name.to_string(),
+                    source,
+                }
             })?
         }
         _ => {
@@ -459,7 +462,10 @@ mod tests {
             [&PackageName::try_from("__conda_forge_openmpi").unwrap()]
             .clone()
             .unwrap();
-        assert_eq!(openmpi.version, Version::from_str("5.0.10").unwrap());
+        assert_eq!(
+            openmpi.version,
+            Version::from_str("5.0.10", ParseStrictness::Strict).unwrap()
+        );
         assert_eq!(openmpi.build_string, "0");
         assert!(
             report.virtual_packages[&PackageName::try_from("__conda_forge_mpich").unwrap()]

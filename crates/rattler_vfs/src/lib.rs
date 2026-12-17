@@ -1606,7 +1606,10 @@ pub fn force_unmount(mount_point: &Path, transport: Transport) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rattler_conda_types::package::{PathType, PathsEntry, PathsJson};
+    use rattler_conda_types::{
+        ParseStrictness,
+        package::{PathType, PathsEntry, PathsJson},
+    };
     use std::path::PathBuf;
 
     /// A tree built from a package's index matches one built from its
@@ -1867,9 +1870,8 @@ mod tests {
 
     fn make_python_info() -> PythonInfo {
         use rattler_conda_types::Version;
-        use std::str::FromStr;
         PythonInfo::from_version(
-            &Version::from_str("3.11.0").unwrap(),
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
             None,
             rattler_conda_types::Subdir::Linux64,
         )
@@ -2223,10 +2225,9 @@ packages:
 
     fn record_with_depends(name: &str, depends: &[&str]) -> PackageRecord {
         use rattler_conda_types::{PackageName, VersionWithSource};
-        use std::str::FromStr;
         let mut record = PackageRecord::new(
             PackageName::new_unchecked(name),
-            VersionWithSource::from_str("1.0").unwrap(),
+            VersionWithSource::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse().unwrap(),
         );
         record.depends = depends.iter().map(|d| (*d).to_string()).collect();
@@ -2280,11 +2281,13 @@ packages:
     #[test]
     fn test_windows_entry_points_script_exe_under_scripts_dir() {
         use rattler_conda_types::Version;
-        use std::str::FromStr;
         // A Windows target gives bin_dir == Scripts.
-        let python_info =
-            PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, Subdir::Win64)
-                .unwrap();
+        let python_info = PythonInfo::from_version(
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+            None,
+            Subdir::Win64,
+        )
+        .unwrap();
         assert_eq!(python_info.bin_dir, PathBuf::from("Scripts"));
 
         // Each entry point becomes a `<cmd>-script.py` (no shebang) plus a

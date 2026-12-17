@@ -21,7 +21,7 @@ pub(super) fn solve_conditional_dependencies<T: SolverImpl + Default>() {
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -82,7 +82,7 @@ pub(super) fn solve_complex_conditional_dependencies<T: SolverImpl + Default>() 
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -156,7 +156,7 @@ pub(super) fn solve_conditional_root_requirement_satisfied<T: SolverImpl + Defau
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -177,7 +177,7 @@ pub(super) fn solve_conditional_root_requirement_not_satisfied<T: SolverImpl + D
     // Only __unix is present, but spec requires __win
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -197,12 +197,12 @@ pub(super) fn solve_conditional_root_requirement_with_logic<T: SolverImpl + Defa
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
     let linux_virtual = GenericVirtualPackage {
         name: "__linux".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -244,19 +244,19 @@ pub(super) fn rattler_issue_1917_platform_conditionals<T: SolverImpl + Default>(
 
     let osx_virtual = GenericVirtualPackage {
         name: "__osx".parse().unwrap(),
-        version: Version::from_str("15.6.1").unwrap(),
+        version: Version::from_str("15.6.1", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     let linux_virtual = GenericVirtualPackage {
         name: "__linux".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     let win_virtual = GenericVirtualPackage {
         name: "__win".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 
@@ -336,7 +336,7 @@ pub(super) fn rattler_issue_1917_version_conditionals<T: SolverImpl + Default>()
 
     let osx_virtual = GenericVirtualPackage {
         name: "__osx".parse().unwrap(),
-        version: Version::from_str("15.6.1").unwrap(),
+        version: Version::from_str("15.6.1", ParseStrictness::Strict).unwrap(),
         build_string: "0".parse::<BuildString>().unwrap(),
     };
 

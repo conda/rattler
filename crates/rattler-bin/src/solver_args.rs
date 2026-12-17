@@ -1,12 +1,12 @@
 //! Command line options shared by every command that resolves an environment.
 
-use std::{collections::HashSet, str::FromStr, time::Duration};
+use std::{collections::HashSet, time::Duration};
 
 use clap::ValueEnum;
 use miette::IntoDiagnostic;
 use rattler_conda_types::{
     Channel, ChannelConfig, GenericVirtualPackage, MatchSpec, Matches, ParseMatchSpecOptions,
-    RepoDataRecord, SolverResult, Subdir, Version, package::BuildString,
+    ParseStrictness, RepoDataRecord, SolverResult, Subdir, Version, package::BuildString,
 };
 use rattler_config::{ConfigBase, NoExtension};
 use rattler_repodata_gateway::{RepoData, Source};
@@ -283,7 +283,9 @@ impl SolverArgs {
                     name: elems[0].try_into().into_diagnostic()?,
                     version: elems
                         .get(1)
-                        .map_or(Version::from_str("0"), |s| Version::from_str(s))
+                        .map_or(Version::from_str("0", ParseStrictness::Strict), |s| {
+                            Version::from_str(s, ParseStrictness::Strict)
+                        })
                         .into_diagnostic()?,
                     build_string: elems
                         .get(2)

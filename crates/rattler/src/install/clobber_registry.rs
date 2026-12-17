@@ -307,13 +307,14 @@ mod tests {
     use std::{
         ffi::OsStr,
         path::{Path, PathBuf},
-        str::FromStr,
     };
 
     use fs_err as fs;
     use insta::assert_yaml_snapshot;
     use itertools::Itertools;
-    use rattler_conda_types::{PrefixRecord, RepoDataRecord, Subdir, Version, prefix::Prefix};
+    use rattler_conda_types::{
+        ParseStrictness, PrefixRecord, RepoDataRecord, Subdir, Version, prefix::Prefix,
+    };
     use rattler_networking::LazyClient;
     use transaction::TransactionOperation;
 
@@ -1089,7 +1090,7 @@ mod tests {
         let operations = test_python_noarch_operations();
 
         let python_info = PythonInfo::from_version(
-            &Version::from_str("3.11.0").unwrap(),
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
             None,
             Subdir::current().expect("host platform"),
         )

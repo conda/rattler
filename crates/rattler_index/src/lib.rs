@@ -2336,7 +2336,7 @@ mod tests {
     use std::str::FromStr;
 
     use indexmap::IndexMap;
-    use rattler_conda_types::{Flag, package::ArchiveIdentifier};
+    use rattler_conda_types::{Flag, ParseStrictness, package::ArchiveIdentifier};
 
     use super::*;
 
@@ -2345,7 +2345,7 @@ mod tests {
         let identifier = ArchiveIdentifier::from_str("demo-1.0-py_0").unwrap();
         let package_record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "py_0".parse::<BuildString>().unwrap(),
         );
         let wheel_url = UrlOrPath::Path("demo-1.0-py_0.whl".to_string());
@@ -2565,7 +2565,7 @@ mod tests {
             identifier.clone(),
             PackageRecord::new(
                 PackageName::new_unchecked("v3-demo"),
-                Version::from_str("1.0").unwrap(),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             ),
         );
@@ -2654,7 +2654,7 @@ mod tests {
         let indexed = IndexedPackageRecord {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
-                Version::from_str("1.0").unwrap(),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: RepodataRevision::from(4),
@@ -2680,7 +2680,7 @@ mod tests {
         let indexed = IndexedPackageRecord {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
-                Version::from_str("1.0").unwrap(),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: RepodataRevision::V3,
@@ -2713,7 +2713,7 @@ mod tests {
         };
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         record.depends = vec!["python[extras=[\"test\"]]".to_string()];
@@ -2767,7 +2767,7 @@ mod tests {
         let identifier = ArchiveIdentifier::from_str("demo-1.0-0").unwrap();
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         let patch = serde_json::from_value(serde_json::json!({
@@ -2802,7 +2802,7 @@ mod tests {
         let filename = DistArchiveIdentifier::try_from_filename("demo-1.0-0.tar.bz2").unwrap();
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         record.depends = vec!["python >=3.10".to_string()];
@@ -2838,7 +2838,7 @@ mod tests {
         let filename = DistArchiveIdentifier::try_from_filename("demo-1.0-0.conda").unwrap();
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("demo"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse::<BuildString>().unwrap(),
         );
         record.flags = vec![Flag::new_unchecked("cuda")];
@@ -2873,7 +2873,7 @@ mod tests {
         let indexed_record = |revision| IndexedPackageRecord {
             record: PackageRecord::new(
                 PackageName::new_unchecked("demo"),
-                Version::from_str("1.0").unwrap(),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                 "0".parse::<BuildString>().unwrap(),
             ),
             repodata_revision: revision,

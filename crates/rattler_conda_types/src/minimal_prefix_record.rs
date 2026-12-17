@@ -11,11 +11,11 @@
 //! [`MinimalPrefixRecord::from_path`] for more information.
 
 use std::io::Read;
-use std::str::FromStr;
 use std::{io, path::Path};
 
 use crate::{
-    NoArchType, PackageName, PackageRecord, PrefixRecord, VersionWithSource, package::BuildString,
+    NoArchType, PackageName, PackageRecord, ParseStrictness, PrefixRecord, VersionWithSource,
+    package::BuildString,
 };
 use hex;
 use itertools::Itertools;
@@ -137,7 +137,7 @@ impl MinimalPrefixRecord {
 
         let parsed = parsed?;
 
-        let version = VersionWithSource::from_str(version)
+        let version = VersionWithSource::from_str(version, ParseStrictness::Strict)
             .map_err(|e| io::Error::other(format!("Failed to parse version: {e}")))?;
 
         let (final_sha256, final_md5, final_size) = if parsed.sha256.is_some() {

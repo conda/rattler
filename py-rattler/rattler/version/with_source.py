@@ -25,7 +25,28 @@ class VersionWithSource(Version):
 
     _source: str
 
-    def __init__(self, version: str | Version):
+    def __init__(self, version: str | Version, strict: bool = False):
+        """
+        Parses a version string and keeps its text.
+
+        Parameters
+        ----------
+        version : str | Version
+            The version string to parse, or a `Version` whose `str()` becomes
+            the source.
+        strict : bool, optional
+            If False (the default), read `-` as `_`, as conda does, unless the
+            version also contains `_`. The stored source uses `_` as well. If
+            True, reject `-` in the version.
+
+        Examples
+        --------
+        ```python
+        >>> str(VersionWithSource("1.00-rc1"))
+        '1.00_rc1'
+        >>>
+        ```
+        """
         if not isinstance(version, (str, Version)):
             raise TypeError(
                 "VersionWithSource constructor received unsupported type "
@@ -33,8 +54,9 @@ class VersionWithSource(Version):
             )
 
         if isinstance(version, str):
-            self._source = version
-            self._version = PyVersion(version)
+            self._version = PyVersion(version, strict)
+            # A successful parse reads every `-` as `_`, so the source does the same.
+            self._source = version.replace("-", "_")
 
         if isinstance(version, Version):
             self._source = str(version)

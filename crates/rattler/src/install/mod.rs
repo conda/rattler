@@ -1341,7 +1341,7 @@ fn paths_have_same_filesystem_sync(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod test {
-    use std::{collections::HashSet, env::temp_dir, path::Path, process::Command, str::FromStr};
+    use std::{collections::HashSet, env::temp_dir, path::Path, process::Command};
 
     use crate::{
         get_test_data_dir,
@@ -1350,7 +1350,7 @@ mod test {
     };
     use futures::{StreamExt, stream};
     use rattler_conda_types::{
-        ExplicitEnvironmentSpec, Subdir, Version, package::CondaArchiveIdentifier,
+        ExplicitEnvironmentSpec, ParseStrictness, Subdir, Version, package::CondaArchiveIdentifier,
     };
     use rattler_lock::LockFile;
     use rattler_networking::LazyClient;
@@ -1421,9 +1421,12 @@ mod test {
         let client = LazyClient::default();
 
         // Specify python version
-        let python_version =
-            PythonInfo::from_version(&Version::from_str("3.11.0").unwrap(), None, platform)
-                .unwrap();
+        let python_version = PythonInfo::from_version(
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
+            None,
+            platform,
+        )
+        .unwrap();
 
         // Download and install each layer into an environment.
         let install_driver = InstallDriver::default();
