@@ -117,31 +117,39 @@ impl PackageRelativePath {
         if path.starts_with('/') || path.contains('\0') {
             return Err(InvalidPackageRelativePath(path.into()));
         }
-        // `normalize` silently discards excess parents, so check the depth first.
-        let mut depth = 0usize;
-        let mut needs_normalization = false;
+        // Most manifest paths are already normalized. Keep the deserializer's
+        // allocation and only build a new path for redundant components.
+        for part in path.as_bytes().split(|&byte| byte == b'/') {
+            if let b"" | b"." | b".." = part {
+                return Self::normalize(path, mode);
+            }
+        }
+        Ok(Self(path.into()))
+    }
+
+    fn normalize(path: String, mode: ParseMode) -> Result<Self, InvalidPackageRelativePath> {
+        let mut normalized = String::with_capacity(path.len());
         for part in path.split('/') {
             match part {
-                ".." if mode == ParseMode::Strict || depth == 0 => {
+                "" | "." => {}
+                ".." if mode == ParseMode::Strict || normalized.is_empty() => {
                     return Err(InvalidPackageRelativePath(path.into()));
                 }
                 ".." => {
-                    depth -= 1;
-                    needs_normalization = true;
+                    normalized.truncate(normalized.rfind('/').unwrap_or(0));
                 }
-                "" | "." => needs_normalization = true,
-                _ => depth += 1,
+                _ => {
+                    if !normalized.is_empty() {
+                        normalized.push('/');
+                    }
+                    normalized.push_str(part);
+                }
             }
         }
-        if depth == 0 {
+        if normalized.is_empty() {
             return Err(InvalidPackageRelativePath(path.into()));
         }
-        let path = Utf8UnixPathBuf::from(path);
-        Ok(Self(if needs_normalization {
-            path.normalize()
-        } else {
-            path
-        }))
+        Ok(Self(normalized.into()))
     }
 }
 
