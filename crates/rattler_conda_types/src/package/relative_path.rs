@@ -1,6 +1,5 @@
 use std::{
     fmt, io,
-    ops::Deref,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -8,7 +7,7 @@ use std::{
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_with::{DeserializeAs, SerializeDisplay};
 use thiserror::Error;
-use typed_path::{Utf8Component, Utf8UnixPath, Utf8UnixPathBuf, Utf8WindowsComponent};
+use typed_path::{Utf8Component, Utf8UnixPathBuf, Utf8WindowsComponent};
 
 use crate::Subdir;
 
@@ -16,7 +15,7 @@ use crate::Subdir;
 /// rejects `..` components. Manifest strings preserve literal backslashes.
 /// CEP 34 uses `/` on every platform. Parsing a manifest does not require
 /// its filenames to be representable on the machine inspecting it.
-/// Dereferences to [`Utf8UnixPath`] for path operations. Use
+/// Use [`Self::as_str`] for the manifest representation and
 /// [`Self::as_native_path`] for local filesystem access.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, SerializeDisplay)]
 #[serde(try_from = "String")]
@@ -33,21 +32,12 @@ impl From<InvalidPackageRelativePath> for io::Error {
     }
 }
 
-impl Deref for PackageRelativePath {
-    type Target = Utf8UnixPath;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl AsRef<Utf8UnixPath> for PackageRelativePath {
-    fn as_ref(&self) -> &Utf8UnixPath {
-        self
-    }
-}
-
 impl PackageRelativePath {
+    /// Borrow the normalized, slash-separated path as stored in `paths.json`.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
     /// Build a package path from a native relative path for `platform`.
     /// Separators follow the host's syntax. The normalized path must pass
     /// the same host and target checks as [`Self::validated_for_platform`].
