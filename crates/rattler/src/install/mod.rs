@@ -23,6 +23,7 @@ pub mod link;
 pub mod link_script;
 mod prefix_replacement;
 mod python;
+mod stale_bytecode;
 mod transaction;
 pub mod unlink;
 
@@ -376,7 +377,8 @@ pub async fn link_package(
         options.python_info.as_ref(),
         platform,
     )
-    .map_err(InstallError::FailedToReadPathsJson)?;
+    .map_err(InstallError::FailedToReadPathsJson)?
+    .paths;
 
     // register all paths in the install driver path registry
     let clobber_paths = Arc::new(
@@ -736,7 +738,10 @@ pub fn link_package_sync(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(
+    let ComputedPaths {
+        paths: final_paths,
+        stale_bytecode,
+    } = compute_paths(
         &index_json,
         &paths_json,
         options.python_info.as_ref(),
@@ -855,6 +860,23 @@ pub fn link_package_sync(
                 Ok(_) => (),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(InstallError::FailedToCreateDirectory(full_path, e)),
+            }
+        }
+    }
+
+    // A reflinked directory brings along the stale bytecode in it, which is
+    // not linked.
+    for path in &stale_bytecode {
+        if created_directories.iter().any(|dir| path.starts_with(dir)) {
+            let full_path = target_dir.path().join(path);
+            match fs::remove_file(&full_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                // Python still only recompiles it.
+                Err(e) => tracing::warn!(
+                    "failed to remove stale bytecode '{}': {e}",
+                    full_path.display()
+                ),
             }
         }
     }
@@ -1046,15 +1068,30 @@ pub fn link_package_sync(
     Ok((paths, link_type))
 }
 
+/// The paths of a package to link, with their path in the target prefix, and
+/// the paths of the stale bytecode that is not linked, see
+/// [`stale_bytecode`].
+struct ComputedPaths {
+    paths: Vec<(PathsEntry, PathBuf)>,
+    stale_bytecode: Vec<PathBuf>,
+}
+
 fn compute_paths(
     index_json: &IndexJson,
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
     platform: Subdir,
-) -> io::Result<Vec<(PathsEntry, PathBuf)>> {
+) -> io::Result<ComputedPaths> {
+    let stale = stale_bytecode::stale_bytecode(&paths_json.paths);
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
+    let mut stale_bytecode = Vec::with_capacity(stale.len());
     for entry in &paths_json.paths {
         let relative_path = entry.relative_path.validated_for_platform(platform)?;
+        if stale.contains(entry.relative_path.as_str()) {
+            // Noarch python packages do not ship bytecode.
+            stale_bytecode.push(relative_path.to_path_buf());
+            continue;
+        }
         let path = if index_json.noarch.is_python() {
             python_info
                 .unwrap()
@@ -1066,7 +1103,10 @@ fn compute_paths(
 
         final_paths.push((entry.clone(), path));
     }
-    Ok(final_paths)
+    Ok(ComputedPaths {
+        paths: final_paths,
+        stale_bytecode,
+    })
 }
 
 /// A helper function that reads the `paths.json` file from a package unless it
@@ -1840,5 +1880,115 @@ mod test {
             .find(|p| p.path_type == rattler_conda_types::prefix_record::PathType::HardLink)
             .expect("expected patched entry in sync link");
         assert!(patched_sync.sha256_in_prefix.is_some());
+    }
+
+    /// The bytecode a package ships for a source that is prefix replaced is
+    /// stale once the source is: it is neither linked nor recorded, while the
+    /// bytecode of other sources is.
+    #[tokio::test]
+    async fn test_bytecode_of_prefix_replaced_source_is_not_linked() {
+        use rattler_conda_types::package::{
+            FileMode, IndexJson, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+        };
+
+        let temp_dir = tempdir().unwrap();
+        let package_dir = temp_dir.path().join("pkg");
+        fs_err::create_dir_all(package_dir.join("lib/__pycache__")).unwrap();
+        fs_err::write(
+            package_dir.join("lib/config.py"),
+            "prefix = '/placeholder/path'\n",
+        )
+        .unwrap();
+        fs_err::write(package_dir.join("lib/plain.py"), "x = 1\n").unwrap();
+        for module in ["config", "plain"] {
+            fs_err::write(
+                package_dir.join(format!("lib/__pycache__/{module}.cpython-312.pyc")),
+                "bytecode",
+            )
+            .unwrap();
+        }
+
+        let index_json: IndexJson = serde_json::from_str(
+            r#"{"name": "test-pkg", "version": "1.0.0", "build": "0", "build_number": 0}"#,
+        )
+        .unwrap();
+        let entry = |path: &str, placeholder: bool| PathsEntry {
+            relative_path: path.parse().expect("valid package path"),
+            no_link: false,
+            path_type: PathType::HardLink,
+            prefix_placeholder: placeholder.then(|| PrefixPlaceholder {
+                file_mode: FileMode::Text,
+                placeholder: "/placeholder/path".to_string(),
+                experimental_offsets: None,
+            }),
+            sha256: None,
+            size_in_bytes: None,
+        };
+        let paths_json = PathsJson {
+            paths: vec![
+                entry("lib/config.py", true),
+                entry("lib/__pycache__/config.cpython-312.pyc", false),
+                entry("lib/plain.py", false),
+                entry("lib/__pycache__/plain.cpython-312.pyc", false),
+            ],
+            paths_version: 1,
+        };
+        let install_options = InstallOptions {
+            index_json: Some(index_json),
+            paths_json: Some(paths_json),
+            ..InstallOptions::default()
+        };
+        let install_driver = InstallDriver::default();
+
+        let check =
+            |prefix: &Path, recorded: Vec<rattler_conda_types::prefix_record::PathsEntry>| {
+                let mut recorded: Vec<_> = recorded
+                    .into_iter()
+                    .map(|entry| entry.relative_path.to_string_lossy().replace('\\', "/"))
+                    .collect();
+                recorded.sort();
+                assert_eq!(
+                    recorded,
+                    [
+                        "lib/__pycache__/plain.cpython-312.pyc",
+                        "lib/config.py",
+                        "lib/plain.py",
+                    ]
+                );
+                assert!(
+                    !prefix
+                        .join("lib/__pycache__/config.cpython-312.pyc")
+                        .exists()
+                );
+                assert!(
+                    prefix
+                        .join("lib/__pycache__/plain.cpython-312.pyc")
+                        .exists()
+                );
+            };
+
+        let target_dir_async = tempdir().unwrap();
+        let prefix_async = Prefix::create(target_dir_async.path()).unwrap();
+        let paths_async = link_package(
+            &package_dir,
+            &prefix_async,
+            &install_driver,
+            install_options.clone(),
+        )
+        .await
+        .unwrap();
+        check(target_dir_async.path(), paths_async);
+
+        let target_dir_sync = tempdir().unwrap();
+        let prefix_sync = Prefix::create(target_dir_sync.path()).unwrap();
+        let (paths_sync, _link_type) = crate::install::link_package_sync(
+            &package_dir,
+            &prefix_sync,
+            // A fresh registry: the async install registered the same paths.
+            InstallDriver::default().clobber_registry.clone(),
+            install_options,
+        )
+        .unwrap();
+        check(target_dir_sync.path(), paths_sync);
     }
 }
