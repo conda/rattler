@@ -19,12 +19,17 @@ pub(crate) const PAX_MTIME_KEY: &[u8] = b"mtime";
 /// against the mtime of its source truncated to whole seconds, so a rounded
 /// mtime makes the bytecode of about half the files stale. The PAX record is
 /// therefore preferred.
+///
+/// A time the platform cannot represent falls back to the next candidate, so
+/// a crafted archive cannot make the extraction panic.
 pub(crate) fn entry_mtime(pax_mtime: Option<&[u8]>, header_mtime: Option<u64>) -> SystemTime {
-    let mtime = pax_mtime
-        .and_then(parse_pax_time)
-        .or_else(|| header_mtime.map(Duration::from_secs))
-        .unwrap_or_default();
-    UNIX_EPOCH + mtime.max(SAFE_MTIME_FLOOR)
+    let pax_mtime = pax_mtime.and_then(parse_pax_time);
+    let header_mtime = header_mtime.map(Duration::from_secs);
+    pax_mtime
+        .into_iter()
+        .chain(header_mtime)
+        .find_map(|mtime| UNIX_EPOCH.checked_add(mtime.max(SAFE_MTIME_FLOOR)))
+        .unwrap_or(UNIX_EPOCH + SAFE_MTIME_FLOOR)
 }
 
 /// Parses a PAX time value, decimal seconds since the epoch with an optional
@@ -83,6 +88,24 @@ mod tests {
         assert_eq!(
             parse_pax_time(b"12.1234567899"),
             Some(Duration::new(12, 123_456_789))
+        );
+    }
+
+    #[test]
+    fn unrepresentable_mtimes_do_not_panic() {
+        let header = UNIX_EPOCH + Duration::from_secs(1_793_014_616);
+        let max = u64::MAX.to_string();
+        assert_eq!(
+            entry_mtime(Some(max.as_bytes()), Some(1_793_014_616)),
+            header
+        );
+        assert_eq!(
+            entry_mtime(Some(max.as_bytes()), Some(u64::MAX)),
+            UNIX_EPOCH + SAFE_MTIME_FLOOR
+        );
+        assert_eq!(
+            entry_mtime(None, Some(u64::MAX)),
+            UNIX_EPOCH + SAFE_MTIME_FLOOR
         );
     }
 
