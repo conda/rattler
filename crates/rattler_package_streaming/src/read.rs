@@ -3,19 +3,17 @@
 
 use super::{ExtractError, ExtractResult};
 use crate::conda::{CondaMemberSelector, CondaZipArchive, CondaZipSection};
+use crate::mtime::{PAX_MTIME_KEY, entry_mtime};
 use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
     io::Read,
     path::{Component, Path, PathBuf},
+    time::SystemTime,
 };
 use tempfile::SpooledTempFile;
 use zip::read::{ZipFile, read_zipfile_from_stream};
-
-/// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
-/// that do not support timestamps before 1980.
-const SAFE_MTIME_FLOOR: u64 = 315_532_800;
 
 /// Returns the `.tar.bz2` as a decompressed `tar::Archive`. The `tar::Archive` can be used to
 /// extract the files from it, or perform introspection.
@@ -153,9 +151,9 @@ fn extract_section(reader: impl Read, destination: &Path) -> Result<(), ExtractE
 /// it is seen. `unpack_in` canonicalizes both the parent and the destination
 /// for every entry, which dominates extraction time on Windows.
 ///
-/// Mtimes are set manually with clamping (to `SAFE_MTIME_FLOOR`) and error
-/// handling, so filesystems like exFAT that cannot represent timestamps
-/// before 1980-01-01 do not fail the extraction.
+/// Mtimes are set manually, see [`entry_mtime`], with error handling, so
+/// filesystems like exFAT that cannot represent timestamps before 1980-01-01
+/// do not fail the extraction.
 fn unpack_tar_archive_sync<R: Read>(
     archive: &mut tar::Archive<R>,
     destination: &Path,
@@ -171,7 +169,7 @@ fn unpack_tar_archive_sync<R: Read>(
     for entry in archive.entries().map_err(ExtractError::IoError)? {
         let mut entry = entry.map_err(ExtractError::IoError)?;
         let entry_type = entry.header().entry_type();
-        let mtime = entry.header().mtime().unwrap_or(0);
+        let mtime = sync_entry_mtime(&mut entry);
         let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
         let is_old_dir = entry_type.is_file()
@@ -225,6 +223,24 @@ fn unpack_tar_archive_sync<R: Read>(
     Ok(())
 }
 
+/// The modification time to give the extracted `entry`.
+fn sync_entry_mtime<R: Read>(entry: &mut tar::Entry<'_, R>) -> SystemTime {
+    let pax_mtime = entry
+        .pax_extensions()
+        .ok()
+        .flatten()
+        .and_then(|mut extensions| {
+            extensions
+                .find_map(|extension| {
+                    extension
+                        .ok()
+                        .filter(|extension| extension.key_bytes() == PAX_MTIME_KEY)
+                })
+                .map(|extension| extension.value_bytes().to_vec())
+        });
+    entry_mtime(pax_mtime.as_deref(), entry.header().mtime().ok())
+}
+
 /// Names the archive entry in an error from unpacking it.
 fn unpack_error(entry_path: &Path, err: std::io::Error) -> ExtractError {
     ExtractError::IoError(std::io::Error::new(
@@ -244,7 +260,7 @@ const UNPACK_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 fn unpack_file<R: Read>(
     entry: &mut tar::Entry<'_, R>,
     file_dst: &Path,
-    mtime: u64,
+    mtime: SystemTime,
 ) -> std::io::Result<()> {
     fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
         std::fs::OpenOptions::new()
@@ -281,9 +297,7 @@ fn unpack_file<R: Read>(
         }
     }
 
-    let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
-    if let Err(e) = file.set_times(std::fs::FileTimes::new().set_modified(file_time)) {
+    if let Err(e) = file.set_times(std::fs::FileTimes::new().set_modified(mtime)) {
         tracing::warn!(
             "Failed to set mtime for '{}': {}. \
              The target filesystem may not support this timestamp. \
@@ -398,15 +412,12 @@ fn unpacked_destination_path(destination: &Path, entry_path: &Path) -> Option<Pa
 }
 
 /// Sets the modification time of `path` itself, without following a symlink,
-/// clamping to a safe minimum and logging a warning on failure instead of
-/// propagating the error. Never following keeps a symlink entry from
+/// logging a warning on failure instead of propagating the error. Never following keeps a symlink entry from
 /// redirecting the write to a location outside the destination.
-fn set_mtime_safe(path: &Path, mtime: u64) {
-    let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
+fn set_mtime_safe(path: &Path, mtime: SystemTime) {
     let times = std::fs::FileTimes::new()
-        .set_accessed(file_time)
-        .set_modified(file_time);
+        .set_accessed(mtime)
+        .set_modified(mtime);
 
     if let Err(e) = std::fs::set_times_nofollow(path, times) {
         tracing::warn!(

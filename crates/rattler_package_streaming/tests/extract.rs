@@ -386,6 +386,69 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
     assert_eq!(inside_mtime, 315_532_800);
 }
 
+/// The exact mtime of an entry is in its PAX `mtime` record. Python's
+/// `tarfile`, which packed most conda packages, rounds it to the nearest
+/// second for the header. Extracting with the rounded mtime makes the
+/// bytecode a package ships stale, because Python validates it against the
+/// mtime of the source truncated to whole seconds.
+#[tokio::test]
+async fn pax_mtime_is_preserved_by_all_extractors() {
+    const PAX_MTIME: &str = "1793014615.9328287";
+    let expected = std::time::UNIX_EPOCH + Duration::new(1_793_014_615, 932_828_700);
+
+    let content = b"x = 1\n";
+    let mut builder = tar::Builder::new(Vec::new());
+    builder
+        .append_pax_extensions([("mtime", PAX_MTIME.as_bytes())])
+        .unwrap();
+    let mut header = tar::Header::new_ustar();
+    header.set_size(content.len() as u64);
+    header.set_mode(0o644);
+    header.set_mtime(1_793_014_616);
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, "lib/module.py", &content[..])
+        .unwrap();
+    let pkg_tar = builder.into_inner().unwrap();
+    let conda = build_conda("pax-mtime", &pkg_tar);
+    let mut tar_bz2 = Vec::new();
+    let mut encoder = bzip2::write::BzEncoder::new(&mut tar_bz2, bzip2::Compression::fast());
+    encoder.write_all(&pkg_tar).unwrap();
+    encoder.finish().unwrap();
+
+    let mtime = |dest: &Path| {
+        std::fs::metadata(dest.join("lib/module.py"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+
+    let dest = fresh_dir("pax_mtime_sync_streaming");
+    extract_conda_via_streaming(Cursor::new(conda.clone()), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync streaming");
+
+    let dest = fresh_dir("pax_mtime_sync_buffering");
+    extract_conda_via_buffering(Cursor::new(conda.clone()), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync buffering");
+
+    let dest = fresh_dir("pax_mtime_sync_tar_bz2");
+    extract_tar_bz2(Cursor::new(tar_bz2), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync tar.bz2");
+
+    let dest = fresh_dir("pax_mtime_async_read");
+    rattler_package_streaming::tokio::async_read::extract_conda(Cursor::new(conda.clone()), &dest)
+        .await
+        .unwrap();
+    assert_eq!(mtime(&dest), expected, "async read");
+
+    let dest = fresh_dir("pax_mtime_async_seek");
+    rattler_package_streaming::tokio::async_seek::extract_conda(Cursor::new(conda), &dest)
+        .await
+        .unwrap();
+    assert_eq!(mtime(&dest), expected, "async seek");
+}
+
 /// Test that extracting a tar archive containing entries with mtime=1
 /// (Unix epoch + 1 second, a common sentinel value) completes without error.
 /// This verifies the fix for exFAT filesystems that cannot represent
