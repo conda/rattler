@@ -7,6 +7,7 @@ description = "Read and write CEP-37 conda lockfiles with source-aware diagnosti
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

@@ -8,6 +8,7 @@ description = "Rust library to install conda environments"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

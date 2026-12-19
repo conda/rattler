@@ -5,6 +5,7 @@ version = "0.2.16"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 edition.workspace = true
 readme.workspace = true
 description = "Provides a trie-based data structure to track and resolve relative path ownership across multiple packages"

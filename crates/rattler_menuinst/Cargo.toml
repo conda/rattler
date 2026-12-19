@@ -8,6 +8,7 @@ description = "Install menu entries for a Conda package"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [dependencies]

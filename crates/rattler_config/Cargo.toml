@@ -8,6 +8,7 @@ description = "A crate to configure rattler and derived tools."
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

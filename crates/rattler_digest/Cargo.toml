@@ -7,6 +7,7 @@ description = "An simple crate used by rattler crates to compute different hashe
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [dependencies]

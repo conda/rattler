@@ -5,6 +5,7 @@ description = "A crate to manage the caching of data in rattler"
 categories = { workspace = true }
 repository = { workspace = true }
 license = { workspace = true }
+license-file = "../../LICENSE"
 edition = { workspace = true }
 readme.workspace = true
 

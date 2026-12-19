@@ -10,6 +10,7 @@ description = "A crate to Upload conda packages to various channels."
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

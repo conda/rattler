@@ -8,6 +8,7 @@ description = "Rust data types for common types used within the Conda ecosystem"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

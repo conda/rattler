@@ -2,6 +2,7 @@
 description = "A prefix guard (file lock) for rattler"
 edition.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 name = "rattler_prefix_guard"
 repository.workspace = true
 version = "0.1.3"

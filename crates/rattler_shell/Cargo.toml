@@ -8,6 +8,7 @@ description = "A crate to help with activation and deactivation of a conda envir
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [dependencies]

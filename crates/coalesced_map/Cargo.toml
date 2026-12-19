@@ -3,6 +3,7 @@ name = "coalesced_map"
 version = "0.1.5"
 edition.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 repository.workspace = true
 categories.workspace = true
 readme = "README.md"

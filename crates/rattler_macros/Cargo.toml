@@ -8,6 +8,7 @@ description = "A crate that provideds some procedural macros for the rattler pro
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 autotests = false
 

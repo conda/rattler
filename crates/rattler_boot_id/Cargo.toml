@@ -10,6 +10,7 @@ description = "Identify the current machine boot session"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [dependencies]

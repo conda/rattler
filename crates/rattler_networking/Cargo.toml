@@ -8,6 +8,7 @@ description = "Authenticated requests in the conda ecosystem"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [features]

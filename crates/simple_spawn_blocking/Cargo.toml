@@ -5,6 +5,7 @@ description = "A simple crate to make spawning blocking tasks more ergonomic"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 edition.workspace = true
 
 

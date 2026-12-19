@@ -8,6 +8,7 @@ description = "Rust data types for conda lock"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [package.metadata.docs.rs]

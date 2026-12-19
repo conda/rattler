@@ -8,6 +8,7 @@ description = "Extract and stream of Conda package archives"
 categories.workspace = true
 repository.workspace = true
 license.workspace = true
+license-file = "../../LICENSE"
 readme.workspace = true
 
 [dependencies]
