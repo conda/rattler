@@ -38,7 +38,7 @@
     "devDependencies": {
         "@jest/globals": "30.5.2",
         "@rollup/plugin-commonjs": "29.0.3",
-        "@rollup/plugin-esm-shim": "0.1.8",
+        "@rollup/plugin-esm-shim": "0.2.0",
         "@rollup/plugin-node-resolve": "16.0.3",
         "@rollup/plugin-typescript": "12.3.1",
         "@rollup/plugin-wasm": "6.2.2",
