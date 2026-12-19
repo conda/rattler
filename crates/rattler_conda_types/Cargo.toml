@@ -88,6 +88,10 @@ dunce = { workspace = true }
 rmp-serde = { workspace = true }
 tools = { path = "../tools" }
 
+[[test]]
+name = "matchspec_proptest"
+required-features = ["proptest"]
+
 [[bench]]
 name = "parse"
 harness = false
