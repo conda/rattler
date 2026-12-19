@@ -4,8 +4,9 @@
 //! target prefix into a source makes its bytecode stale by construction: the
 //! bytecode records the size of the placeholder version of the source and
 //! embeds the placeholder in its constants. Python only ever recompiles it,
-//! rewriting the installed file on first import, so it is not installed at
-//! all. Python writes valid bytecode in its place when the source is imported.
+//! rewriting the installed file on first import, so it is not installed. It is
+//! still recorded, so the valid bytecode Python writes in its place when the
+//! source is imported is removed with the package.
 
 use std::collections::HashSet;
 
@@ -34,24 +35,28 @@ pub(crate) fn stale_bytecode(paths: &[PathsEntry]) -> HashSet<&str> {
         .collect()
 }
 
-/// The directory and module name of the source `path` is the bytecode of,
-/// if it is bytecode: `<dir>/__pycache__/<module>.<tag>[.opt-<n>].pyc`
-/// (PEP 3147), or `<dir>/<module>.pyc` (Python 2).
+/// The directory and source name, without `.py`, of the source `path` is the
+/// bytecode of, if it is bytecode: `<dir>/__pycache__/<name>.<tag>[.opt-<n>].pyc`
+/// (PEP 3147 and 488, or `.pyo` before Python 3.5), or `<dir>/<name>.pyc` or
+/// `.pyo` (Python 2).
 fn bytecode_source(path: &str) -> Option<(&str, &str)> {
     let (directory, file_name) = split(path);
-    let stem = file_name.strip_suffix(".pyc")?;
+    let stem = file_name
+        .strip_suffix(".pyc")
+        .or_else(|| file_name.strip_suffix(".pyo"))?;
     let (directory, cached) = match split(directory) {
         (parent, "__pycache__") => (parent, true),
         _ => (directory, false),
     };
-    // Module names cannot contain dots, the rest is the interpreter tag and
-    // optimization level.
-    let module = if cached {
-        stem.split_once('.')?.0
-    } else {
-        stem
+    if !cached {
+        return Some((directory, stem));
+    }
+    // The interpreter tag contains no dots, the source name may.
+    let stem = match stem.rsplit_once('.') {
+        Some((rest, level)) if level.starts_with("opt-") => rest,
+        _ => stem,
     };
-    Some((directory, module))
+    Some((directory, stem.rsplit_once('.')?.0))
 }
 
 /// Splits a `/`-separated path into its directory, empty at the root, and
@@ -109,6 +114,12 @@ mod tests {
             entry("__pycache__/top.cpython-312.pyc", false),
             entry("lib/python2.7/site.py", true),
             entry("lib/python2.7/site.pyc", false),
+            entry("lib/python2.7/site.pyo", false),
+            // A source name with a dot, and a module named like its prefix.
+            entry("lib/python3.12/foo.bar.py", true),
+            entry("lib/python3.12/__pycache__/foo.bar.cpython-312.pyc", false),
+            entry("lib/python3.12/foo.py", false),
+            entry("lib/python3.12/__pycache__/foo.cpython-312.pyc", false),
             // Not Python bytecode.
             entry("bin/tool", true),
         ];
@@ -119,8 +130,10 @@ mod tests {
             [
                 "__pycache__/top.cpython-312.pyc",
                 "lib/python2.7/site.pyc",
+                "lib/python2.7/site.pyo",
                 "lib/python3.12/__pycache__/_sysconfigdata.cpython-312.opt-1.pyc",
                 "lib/python3.12/__pycache__/_sysconfigdata.cpython-312.pyc",
+                "lib/python3.12/__pycache__/foo.bar.cpython-312.pyc",
             ]
         );
     }
