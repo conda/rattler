@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0](https://github.com/conda/rattler/compare/rattler_cache-v0.13.0...rattler_cache-v0.14.0) - 2026-12-19
+
+### Fixed
+
+- *(conda-types)* [**breaking**] harden paths in paths.json and enforce normalization ([#3400](https://github.com/conda/rattler/pull/3400))
+
 ## [0.13.0](https://github.com/conda/rattler/compare/rattler_cache-v0.12.10...rattler_cache-v0.13.0) - 2026-12-17
 
 ### Added
