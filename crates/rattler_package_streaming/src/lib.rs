@@ -14,6 +14,7 @@ use rattler_redaction::Redact;
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 pub mod archive;
 mod conda;
+mod mtime;
 pub mod read;
 pub mod seek;
 

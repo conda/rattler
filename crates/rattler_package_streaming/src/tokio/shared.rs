@@ -5,7 +5,10 @@ use std::path::Path;
 use async_compression::tokio::bufread::ZstdDecoder;
 use futures_util::stream::StreamExt;
 
-use crate::ExtractError;
+use crate::{
+    ExtractError,
+    mtime::{PAX_MTIME_KEY, entry_mtime},
+};
 
 /// Buffer size for async I/O operations (128KB).
 pub(super) const DEFAULT_BUF_SIZE: usize = 128 * 1024;
@@ -14,12 +17,8 @@ pub(super) const DEFAULT_BUF_SIZE: usize = 128 * 1024;
 #[cfg(unix)]
 const EXECUTABLE_MODE_BITS: u32 = 0o111;
 
-/// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
-/// that do not support timestamps before 1980.
-const SAFE_MTIME_FLOOR: u64 = 315_532_800;
-
 /// Unpacks a tar archive, preserving only the executable bit on Unix.
-/// Mtimes are set manually with clamping to avoid fatal failures on
+/// Mtimes are set manually, see [`entry_mtime`], to avoid fatal failures on
 /// filesystems that do not support pre-1980 timestamps (e.g. exFAT).
 pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
     mut archive: tokio_tar::Archive<R>,
@@ -48,7 +47,17 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
             continue;
         }
 
-        let mtime = file.header().mtime().unwrap_or(0);
+        let pax_mtime = match file.pax_extensions().await {
+            Ok(Some(mut extensions)) => extensions
+                .find_map(|extension| {
+                    extension
+                        .ok()
+                        .filter(|extension| extension.key_bytes() == PAX_MTIME_KEY)
+                })
+                .map(|extension| extension.value_bytes().to_vec()),
+            _ => None,
+        };
+        let mtime = entry_mtime(pax_mtime.as_deref(), file.header().mtime().ok());
         let is_symlink = file.header().entry_type().is_symlink();
 
         // Unpack the file into the destination directory
@@ -72,15 +81,10 @@ pub(super) async fn unpack_tar_archive<R: tokio::io::AsyncRead + Unpin>(
         };
 
         if let Some(ref path) = unpacked_path {
-            // Manually set mtime with clamping to a safe floor.
-            // This avoids fatal errors on filesystems like exFAT that
-            // cannot represent timestamps before 1980-01-01.
-            let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-            let file_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(clamped);
-            let times = std::fs::FileTimes::new().set_modified(file_time);
+            let times = std::fs::FileTimes::new().set_modified(mtime);
 
             let result = if is_symlink {
-                std::fs::set_times_nofollow(path, times.set_accessed(file_time))
+                std::fs::set_times_nofollow(path, times.set_accessed(mtime))
             } else {
                 std::fs::set_times(path, times)
             };
