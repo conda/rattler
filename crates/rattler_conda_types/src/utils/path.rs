@@ -56,8 +56,12 @@ pub(crate) fn is_path(path: &str) -> bool {
     }
 
     // Check if the path starts with a common path prefix
-    if path.starts_with("./")
-        || path.starts_with("..")
+    if path == "."
+        || path == ".."
+        || path.starts_with("./")
+        || path.starts_with(".\\")
+        || path.starts_with("../")
+        || path.starts_with("..\\")
         || path.starts_with("~/")
         || path.starts_with('/')
         || path.starts_with("\\\\")
@@ -126,6 +130,10 @@ mod tests {
         assert!(is_path("~/foo"));
         assert!(is_path("./foo"));
         assert!(is_path("../foo"));
+        assert!(is_path("..\\foo"));
+        assert!(is_path("."));
+        assert!(is_path(".."));
+        assert!(!is_path("..foo"));
 
         assert!(!is_path("~\\foo"));
     }
