@@ -1382,7 +1382,16 @@ pub async fn execute(args: Args) -> Result<(), AuthenticationCLIError> {
 /// CLI entrypoint for authentication with optional offline mode.
 pub async fn execute_with_offline(args: Args, offline: bool) -> Result<(), AuthenticationCLIError> {
     let storage = AuthenticationStorage::from_env_and_defaults()?;
+    execute_with_storage(args, storage, offline).await
+}
 
+/// CLI entrypoint for authentication that reads and writes credentials in
+/// `storage` instead of the default [`AuthenticationStorage`].
+pub async fn execute_with_storage(
+    args: Args,
+    storage: AuthenticationStorage,
+    offline: bool,
+) -> Result<(), AuthenticationCLIError> {
     match args.subcommand {
         Subcommand::Login(args) => login_with_offline(args, storage, offline).await,
         Subcommand::Logout(args) => logout_with_offline(args, storage, offline).await,
