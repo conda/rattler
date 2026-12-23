@@ -8,6 +8,8 @@
 //! Used by `rattler auth login --workload-identity` and, through
 //! [`crate::trusted_publishing`], for trusted publishing to prefix.dev.
 
+use std::error::Error as _;
+
 use reqwest::{StatusCode, header::CONTENT_TYPE};
 use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
@@ -185,6 +187,168 @@ pub async fn discover_token_endpoint(
         .and_then(|endpoint| Url::parse(&endpoint).ok()))
 }
 
+/// Arguments derived from GitHub Actions environment variables for configuring
+/// a Trusted Publisher (e.g. on prefix.dev).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubTrustedPublisherContext {
+    /// Repository owner (GitHub username or organization).
+    pub owner: Option<String>,
+    /// Repository name.
+    pub repository: Option<String>,
+    /// Workflow filename (e.g. `release.yml`), derived from `GITHUB_WORKFLOW_REF`
+    /// with a fallback to `GITHUB_WORKFLOW`.
+    pub workflow: Option<String>,
+    /// Deployment environment name from `GITHUB_ENVIRONMENT`, if configured.
+    pub environment: Option<String>,
+    /// Whether `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`
+    /// are both set in the environment.
+    pub has_id_token_permission: bool,
+}
+
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn parse_workflow_from_ref(workflow_ref: &str) -> Option<&str> {
+    let without_ref = workflow_ref
+        .split_once('@')
+        .map_or(workflow_ref, |(path, _)| path);
+    let workflow = if let Some((_, after_workflows)) = without_ref.split_once("/.github/workflows/")
+    {
+        after_workflows
+    } else {
+        without_ref
+            .rsplit_once('/')
+            .map_or(without_ref, |(_, file)| file)
+    };
+    (!workflow.is_empty()).then_some(workflow)
+}
+
+impl GitHubTrustedPublisherContext {
+    /// Collects GitHub Actions trusted publishing metadata from the current
+    /// environment. Returns `None` when not running inside GitHub Actions
+    /// (`GITHUB_ACTIONS != "true"`).
+    pub fn from_env() -> Option<Self> {
+        if non_empty_env("GITHUB_ACTIONS").as_deref() != Some("true") {
+            return None;
+        }
+
+        let (owner, repository) = match non_empty_env("GITHUB_REPOSITORY") {
+            Some(repo) => match repo.split_once('/') {
+                Some((owner, name)) => (
+                    (!owner.is_empty()).then(|| owner.to_string()),
+                    (!name.is_empty()).then(|| name.to_string()),
+                ),
+                None => (non_empty_env("GITHUB_REPOSITORY_OWNER"), Some(repo)),
+            },
+            None => (non_empty_env("GITHUB_REPOSITORY_OWNER"), None),
+        };
+
+        let workflow = non_empty_env("GITHUB_WORKFLOW_REF")
+            .and_then(|workflow_ref| parse_workflow_from_ref(&workflow_ref).map(str::to_string))
+            .or_else(|| non_empty_env("GITHUB_WORKFLOW"));
+
+        let environment = non_empty_env("GITHUB_ENVIRONMENT");
+        let has_id_token_permission = non_empty_env("ACTIONS_ID_TOKEN_REQUEST_URL").is_some()
+            && non_empty_env("ACTIONS_ID_TOKEN_REQUEST_TOKEN").is_some();
+
+        Some(Self {
+            owner,
+            repository,
+            workflow,
+            environment,
+            has_id_token_permission,
+        })
+    }
+
+    /// Formats a helpful tip with the derived trusted publisher arguments.
+    pub fn format_tip(&self, missing_permissions: bool) -> Option<String> {
+        let needs_permission = missing_permissions || !self.has_id_token_permission;
+        let has_details = self.owner.is_some()
+            || self.repository.is_some()
+            || self.workflow.is_some()
+            || self.environment.is_some();
+
+        if !needs_permission && !has_details {
+            return None;
+        }
+
+        let mut lines = Vec::new();
+        if needs_permission {
+            let suffix = if has_details {
+                ", and ensure Trusted Publishing is configured on the server with:"
+            } else {
+                "."
+            };
+            lines.push(format!(
+                "Tip: GitHub Actions OIDC is not enabled for this job. Add `permissions: id-token: write` to your workflow job{suffix}"
+            ));
+        } else {
+            lines.push(
+                "Tip: Ensure Trusted Publishing is configured on the server with these GitHub Actions settings:"
+                    .to_string(),
+            );
+        }
+
+        if let Some(owner) = &self.owner {
+            lines.push(format!("  Repository owner: {owner}"));
+        }
+        if let Some(repository) = &self.repository {
+            lines.push(format!("  Repository name:  {repository}"));
+        }
+        if let Some(workflow) = &self.workflow {
+            lines.push(format!("  Workflow:         {workflow}"));
+        }
+        if let Some(environment) = &self.environment {
+            lines.push(format!("  Environment:      {environment}"));
+        }
+
+        Some(lines.join("\n"))
+    }
+}
+
+fn append_github_tip(mut msg: String, missing_permissions: bool) -> String {
+    if let Some(tip) = GitHubTrustedPublisherContext::from_env()
+        .and_then(|ctx| ctx.format_tip(missing_permissions))
+    {
+        msg.push('\n');
+        msg.push_str(&tip);
+    }
+    msg
+}
+
+fn format_mint_token_error(status: &StatusCode, body: &str) -> String {
+    append_github_tip(
+        format!(
+            "Server returned error code {status} from the mint endpoint, is trusted publishing correctly configured?\nResponse: {body}"
+        ),
+        false,
+    )
+}
+
+fn format_token_exchange_error(status: &StatusCode, body: &str) -> String {
+    append_github_tip(
+        format!(
+            "Server returned error code {status} from the OIDC token exchange, is the server's OIDC trust configuration (issuer, audience) correct?\nResponse: {body}"
+        ),
+        false,
+    )
+}
+
+fn format_oidc_token_error(err: &ambient_id::Error) -> String {
+    let missing_permissions = matches!(
+        err,
+        ambient_id::Error::GitHubActions(ambient_id::GitHubError::InsufficientPermissions(_))
+    );
+    let msg = match err.source() {
+        Some(source) => {
+            format!("Failed to retrieve an OIDC ID token from the CI provider: {err}: {source}")
+        }
+        None => format!("Failed to retrieve an OIDC ID token from the CI provider: {err}"),
+    };
+    append_github_tip(msg, missing_permissions)
+}
+
 /// Errors that can occur while exchanging an OIDC ID token.
 #[derive(Debug, Error)]
 pub enum OidcExchangeError {
@@ -198,21 +362,17 @@ pub enum OidcExchangeError {
     #[error("Failed to fetch: `{0}`")]
     ReqwestMiddleware(Url, #[source] reqwest_middleware::Error),
     /// The prefix.dev mint endpoint returned an error.
-    #[error(
-        "Server returned error code {0} from the mint endpoint, is trusted publishing correctly configured?\nResponse: {1}"
-    )]
+    #[error("{}", format_mint_token_error(.0, .1))]
     MintToken(StatusCode, String),
     /// The token exchange endpoint returned an error.
-    #[error(
-        "Server returned error code {0} from the OIDC token exchange, is the server's OIDC trust configuration (issuer, audience) correct?\nResponse: {1}"
-    )]
+    #[error("{}", format_token_exchange_error(.0, .1))]
     TokenExchange(StatusCode, String),
     /// The token exchange succeeded but the response had no usable
     /// `access_token`.
     #[error("The OIDC token exchange response did not contain an `access_token`")]
     MissingAccessToken,
     /// Retrieving the OIDC ID token from the CI provider failed.
-    #[error("Failed to retrieve an OIDC ID token from the CI provider")]
+    #[error("{}", format_oidc_token_error(.0))]
     OidcToken(#[from] ambient_id::Error),
 }
 
@@ -599,6 +759,131 @@ mod tests {
             ExchangeProtocol::PrefixMint {
                 path: "/api/oidc/mint_token".to_string()
             }
+        );
+    }
+
+    #[test]
+    fn parse_workflow_filename_from_ref() {
+        assert_eq!(
+            parse_workflow_from_ref("conda/rattler/.github/workflows/ci.yml@refs/heads/main"),
+            Some("ci.yml")
+        );
+        assert_eq!(
+            parse_workflow_from_ref(
+                "my-org/reusable/.github/workflows/release.yaml@refs/tags/v1.0.0"
+            ),
+            Some("release.yaml")
+        );
+        assert_eq!(
+            parse_workflow_from_ref("conda/rattler/.github/workflows/publish.yml"),
+            Some("publish.yml")
+        );
+        assert_eq!(parse_workflow_from_ref(""), None);
+    }
+
+    #[test]
+    fn github_trusted_publisher_tip_outside_github_actions() {
+        temp_env::with_vars(
+            [
+                ("GITHUB_ACTIONS", None),
+                ("GITHUB_REPOSITORY", Some("conda/rattler")),
+                (
+                    "GITHUB_WORKFLOW_REF",
+                    Some("conda/rattler/.github/workflows/release.yml@refs/heads/main"),
+                ),
+            ],
+            || {
+                assert!(GitHubTrustedPublisherContext::from_env().is_none());
+                let err = OidcExchangeError::MintToken(
+                    StatusCode::UNAUTHORIZED,
+                    "unknown publisher".to_string(),
+                );
+                let msg = err.to_string();
+                assert!(!msg.contains("Repository owner:"));
+            },
+        );
+    }
+
+    #[test]
+    fn github_trusted_publisher_tip_on_mint_error() {
+        temp_env::with_vars(
+            [
+                ("GITHUB_ACTIONS", Some("true")),
+                ("GITHUB_REPOSITORY", Some("my-org/my-pkg")),
+                (
+                    "GITHUB_WORKFLOW_REF",
+                    Some("my-org/my-pkg/.github/workflows/publish.yml@refs/heads/main"),
+                ),
+                ("GITHUB_ENVIRONMENT", Some("production")),
+                (
+                    "ACTIONS_ID_TOKEN_REQUEST_URL",
+                    Some("https://token.actions.githubusercontent.com"),
+                ),
+                ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", Some("secret-req-token")),
+            ],
+            || {
+                let err = OidcExchangeError::MintToken(
+                    StatusCode::FORBIDDEN,
+                    "publisher not found".to_string(),
+                );
+                let msg = err.to_string();
+                assert!(msg.contains("Repository owner: my-org"), "{msg}");
+                assert!(msg.contains("Repository name:  my-pkg"), "{msg}");
+                assert!(msg.contains("Workflow:         publish.yml"), "{msg}");
+                assert!(msg.contains("Environment:      production"), "{msg}");
+                assert!(!msg.contains("id-token: write"), "{msg}");
+                assert!(!msg.contains("secret-req-token"), "{msg}");
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn github_trusted_publisher_tip_on_missing_id_token_permission() {
+        let (server_url, _) =
+            token_server("/api/oidc/mint_token", (StatusCode::OK, "unused")).await;
+
+        let err = temp_env::async_with_vars(
+            [
+                ("GITHUB_ACTIONS", Some("true")),
+                ("GITHUB_REPOSITORY", Some("my-org/my-pkg")),
+                (
+                    "GITHUB_WORKFLOW_REF",
+                    Some("my-org/my-pkg/.github/workflows/release.yml@refs/tags/v0.1.0"),
+                ),
+                ("GITHUB_ENVIRONMENT", Some("")),
+                ("ACTIONS_ID_TOKEN_REQUEST_URL", None),
+                ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", None),
+            ],
+            get_token(
+                &plain_client(),
+                &server_url,
+                &OidcExchangeOptions::prefix_dev(&server_url),
+            ),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, OidcExchangeError::OidcToken(_)), "{err:?}");
+        temp_env::with_vars(
+            [
+                ("GITHUB_ACTIONS", Some("true")),
+                ("GITHUB_REPOSITORY", Some("my-org/my-pkg")),
+                (
+                    "GITHUB_WORKFLOW_REF",
+                    Some("my-org/my-pkg/.github/workflows/release.yml@refs/tags/v0.1.0"),
+                ),
+                ("GITHUB_ENVIRONMENT", None),
+                ("ACTIONS_ID_TOKEN_REQUEST_URL", None),
+                ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", None),
+            ],
+            || {
+                let msg = err.to_string();
+                assert!(msg.contains("permissions: id-token: write"), "{msg}");
+                assert!(msg.contains("Repository owner: my-org"), "{msg}");
+                assert!(msg.contains("Repository name:  my-pkg"), "{msg}");
+                assert!(msg.contains("Workflow:         release.yml"), "{msg}");
+                assert!(!msg.contains("Environment:"), "{msg}");
+            },
         );
     }
 }
