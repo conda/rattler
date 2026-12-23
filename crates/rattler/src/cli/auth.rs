@@ -37,6 +37,23 @@ struct LoginArgs {
     #[clap(long, help_heading = "Token / Basic Authentication")]
     token: Option<String>,
 
+    /// Read the token from standard input (for authentication with prefix.dev)
+    #[clap(
+        long,
+        conflicts_with_all = [
+            "token",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+        ],
+        help_heading = "Token / Basic Authentication"
+    )]
+    token_stdin: bool,
+
     /// The username to use (for basic HTTP authentication)
     #[clap(long, help_heading = "Token / Basic Authentication")]
     username: Option<String>,
@@ -45,18 +62,89 @@ struct LoginArgs {
     #[clap(long, help_heading = "Token / Basic Authentication")]
     password: Option<String>,
 
+    /// Read the password from standard input (for basic HTTP authentication)
+    #[clap(
+        long,
+        requires = "username",
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "password",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+        ],
+        help_heading = "Token / Basic Authentication"
+    )]
+    password_stdin: bool,
+
     /// The token to use on anaconda.org / quetz authentication
     #[clap(long, help_heading = "Token / Basic Authentication")]
     conda_token: Option<String>,
 
+    /// Read the conda token from standard input (for anaconda.org / quetz authentication)
+    #[clap(
+        long,
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+        ],
+        help_heading = "Token / Basic Authentication"
+    )]
+    conda_token_stdin: bool,
+
     // -- S3 --
     /// The S3 access key ID
-    #[clap(long, requires_all = ["s3_secret_access_key"], conflicts_with_all = ["token", "username", "password", "conda_token"], help_heading = "S3 Authentication")]
+    #[clap(
+        long,
+        requires = "s3_secret",
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+        ],
+        help_heading = "S3 Authentication"
+    )]
     s3_access_key_id: Option<String>,
 
     /// The S3 secret access key
-    #[clap(long, requires_all = ["s3_access_key_id"], help_heading = "S3 Authentication")]
+    #[clap(
+        long,
+        group = "s3_secret",
+        requires = "s3_access_key_id",
+        help_heading = "S3 Authentication"
+    )]
     s3_secret_access_key: Option<String>,
+
+    /// Read the S3 secret access key from standard input
+    #[clap(
+        long,
+        group = "s3_secret",
+        requires = "s3_access_key_id",
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_secret_access_key",
+        ],
+        help_heading = "S3 Authentication"
+    )]
+    s3_secret_access_key_stdin: bool,
 
     /// The S3 session token
     #[clap(long, requires_all = ["s3_access_key_id"], help_heading = "S3 Authentication")]
@@ -65,7 +153,22 @@ struct LoginArgs {
     // -- OAuth/OIDC --
     /// Log in interactively with OAuth/OIDC (browser or device code)
     #[cfg(feature = "oauth")]
-    #[clap(long, conflicts_with_all = ["token", "username", "password", "conda_token", "s3_access_key_id", "workload_identity"], help_heading = "OAuth/OIDC Authentication")]
+    #[clap(
+        long,
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+            "workload_identity",
+        ],
+        help_heading = "OAuth/OIDC Authentication"
+    )]
     oauth: bool,
 
     /// OIDC issuer URL (defaults to <https://{host>})
@@ -109,7 +212,18 @@ struct LoginArgs {
     #[cfg(feature = "oauth")]
     #[clap(
         long,
-        conflicts_with_all = ["token", "username", "password", "conda_token", "s3_access_key_id", "workload_identity"],
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+            "workload_identity",
+        ],
         help_heading = "OAuth/OIDC Authentication"
     )]
     oauth_audience: Option<String>,
@@ -117,7 +231,21 @@ struct LoginArgs {
     // -- Workload identity --
     /// Log in non-interactively by exchanging the CI provider's OIDC ID
     /// token (GitHub Actions, GitLab CI, ...) for an access token
-    #[clap(long, conflicts_with_all = ["token", "username", "password", "conda_token", "s3_access_key_id"], help_heading = "Workload Identity (CI, non-interactive)")]
+    #[clap(
+        long,
+        conflicts_with_all = [
+            "token",
+            "token_stdin",
+            "username",
+            "password",
+            "password_stdin",
+            "conda_token",
+            "conda_token_stdin",
+            "s3_access_key_id",
+            "s3_secret_access_key_stdin",
+        ],
+        help_heading = "Workload Identity (CI, non-interactive)"
+    )]
     workload_identity: bool,
 
     /// Audience requested in the OIDC ID token (defaults to the host, or
@@ -352,6 +480,14 @@ pub enum AuthenticationCLIError {
     /// The OIDC token exchange failed.
     #[error(transparent)]
     OidcExchange(#[from] OidcExchangeError),
+
+    /// Failed to read a secret from standard input.
+    #[error("Failed to read secret from standard input: {0}")]
+    StdinReadError(#[from] std::io::Error),
+
+    /// The secret read from standard input was empty.
+    #[error("Secret read from standard input is empty")]
+    EmptyStdinSecret,
 }
 
 /// Normalize a user-supplied host into its canonical hostname form.
@@ -426,10 +562,14 @@ fn default_oauth_config_for_host(host: &str) -> Option<DefaultOAuthConfig> {
 #[cfg(feature = "oauth")]
 fn default_oauth_for_login(args: &LoginArgs) -> Option<DefaultOAuthConfig> {
     let no_explicit_method = args.token.is_none()
+        && !args.token_stdin
         && args.username.is_none()
         && args.password.is_none()
+        && !args.password_stdin
         && args.conda_token.is_none()
+        && !args.conda_token_stdin
         && args.s3_access_key_id.is_none()
+        && !args.s3_secret_access_key_stdin
         && !args.workload_identity;
 
     if !no_explicit_method {
@@ -476,6 +616,20 @@ pub enum ValidationResult {
     Invalid,
 }
 
+/// Reads a secret from `reader`, stripping trailing `\r` / `\n` line endings
+/// (so `echo` or heredocs work cleanly) and rejecting empty input.
+fn read_secret_from_reader(
+    mut reader: impl std::io::BufRead,
+) -> Result<String, AuthenticationCLIError> {
+    let mut secret = String::new();
+    reader.read_to_string(&mut secret)?;
+    let trimmed = secret.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        return Err(AuthenticationCLIError::EmptyStdinSecret);
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Authenticate with a host using the provided credentials.
 ///
 /// This function validates the authentication method based on the host and
@@ -493,6 +647,15 @@ async fn login_with_offline(
     args: LoginArgs,
     storage: AuthenticationStorage,
     offline: bool,
+) -> Result<(), AuthenticationCLIError> {
+    login_with_offline_and_stdin(args, storage, offline, std::io::stdin().lock()).await
+}
+
+async fn login_with_offline_and_stdin(
+    args: LoginArgs,
+    storage: AuthenticationStorage,
+    offline: bool,
+    stdin: impl std::io::BufRead,
 ) -> Result<(), AuthenticationCLIError> {
     if args.workload_identity {
         if offline {
@@ -578,22 +741,33 @@ async fn login_with_offline(
 
     let auth = if let Some(conda_token) = args.conda_token {
         Authentication::CondaToken(conda_token)
+    } else if args.conda_token_stdin {
+        Authentication::CondaToken(read_secret_from_reader(stdin)?)
     } else if let Some(username) = args.username {
-        if let Some(password) = args.password {
-            Authentication::BasicHTTP { username, password }
+        let password = if let Some(password) = args.password {
+            password
+        } else if args.password_stdin {
+            read_secret_from_reader(stdin)?
         } else {
             return Err(AuthenticationCLIError::MissingPassword);
-        }
+        };
+        Authentication::BasicHTTP { username, password }
     } else if let Some(token) = args.token {
         Authentication::BearerToken(token)
-    } else if let (Some(access_key_id), Some(secret_access_key)) =
-        (args.s3_access_key_id, args.s3_secret_access_key)
-    {
-        let session_token = args.s3_session_token;
+    } else if args.token_stdin {
+        Authentication::BearerToken(read_secret_from_reader(stdin)?)
+    } else if let Some(access_key_id) = args.s3_access_key_id {
+        let secret_access_key = if let Some(secret) = args.s3_secret_access_key {
+            secret
+        } else if args.s3_secret_access_key_stdin {
+            read_secret_from_reader(stdin)?
+        } else {
+            return Err(AuthenticationCLIError::NoAuthenticationMethod);
+        };
         Authentication::S3Credentials {
             access_key_id,
             secret_access_key,
-            session_token,
+            session_token: args.s3_session_token,
         }
     } else {
         return Err(AuthenticationCLIError::NoAuthenticationMethod);
@@ -1416,11 +1590,15 @@ mod tests {
         LoginArgs {
             host: host.to_string(),
             token: None,
+            token_stdin: false,
             username: None,
             password: None,
+            password_stdin: false,
             conda_token: None,
+            conda_token_stdin: false,
             s3_access_key_id: None,
             s3_secret_access_key: None,
+            s3_secret_access_key_stdin: false,
             s3_session_token: None,
             #[cfg(feature = "oauth")]
             oauth: false,
@@ -2298,5 +2476,218 @@ mod tests {
             result,
             Err(AuthenticationCLIError::NotInteractive)
         ));
+    }
+
+    #[test]
+    fn test_read_secret_from_reader() {
+        assert_eq!(
+            read_secret_from_reader(std::io::Cursor::new(b"my-secret\n")).unwrap(),
+            "my-secret"
+        );
+        assert_eq!(
+            read_secret_from_reader(std::io::Cursor::new(b"my-secret\r\n")).unwrap(),
+            "my-secret"
+        );
+        assert_eq!(
+            read_secret_from_reader(std::io::Cursor::new(b"my-secret")).unwrap(),
+            "my-secret"
+        );
+        assert!(matches!(
+            read_secret_from_reader(std::io::Cursor::new(b"")),
+            Err(AuthenticationCLIError::EmptyStdinSecret)
+        ));
+        assert!(matches!(
+            read_secret_from_reader(std::io::Cursor::new(b"\r\n")),
+            Err(AuthenticationCLIError::EmptyStdinSecret)
+        ));
+    }
+
+    #[test]
+    fn test_login_args_stdin_flags_and_conflicts() {
+        let parsed = LoginArgs::try_parse_from(["login", "prefix.dev", "--token-stdin"]).unwrap();
+        assert!(parsed.token_stdin);
+        #[cfg(feature = "oauth")]
+        assert!(default_oauth_for_login(&parsed).is_none());
+
+        let parsed = LoginArgs::try_parse_from([
+            "login",
+            "example.com",
+            "--username",
+            "alice",
+            "--password-stdin",
+        ])
+        .unwrap();
+        assert!(parsed.password_stdin);
+
+        let parsed =
+            LoginArgs::try_parse_from(["login", "anaconda.org", "--conda-token-stdin"]).unwrap();
+        assert!(parsed.conda_token_stdin);
+
+        let parsed = LoginArgs::try_parse_from([
+            "login",
+            "s3://my-bucket",
+            "--s3-access-key-id",
+            "AKIA123",
+            "--s3-secret-access-key-stdin",
+        ])
+        .unwrap();
+        assert!(parsed.s3_secret_access_key_stdin);
+
+        // Missing required companion flags
+        assert!(LoginArgs::try_parse_from(["login", "example.com", "--password-stdin"]).is_err());
+        assert!(
+            LoginArgs::try_parse_from(["login", "s3://my-bucket", "--s3-secret-access-key-stdin"])
+                .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from(["login", "s3://my-bucket", "--s3-access-key-id", "AKIA123"])
+                .is_err()
+        );
+
+        // Conflicting flags
+        assert!(
+            LoginArgs::try_parse_from(["login", "prefix.dev", "--token", "abc", "--token-stdin"])
+                .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from([
+                "login",
+                "example.com",
+                "--username",
+                "alice",
+                "--password",
+                "pw",
+                "--password-stdin"
+            ])
+            .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from([
+                "login",
+                "anaconda.org",
+                "--conda-token",
+                "tok",
+                "--conda-token-stdin"
+            ])
+            .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from([
+                "login",
+                "s3://my-bucket",
+                "--s3-access-key-id",
+                "AKIA123",
+                "--s3-secret-access-key",
+                "sec",
+                "--s3-secret-access-key-stdin"
+            ])
+            .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from([
+                "login",
+                "example.com",
+                "--token-stdin",
+                "--conda-token-stdin"
+            ])
+            .is_err()
+        );
+        assert!(
+            LoginArgs::try_parse_from([
+                "login",
+                "example.com",
+                "--workload-identity",
+                "--token-stdin"
+            ])
+            .is_err()
+        );
+        #[cfg(feature = "oauth")]
+        assert!(
+            LoginArgs::try_parse_from(["login", "prefix.dev", "--oauth", "--token-stdin"]).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_login_reads_secrets_from_stdin() {
+        // 1. Bearer token via --token-stdin
+        let (storage, _temp_dir) = create_test_storage();
+        let mut args = create_login_args("example.com");
+        args.token_stdin = true;
+        login_with_offline_and_stdin(args, storage.clone(), false, std::io::Cursor::new(b"tok\n"))
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.get("*.example.com").unwrap(),
+            Some(Authentication::BearerToken("tok".to_string()))
+        );
+
+        // 2. Basic HTTP password via --password-stdin
+        let (storage, _temp_dir) = create_test_storage();
+        let mut args = create_login_args("example.com");
+        args.username = Some("alice".to_string());
+        args.password_stdin = true;
+        login_with_offline_and_stdin(
+            args,
+            storage.clone(),
+            false,
+            std::io::Cursor::new(b"s3cr3t\r\n"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            storage.get("*.example.com").unwrap(),
+            Some(Authentication::BasicHTTP {
+                username: "alice".to_string(),
+                password: "s3cr3t".to_string(),
+            })
+        );
+
+        // 3. Conda token via --conda-token-stdin
+        let (storage, _temp_dir) = create_test_storage();
+        let mut args = create_login_args("anaconda.org");
+        args.conda_token_stdin = true;
+        login_with_offline_and_stdin(
+            args,
+            storage.clone(),
+            false,
+            std::io::Cursor::new(b"conda-tok"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            storage.get("*.anaconda.org").unwrap(),
+            Some(Authentication::CondaToken("conda-tok".to_string()))
+        );
+
+        // 4. S3 secret access key via --s3-secret-access-key-stdin
+        let (storage, _temp_dir) = create_test_storage();
+        let mut args = create_login_args("s3://my-bucket");
+        args.s3_access_key_id = Some("AKIA123".to_string());
+        args.s3_secret_access_key_stdin = true;
+        login_with_offline_and_stdin(
+            args,
+            storage.clone(),
+            false,
+            std::io::Cursor::new(b"s3-secret\n"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            storage.get("my-bucket").unwrap(),
+            Some(Authentication::S3Credentials {
+                access_key_id: "AKIA123".to_string(),
+                secret_access_key: "s3-secret".to_string(),
+                session_token: None,
+            })
+        );
+
+        // 5. Empty stdin returns EmptyStdinSecret error
+        let (storage, _temp_dir) = create_test_storage();
+        let mut args = create_login_args("example.com");
+        args.token_stdin = true;
+        let err = login_with_offline_and_stdin(args, storage, false, std::io::Cursor::new(b"\n"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AuthenticationCLIError::EmptyStdinSecret));
     }
 }
