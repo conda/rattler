@@ -558,6 +558,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
     ],
