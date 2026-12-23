@@ -155,7 +155,7 @@ impl UrlOrPath {
     pub fn file_name(&self) -> Option<&str> {
         match self {
             UrlOrPath::Path(path) if !path.as_str().ends_with(['/', '\\']) => path.file_name(),
-            UrlOrPath::Url(url) if !url.as_str().ends_with('/') => url.path_segments()?.next_back(),
+            UrlOrPath::Url(url) if !url.path().ends_with('/') => url.path_segments()?.next_back(),
             _ => None,
         }
     }
@@ -443,5 +443,33 @@ mod test {
             .format("\n")
             .to_string();
         insta::assert_snapshot!(sorted_entries);
+    }
+
+    #[test]
+    fn test_file_name_trailing_slash_with_query_or_fragment() {
+        assert_eq!(
+            UrlOrPath::from_str("https://example.com/dir/")
+                .unwrap()
+                .file_name(),
+            None
+        );
+        assert_eq!(
+            UrlOrPath::from_str("https://example.com/dir/?token=abc")
+                .unwrap()
+                .file_name(),
+            None
+        );
+        assert_eq!(
+            UrlOrPath::from_str("https://example.com/dir/#section")
+                .unwrap()
+                .file_name(),
+            None
+        );
+        assert_eq!(
+            UrlOrPath::from_str("https://example.com/dir/pkg.conda?token=abc")
+                .unwrap()
+                .file_name(),
+            Some("pkg.conda")
+        );
     }
 }
