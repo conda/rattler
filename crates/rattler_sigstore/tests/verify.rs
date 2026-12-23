@@ -565,3 +565,128 @@ async fn fetch_sidecar_error_chain_does_not_leak_credentials() {
         "{chain}"
     );
 }
+
+/// Returns the same policy for every record of the channel `channel`.
+#[derive(Debug)]
+struct ChannelPolicy {
+    channel: String,
+    policy: rattler_sigstore::RecordPolicy,
+}
+
+impl rattler_sigstore::RecordPolicies for ChannelPolicy {
+    fn policy_for(&self, record: &RepoDataRecord) -> Option<rattler_sigstore::RecordPolicy> {
+        (record.channel.as_deref() == Some(self.channel.as_str())).then(|| self.policy.clone())
+    }
+}
+
+fn per_record(
+    publisher: &str,
+    missing: rattler_sigstore::MissingAttestation,
+    mismatch: rattler_sigstore::AttestationMismatch,
+) -> VerificationPolicy {
+    VerificationPolicy::PerRecord(rattler_sigstore::PerRecordConfig::new(ChannelPolicy {
+        channel: "https://prefix.dev/github-releases/".to_string(),
+        policy: rattler_sigstore::RecordPolicy {
+            publishers: vec![
+                "github:someone/else"
+                    .parse::<rattler_sigstore::RepositoryPublisher>()
+                    .unwrap()
+                    .into(),
+                publisher
+                    .parse::<rattler_sigstore::RepositoryPublisher>()
+                    .unwrap()
+                    .into(),
+            ],
+            missing,
+            mismatch,
+        },
+    }))
+}
+
+#[tokio::test]
+async fn per_record_policy_matches_repository_publishers() {
+    use rattler_sigstore::{AttestationMismatch as Mismatch, MissingAttestation as Missing};
+
+    let dir = tempfile::tempdir().unwrap();
+    let download_channel = serve_channel(dir.path(), SIDECAR).await;
+    let mut record = record(&download_channel, Some(sidecar_hash()));
+    record.channel = Some("https://prefix.dev/github-releases/".to_string());
+    let verify = |policy: VerificationPolicy, record: RepoDataRecord| async move {
+        verify_record_with_trusted_root(&policy, &record, &client(), &trusted_root()).await
+    };
+
+    // One of several publishers must match, including the workflow and ref.
+    let outcome = verify(
+        per_record(
+            "github:hunger/octoconda#.github/workflows/octoconda.yaml@refs/heads/main",
+            Missing::Error,
+            Mismatch::Error,
+        ),
+        record.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.is_verified());
+    assert_eq!(
+        outcome.attestation.unwrap().identity.as_deref(),
+        Some(IDENTITY)
+    );
+
+    // Another workflow is a mismatch, which fails or warns.
+    let wrong_workflow = "github:hunger/octoconda#.github/workflows/release.yaml";
+    let result = verify(
+        per_record(wrong_workflow, Missing::Warn, Mismatch::Error),
+        record.clone(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(SigstoreError::VerificationFailed { .. })),
+        "{result:?}"
+    );
+    let outcome = verify(
+        per_record(wrong_workflow, Missing::Error, Mismatch::Warn),
+        record.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.is_verified());
+    assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+
+    // A record without an attestation follows `missing`, not `mismatch`.
+    let mut unsigned = record.clone();
+    unsigned.package_record.attestations_sha256 = None;
+    let result = verify(
+        per_record(wrong_workflow, Missing::Error, Mismatch::Warn),
+        unsigned.clone(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(SigstoreError::NoAttestationsAdvertised(_))),
+        "{result:?}"
+    );
+    let outcome = verify(
+        per_record(wrong_workflow, Missing::Warn, Mismatch::Error),
+        unsigned.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.warnings.len(), 1);
+    let outcome = verify(
+        per_record(wrong_workflow, Missing::Ignore, Mismatch::Error),
+        unsigned,
+    )
+    .await
+    .unwrap();
+    assert!(outcome.warnings.is_empty() && !outcome.is_verified());
+
+    // Records of other channels are not checked at all.
+    let mut other = record;
+    other.channel = Some("https://prefix.dev/other/".to_string());
+    let outcome = verify(
+        per_record(wrong_workflow, Missing::Error, Mismatch::Error),
+        other,
+    )
+    .await
+    .unwrap();
+    assert!(outcome.warnings.is_empty() && !outcome.is_verified());
+}

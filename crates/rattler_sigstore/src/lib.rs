@@ -16,8 +16,9 @@
 //! - Each bundle is verified with `sigstore-verify` against the package's
 //!   SHA256 and then checked against the CEP 27 rules for conda publish
 //!   attestations. See [`verify`].
-//! - A [`VerificationPolicy`] decides which signing identities are trusted for
-//!   all packages and whether failures warn or block. Neither CEP prescribes
+//! - A [`VerificationPolicy`] decides which signing identities are trusted,
+//!   for all packages or per package with [`VerificationPolicy::PerRecord`],
+//!   and whether failures warn or block. Neither CEP prescribes
 //!   this; CEP 50 leaves trust policy explicitly out of scope. See [`policy`].
 //!
 //! # Example
@@ -46,8 +47,11 @@ pub mod verify;
 
 pub use error::{SigstoreError, SigstoreResult};
 pub use policy::{
-    ChannelCheck, Identity, Issuer, Publisher, VerificationConfig, VerificationPolicy,
+    AttestationMismatch, ChannelCheck, Identity, Issuer, MissingAttestation, PerRecordConfig,
+    Publisher, RecordPolicies, RecordPolicy, VerificationConfig, VerificationPolicy,
+    publisher_matches,
 };
+pub use rattler_conda_types::{PublisherProvider, RepositoryPublisher, TrustedPublisher};
 pub use sidecar::{
     AttestationSidecar, DEFAULT_MAX_SIDECAR_SIZE, SIDECAR_SUFFIX, fetch_bundles, fetch_sidecar,
     mutable_sidecar_url, parse_bundles, parse_sidecar, sidecar_url, sidecar_url_for_record,

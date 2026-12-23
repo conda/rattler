@@ -103,6 +103,11 @@ expression: "(unused, normalized(config))"
                 validation: None,
                 layers: None,
             },
+            attestation_verification: AttestationVerificationConfig {
+                missing: None,
+                mismatch: None,
+                channels: {},
+            },
         },
         extensions: NoExtension,
         loaded_from: [],
