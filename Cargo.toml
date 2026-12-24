@@ -131,7 +131,7 @@ percent-encoding = "2"
 pin-project-lite = "0.2"
 plist = "1"
 proptest = "1"
-purl = { version = "0.1", default-features = false, features = ["serde"] }
+purl = { version = "0.2", default-features = false, features = ["serde"] }
 quote = "1"
 rand = "0.10"
 rayon = "1"
