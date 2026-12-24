@@ -60,7 +60,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-64/libxml2-2.15.4-he62e462_2.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libzlib-1.3.2-hc0fcb76_4.conda
       - conda: https://prefix.dev/conda-forge/linux-64/llvm-openmp-23.1.7-h7148c6a_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/nodejs-26.13.1-hcdbb10b_2.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/nodejs-26.14.0-hcdbb10b_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/rust-1.100.1-h7b7a376_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/wasm-pack-0.15.2-hf19af3b_0.conda
@@ -109,7 +109,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libxml2-2.15.4-h5963a33_2.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/libzlib-1.3.2-hef77f89_4.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/llvm-openmp-23.1.7-hde6636f_0.conda
-      - conda: https://prefix.dev/conda-forge/linux-aarch64/nodejs-26.13.1-ha4f402d_2.conda
+      - conda: https://prefix.dev/conda-forge/linux-aarch64/nodejs-26.14.0-ha4f402d_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/openssl-3.6.5-he6ad1d5_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/rust-1.100.1-h14c0543_0.conda
       - conda: https://prefix.dev/conda-forge/linux-aarch64/wasm-pack-0.15.2-h328a733_0.conda
@@ -163,7 +163,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/osx-arm64/llvm-tools-23-23.1.7-hdfa3884_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/llvm-tools-23.1.7-ha11b98b_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/nodejs-26.13.1-ha9252c2_2.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/nodejs-26.14.0-ha9252c2_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/rust-1.100.1-hdba5ebf_1.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/sigtool-codesign-0.1.3-hb3d1bb1_2.conda
@@ -184,7 +184,7 @@ environments:
       - conda: https://prefix.dev/conda-forge/win-64/libxml2-2.15.4-hf08daa0_2.conda
       - conda: https://prefix.dev/conda-forge/win-64/libzlib-1.3.2-h6590445_4.conda
       - conda: https://prefix.dev/conda-forge/win-64/llvm-openmp-23.1.7-ha52be66_0.conda
-      - conda: https://prefix.dev/conda-forge/win-64/nodejs-26.13.1-h80d1838_2.conda
+      - conda: https://prefix.dev/conda-forge/win-64/nodejs-26.14.0-h80d1838_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/rust-1.100.1-h72017ee_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.28000.0-h57928b3_0.conda
       - conda: https://prefix.dev/conda-forge/win-64/vc-14.5-h17caf24_46.conda
@@ -689,33 +689,33 @@ packages:
     - _openmp_mutex * *_llvm
   size: 6110944
   timestamp: 1796202885246
-- conda: https://prefix.dev/conda-forge/linux-64/nodejs-26.13.1-hcdbb10b_2.conda
-  sha256: ad19e6a938d5ee4c5633b5f736d224f38c916ae045bda60ddb2526c1ca76c724
-  md5: 166f05b7f47c84222fa594d747940da3
+- conda: https://prefix.dev/conda-forge/linux-64/nodejs-26.14.0-hcdbb10b_0.conda
+  sha256: 36e43f2720fc4ba32c6145b0d687f7b1a6fc7720e57c76f5e33ab3715e5c292f
+  md5: e059c138f760d5931f3392ffac465b45
   depends:
-  - __glibc >=2.28,<3.0.a0
   - libstdcxx >=15
   - libgcc >=15
-  - libsqlite >=3.54.1,<4.0a0
-  - libuv >=1.52.1,<2.0a0
-  - zstd >=1.6.0,<1.7.0a0
+  - __glibc >=2.28,<3.0.a0
+  - c-ares >=1.34.9,<2.0a0
+  - libnghttp2 >=1.71.0,<2.0a0
+  - icu >=79.1,<80.0a0
   - libabseil >=20260817.0,<20260818.0a0
   - libabseil * cxx17*
+  - libuv >=1.52.1,<2.0a0
+  - openssl >=3.5.10,<4.0a0
+  - libsqlite >=3.54.1,<4.0a0
   - libbrotlicommon >=1.2.1,<1.3.0a0
   - libbrotlienc >=1.2.1,<1.3.0a0
   - libbrotlidec >=1.2.1,<1.3.0a0
-  - icu >=79.1,<80.0a0
+  - zstd >=1.6.0,<1.7.0a0
   - libzlib >=1.3.2,<2.0a0
-  - openssl >=3.5.9,<4.0a0
-  - c-ares >=1.34.9,<2.0a0
-  - libnghttp2 >=1.71.0,<2.0a0
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - nodejs >=26.13.1,<27.0a0
-  size: 20660106
-  timestamp: 1795876956840
+    - nodejs >=26.14.0,<27.0a0
+  size: 20588214
+  timestamp: 1796587120411
 - conda: https://prefix.dev/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
   sha256: 9c1533f1cf784f0e250919c0c9762d0b0e6bc727a79290ffb7cea1ceca1d038c
   md5: 5a51a2ea653f120240b1a9bf76e0aae9
@@ -1235,33 +1235,33 @@ packages:
     - _openmp_mutex * *_llvm
   size: 5833998
   timestamp: 1796202822980
-- conda: https://prefix.dev/conda-forge/linux-aarch64/nodejs-26.13.1-ha4f402d_2.conda
-  sha256: 4ab34008570813c43a3eb82d1490cb168db19d90f99ac14b409404bb910f75be
-  md5: 55c5cdce3c5f23dae63fb5264409a1ac
+- conda: https://prefix.dev/conda-forge/linux-aarch64/nodejs-26.14.0-ha4f402d_0.conda
+  sha256: a4466430720183171d2bee1795cf09ac3f2f4758bedea3e5878fdad9e6db0504
+  md5: b4800604c74ec0d11557a7198b059aac
   depends:
+  - libgcc >=15
   - __glibc >=2.28,<3.0.a0
   - libstdcxx >=15
-  - libgcc >=15
-  - openssl >=3.5.9,<4.0a0
-  - c-ares >=1.34.9,<2.0a0
-  - icu >=79.1,<80.0a0
-  - libzlib >=1.3.2,<2.0a0
-  - zstd >=1.6.0,<1.7.0a0
   - libsqlite >=3.54.1,<4.0a0
-  - libabseil >=20260817.0,<20260818.0a0
-  - libabseil * cxx17*
-  - libnghttp2 >=1.71.0,<2.0a0
   - libbrotlicommon >=1.2.1,<1.3.0a0
   - libbrotlienc >=1.2.1,<1.3.0a0
   - libbrotlidec >=1.2.1,<1.3.0a0
+  - c-ares >=1.34.9,<2.0a0
+  - libzlib >=1.3.2,<2.0a0
+  - openssl >=3.5.10,<4.0a0
+  - libabseil >=20260817.0,<20260818.0a0
+  - libabseil * cxx17*
+  - libnghttp2 >=1.71.0,<2.0a0
   - libuv >=1.52.1,<2.0a0
+  - zstd >=1.6.0,<1.7.0a0
+  - icu >=79.1,<80.0a0
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - nodejs >=26.13.1,<27.0a0
-  size: 27476045
-  timestamp: 1795877031836
+    - nodejs >=26.14.0,<27.0a0
+  size: 27418567
+  timestamp: 1796587191921
 - conda: https://prefix.dev/conda-forge/linux-aarch64/openssl-3.6.5-he6ad1d5_0.conda
   sha256: 238136f1df197ecd89bafd728a34d0642176f3170423d13d8276746d675a9485
   md5: 92aec5ec417d2ce9ae109e6c5ad377ff
@@ -2043,32 +2043,32 @@ packages:
     - ncurses >=6.6,<7.0a0
   size: 804298
   timestamp: 1786355189145
-- conda: https://prefix.dev/conda-forge/osx-arm64/nodejs-26.13.1-ha9252c2_2.conda
-  sha256: 1e0ec7e6f0244bc2e51f4eac57b6b8f9dd6a8051ed690ecbd33f2813bab935c3
-  md5: d60974b05a6dcb7d4ef097b924ecc11a
+- conda: https://prefix.dev/conda-forge/osx-arm64/nodejs-26.14.0-ha9252c2_0.conda
+  sha256: 144f28072413162c811d27d16fc145685bd5a4398a821da721a8fbfa3f5bc1fa
+  md5: b52057c0fba30b558ae2110e88f04200
   depends:
   - libcxx >=22
   - __osx >=12.0
-  - icu >=79.1,<80.0a0
+  - libsqlite >=3.54.1,<4.0a0
+  - zstd >=1.6.0,<1.7.0a0
+  - libnghttp2 >=1.71.0,<2.0a0
   - libbrotlicommon >=1.2.1,<1.3.0a0
   - libbrotlienc >=1.2.1,<1.3.0a0
   - libbrotlidec >=1.2.1,<1.3.0a0
   - c-ares >=1.34.9,<2.0a0
-  - libsqlite >=3.54.1,<4.0a0
-  - libnghttp2 >=1.71.0,<2.0a0
-  - openssl >=3.5.9,<4.0a0
+  - libuv >=1.52.1,<2.0a0
+  - libzlib >=1.3.2,<2.0a0
+  - icu >=79.1,<80.0a0
+  - openssl >=3.5.10,<4.0a0
   - libabseil >=20260817.0,<20260818.0a0
   - libabseil * cxx17*
-  - zstd >=1.6.0,<1.7.0a0
-  - libzlib >=1.3.2,<2.0a0
-  - libuv >=1.52.1,<2.0a0
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - nodejs >=26.13.1,<27.0a0
-  size: 19841116
-  timestamp: 1795876996930
+    - nodejs >=26.14.0,<27.0a0
+  size: 19764361
+  timestamp: 1796587164590
 - conda: https://prefix.dev/conda-forge/osx-arm64/openssl-3.6.5-h55eecbc_0.conda
   sha256: 44fbc526456571a9fb8fa18157f6f269d4d4bd40eef20183a93b9c9296f94497
   md5: 45d9179cdf6e53d88aec034246f0dad6
@@ -2297,16 +2297,16 @@ packages:
     - llvm-openmp >=23.1.7
   size: 344708
   timestamp: 1796203239246
-- conda: https://prefix.dev/conda-forge/win-64/nodejs-26.13.1-h80d1838_2.conda
-  sha256: 20fc6c085c565fdf0d166abdab53a0eed17eea7c0d61c45beb9e226e4aa0a3ce
-  md5: 2cd80873509d38f83ed85380dce29251
+- conda: https://prefix.dev/conda-forge/win-64/nodejs-26.14.0-h80d1838_0.conda
+  sha256: 430e4a28498f20691c9f825a97589cadbb99aaeae0134d198ea6fc5ef3530198
+  md5: 0df01c3e10bca364bec5113cb8730828
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - nodejs >=26.13.1,<27.0a0
-  size: 34485138
-  timestamp: 1795876975449
+    - nodejs >=26.14.0,<27.0a0
+  size: 34458005
+  timestamp: 1796587142979
 - conda: https://prefix.dev/conda-forge/win-64/rust-1.100.1-h72017ee_0.conda
   sha256: 9dda84d6e6279dad757eff9cf9a9de9911ef30353423c4f427be6bd610cfaa92
   md5: 5d5764a3a5bf9c55bf0f93fd4f75ef3e
