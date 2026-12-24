@@ -1984,9 +1984,9 @@ dependencies = [
 
 [[package]]
 name = "purl"
-version = "0.1.6"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60ebe4262ae91ddd28c8721111a0a6e9e58860e211fc92116c4bb85c98fd96ad"
+checksum = "5086bdf7dcff320dc7f00fa9f299608ea6e1358c93951173dbadb6b919eeb9fa"
 dependencies = [
  "hex",
  "percent-encoding",
