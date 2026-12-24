@@ -209,7 +209,7 @@ url = { version = "2" }
 urlencoding = "2"
 unicode-normalization = "0.1"
 uuid = { version = "1", default-features = false }
-walkdir = "2"
+walkdir = "3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wasmtimer = "0.4"

@@ -1691,7 +1691,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tinytemplate",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -3365,7 +3365,7 @@ dependencies = [
  "tempfile",
  "toml_edit",
  "toml_writer",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -5332,7 +5332,7 @@ dependencies = [
  "tracing-test",
  "url",
  "uuid",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -5853,7 +5853,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "url",
- "walkdir",
+ "walkdir 3.1.1",
  "zip",
  "zstd",
 ]
@@ -7750,7 +7750,7 @@ dependencies = [
  "enum-as-inner",
  "libc",
  "thiserror 1.0.69",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -8570,6 +8570,18 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
