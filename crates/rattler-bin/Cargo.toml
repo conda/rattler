@@ -79,7 +79,7 @@ rattler_solve = { workspace = true, default-features = false, features = [
 ] }
 rattler_virtual_packages = { workspace = true, default-features = false }
 rattler_virtual_package_detectors = { workspace = true }
-rattler_cache = { workspace = true, default-features = false }
+rattler_cache = { workspace = true, default-features = false, features = ["rattler_config"] }
 # Non-optional: `rattler exec` mounts environments through the VFS on every run.
 rattler_vfs = { workspace = true, features = ["nfs"] }
 rattler_lock = { workspace = true }

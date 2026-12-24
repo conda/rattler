@@ -9,12 +9,14 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use miette::{IntoDiagnostic, Result};
-use rattler_cache::{default_cache_dir, package_cache::PackageCache};
 use rattler_conda_types::Subdir;
 use rattler_lock::{DEFAULT_ENVIRONMENT_NAME, LockFile};
 use rattler_vfs::{MountConfig, Transport, build_and_mount, compute_env_hash};
 
-use super::progress::wrap_in_async_progress;
+use super::{
+    gateway::{load_config, package_cache},
+    progress::wrap_in_async_progress,
+};
 
 /// Mount a lockfile as a virtual conda environment.
 #[derive(Debug, Parser)]
@@ -93,8 +95,7 @@ pub async fn mount(opt: Opt) -> Result<()> {
     let env_hash =
         compute_env_hash(&lockfile, &opt.environment, platform).map_err(anyhow_to_miette)?;
 
-    let cache_dir = default_cache_dir().map_err(anyhow_to_miette)?.join("pkgs");
-    let package_cache = PackageCache::new(cache_dir);
+    let package_cache = package_cache(&load_config()?)?;
 
     // Absolutize rather than canonicalize: the mount point need not exist yet.
     // Create it if missing, but refuse a path that already names a file.
