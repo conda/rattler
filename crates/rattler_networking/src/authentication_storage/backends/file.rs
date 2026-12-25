@@ -153,6 +153,23 @@ impl StorageBackend for FileStorage {
         Ok(cache.content.get(host).cloned())
     }
 
+    fn get_fresh(
+        &self,
+        host: &str,
+    ) -> Result<Option<crate::Authentication>, AuthenticationStorageError> {
+        let mut cache = self.cache.write().unwrap();
+        let dict = self.read_json()?;
+        cache.content = dict;
+        Ok(cache.content.get(host).cloned())
+    }
+
+    fn oauth_refresh_lock_path(&self) -> Option<PathBuf> {
+        Some(PathBuf::from(format!(
+            "{}.oauth-refresh.lock",
+            self.path.display()
+        )))
+    }
+
     fn list(&self) -> Result<Vec<(String, crate::Authentication)>, AuthenticationStorageError> {
         let cache = self.cache.read().unwrap();
         Ok(cache
