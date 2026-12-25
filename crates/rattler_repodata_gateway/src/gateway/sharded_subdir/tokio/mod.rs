@@ -79,6 +79,7 @@ pub struct ShardedSubdir {
     io_concurrency_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     cache_dir: PathBuf,
     cache_policy: ShardCachePolicy,
+    pub(in crate::gateway) outcome: crate::DownloadOutcome,
 }
 
 impl ShardedSubdir {
@@ -101,7 +102,7 @@ impl ShardedSubdir {
             .expect("invalid subdir url");
 
         // Fetch the shard index
-        let sharded_repodata = index::fetch_index(
+        let (sharded_repodata, outcome) = index::fetch_index(
             client.clone(),
             &index_base_url,
             &cache_dir,
@@ -160,6 +161,7 @@ impl ShardedSubdir {
             cache_policy,
             concurrent_requests_semaphore,
             io_concurrency_semaphore,
+            outcome,
         })
     }
 

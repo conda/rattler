@@ -4,7 +4,7 @@ use file_url::url_to_path;
 use rattler_conda_types::{Channel, Subdir};
 
 use crate::{
-    GatewayError, Reporter, SourceConfig,
+    DownloadOutcome, GatewayError, Reporter, SourceConfig,
     fetch::FetchRepoDataError,
     gateway::{
         GatewayInner,
@@ -13,6 +13,7 @@ use crate::{
         remote_subdir, sharded_subdir,
         subdir::{SubdirData, SubdirState},
     },
+    reporter::SubdirProgressGuard,
 };
 
 /// Builder for creating a `Subdir` instance.
@@ -43,6 +44,8 @@ impl<'g> SubdirBuilder<'g> {
 
     pub async fn build(self) -> Result<SubdirState, GatewayError> {
         let url = self.channel.platform_url(self.platform);
+        let subdir_guard =
+            SubdirProgressGuard::start(self.reporter.as_deref(), &self.channel, self.platform);
 
         let subdir_data = if url.scheme() == "file" {
             if let Some(path) = url_to_path(&url) {
@@ -100,7 +103,10 @@ impl<'g> SubdirBuilder<'g> {
         };
 
         match subdir_data {
-            Ok(client) => Ok(SubdirState::Found(client)),
+            Ok((client, outcome)) => {
+                subdir_guard.finish(outcome);
+                Ok(SubdirState::Found(client))
+            }
             Err(GatewayError::SubdirNotFoundError(err)) if self.platform != Subdir::NoArch => {
                 // If the subdir was not found and the platform is not `noarch` we assume its
                 // just empty.
@@ -109,9 +115,11 @@ impl<'g> SubdirBuilder<'g> {
                     err.subdir,
                     err.channel.canonical_name()
                 );
+                subdir_guard.finish(DownloadOutcome::NotFound);
                 Ok(SubdirState::NotFound)
             }
             Err(GatewayError::FetchRepoDataError(FetchRepoDataError::NotFound(err))) => {
+                subdir_guard.finish(DownloadOutcome::NotFound);
                 Err(Box::new(SubdirNotFoundError {
                     subdir: self.platform.to_string(),
                     channel: self.channel.clone(),
@@ -126,7 +134,7 @@ impl<'g> SubdirBuilder<'g> {
     async fn build_generic(
         &self,
         source_config: &SourceConfig,
-    ) -> Result<SubdirData, GatewayError> {
+    ) -> Result<(SubdirData, DownloadOutcome), GatewayError> {
         let client = remote_subdir::RemoteSubdirClient::new(
             self.channel.clone(),
             self.platform,
@@ -139,13 +147,14 @@ impl<'g> SubdirBuilder<'g> {
             self.reporter.clone(),
         )
         .await?;
-        Ok(SubdirData::from_client(client))
+        let outcome = client.outcome;
+        Ok((SubdirData::from_client(client), outcome))
     }
 
     async fn build_sharded(
         &self,
         _source_config: &SourceConfig,
-    ) -> Result<SubdirData, GatewayError> {
+    ) -> Result<(SubdirData, DownloadOutcome), GatewayError> {
         let client = sharded_subdir::ShardedSubdir::new(
             self.channel.clone(),
             self.platform.to_string(),
@@ -167,10 +176,14 @@ impl<'g> SubdirBuilder<'g> {
         )
         .await?;
 
-        Ok(SubdirData::from_client(client))
+        let outcome = client.outcome;
+        Ok((SubdirData::from_client(client), outcome))
     }
 
-    async fn build_local(&self, path: &Path) -> Result<SubdirData, GatewayError> {
+    async fn build_local(
+        &self,
+        path: &Path,
+    ) -> Result<(SubdirData, DownloadOutcome), GatewayError> {
         let channel = self.channel.clone();
         let platform = self.platform;
         let path = path.join("repodata.json");
@@ -182,6 +195,6 @@ impl<'g> SubdirBuilder<'g> {
         #[cfg(not(target_arch = "wasm32"))]
         let client = simple_spawn_blocking::tokio::run_blocking_task(build_client).await?;
 
-        Ok(SubdirData::from_client(client))
+        Ok((SubdirData::from_client(client), DownloadOutcome::CacheHit))
     }
 }
