@@ -68,7 +68,7 @@ pub mod sparse;
 mod utils;
 #[cfg(feature = "gateway")]
 pub mod who_needs;
-pub use reporter::{DownloadReporter, Reporter};
+pub use reporter::{DownloadOutcome, DownloadReporter, Reporter};
 #[cfg(feature = "sparse")]
 pub use reporter::{SUPPORTED_REPODATA_REVISION, UnsupportedRepodataRevision};
 #[cfg(feature = "sparse")]

@@ -17,6 +17,7 @@ use crate::{
 
 pub struct RemoteSubdirClient {
     pub(super) sparse: LocalSubdirClient,
+    pub(in crate::gateway) outcome: crate::DownloadOutcome,
 }
 
 impl RemoteSubdirClient {
@@ -56,6 +57,9 @@ impl RemoteSubdirClient {
         let sparse =
             LocalSubdirClient::from_bytes(repodata_bytes, channel.clone(), platform.as_str())?;
 
-        Ok(Self { sparse })
+        Ok(Self {
+            sparse,
+            outcome: crate::DownloadOutcome::Downloaded,
+        })
     }
 }
