@@ -649,8 +649,9 @@ pub async fn check_variant_availability(
     options: &FetchRepoDataOptions,
 ) -> VariantAvailability {
     // Determine from the cache which variant are available. This is currently
-    // cached for a maximum of 14 days.
-    let expiration_duration = jiff::Span::new().days(14);
+    // cached for a maximum of 14 days. Use hours rather than calendar days
+    // because `jiff::Timestamp::checked_add` rejects calendar units.
+    let expiration_duration = jiff::Span::new().hours(14 * 24);
     let has_zst = if options.zstd_enabled {
         cache_state
             .and_then(|state| state.has_zst.as_ref())

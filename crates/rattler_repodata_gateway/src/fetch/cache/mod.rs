@@ -228,4 +228,22 @@ mod test {
     pub fn test_parse_repo_data_state_two() {
         insta::assert_yaml_snapshot!(RepoDataState::from_str(JSON_STATE_TWO).unwrap());
     }
+
+    #[test]
+    fn test_expiring_value_with_hours_span() {
+        let expiration = jiff::Span::new().hours(14 * 24);
+        let now = jiff::Timestamp::now();
+
+        let fresh = super::Expiring {
+            value: true,
+            last_checked: now,
+        };
+        assert_eq!(fresh.value(expiration), Some(&true));
+
+        let expired = super::Expiring {
+            value: true,
+            last_checked: now.checked_sub(jiff::Span::new().hours(15 * 24)).unwrap(),
+        };
+        assert_eq!(expired.value(expiration), None);
+    }
 }
