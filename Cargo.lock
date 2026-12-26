@@ -368,21 +368,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-fd-lock"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7569377d7062165f6f7834d9cb3051974a2d141433cc201c2f94c149e993cccf"
-dependencies = [
- "async-trait",
- "cfg-if",
- "pin-project",
- "rustix 0.38.44",
- "thiserror 1.0.69",
- "tokio",
- "windows-sys 0.52.0",
-]
-
-[[package]]
 name = "async-once-cell"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5848,7 +5833,6 @@ dependencies = [
  "assert_matches",
  "astral-reqwest-middleware",
  "async-compression",
- "async-fd-lock",
  "async-trait",
  "axum",
  "blake2",

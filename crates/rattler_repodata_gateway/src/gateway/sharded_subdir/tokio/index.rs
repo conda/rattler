@@ -11,7 +11,6 @@ use crate::{
     reporter::{DownloadProgressGuard, ResponseReporterExt},
     utils::url_to_cache_filename,
 };
-use async_fd_lock::{LockWrite, RwLockWriteGuard};
 use bytes::Bytes;
 use fs_err::tokio as tokio_fs;
 use futures::{TryFutureExt, future::OptionFuture};
@@ -28,6 +27,27 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader, BufWriter},
 };
 use url::Url;
+
+/// Keep the exclusive lock until the returned file is closed.
+async fn open_locked_cache_file(path: &Path) -> Result<File, GatewayError> {
+    let path = path.to_owned();
+    run_blocking_task(move || {
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|err| {
+                GatewayError::IoError(format!("failed to open '{}'", path.display()), err)
+            })?;
+        file.lock().map_err(|err| {
+            GatewayError::IoError(format!("failed to lock '{}'", path.display()), err)
+        })?;
+        Ok(File::from_std(file))
+    })
+    .await
+}
 
 /// Creates a `SubdirNotFoundError` for when sharded repodata is not available.
 fn create_subdir_not_found_error(channel_base_url: &Url) -> GatewayError {
@@ -54,7 +74,7 @@ pub async fn fetch_index(
     reporter: Option<&dyn Reporter>,
 ) -> Result<ShardedRepodata, GatewayError> {
     async fn from_response(
-        mut cache_file: RwLockWriteGuard<File>,
+        mut cache_file: File,
         cache_path: &Path,
         policy: CachePolicy,
         response: Response,
@@ -89,18 +109,17 @@ pub async fn fetch_index(
         drop(permit);
 
         // Write the cache to disk if the policy allows it.
-        let cache_fut =
-            write_shard_index_cache(cache_file.inner_mut(), policy, decoded_bytes.clone())
-                .map_ok(Some)
-                .map_err(|e| {
-                    GatewayError::IoError(
-                        format!(
-                            "failed to create temporary file to cache shard index to {}",
-                            cache_path.display()
-                        ),
-                        e,
-                    )
-                });
+        let cache_fut = write_shard_index_cache(&mut cache_file, policy, decoded_bytes.clone())
+            .map_ok(Some)
+            .map_err(|e| {
+                GatewayError::IoError(
+                    format!(
+                        "failed to create temporary file to cache shard index to {}",
+                        cache_path.display()
+                    ),
+                    e,
+                )
+            });
 
         // Parse the bytes
         let parse_fut = run_blocking_task(move || {
@@ -139,26 +158,7 @@ pub async fn fetch_index(
         })?;
     }
 
-    // Open and lock the cache file
-    let cache_file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .read(true)
-        .truncate(false)
-        .create(true)
-        .open(&cache_path)
-        .await
-        .map_err(|err| {
-            GatewayError::IoError(format!("failed to open '{}'", cache_path.display()), err)
-        })?;
-
-    // Acquire a lock on the file.
-    let cache_lock = cache_file.lock_write().await.map_err(|err| {
-        GatewayError::IoError(
-            format!("failed to lock '{}'", cache_path.display()),
-            err.error,
-        )
-    })?;
-    let mut cache_reader = BufReader::new(cache_lock);
+    let mut cache_reader = BufReader::new(open_locked_cache_file(&cache_path).await?);
 
     let canonical_request = SimpleRequest::get(&canonical_shards_url);
 
@@ -299,7 +299,7 @@ pub async fn fetch_index(
 
                         // Cache the not-available response
                         let policy = CachePolicy::new(&canonical_request, &response);
-                        write_not_found_cache(cache_reader.into_inner().inner_mut(), policy)
+                        write_not_found_cache(cache_reader.get_mut(), policy)
                             .await
                             .map_err(|e| {
                                 GatewayError::IoError(
@@ -330,21 +330,17 @@ pub async fn fetch_index(
                                     // The 304 carries refreshed caching headers. Store them
                                     // with the cached body so later loads treat the index as
                                     // fresh instead of revalidating it again.
-                                    write_shard_index_cache(
-                                        cache_reader.get_mut().inner_mut(),
-                                        policy,
-                                        bytes,
-                                    )
-                                    .await
-                                    .map_err(|e| {
-                                        GatewayError::IoError(
-                                            format!(
-                                                "failed to update shard index cache at {}",
-                                                cache_path.display()
-                                            ),
-                                            e,
-                                        )
-                                    })?;
+                                    write_shard_index_cache(cache_reader.get_mut(), policy, bytes)
+                                        .await
+                                        .map_err(|e| {
+                                            GatewayError::IoError(
+                                                format!(
+                                                    "failed to update shard index cache at {}",
+                                                    cache_path.display()
+                                                ),
+                                                e,
+                                            )
+                                        })?;
                                     tracing::debug!("shard index cache was not modified");
                                     return Ok(shard_index);
                                 }
@@ -429,7 +425,7 @@ pub async fn fetch_index(
 
         // Cache the not-available response
         let policy = CachePolicy::new(&canonical_request, &response);
-        write_not_found_cache(cache_reader.into_inner().inner_mut(), policy)
+        write_not_found_cache(cache_reader.get_mut(), policy)
             .await
             .map_err(|e| {
                 GatewayError::IoError(
@@ -643,4 +639,22 @@ impl RequestLike for SimpleRequest {
     fn is_same_uri(&self, other: &Uri) -> bool {
         &self.uri() == other
     }
+}
+
+#[tokio::test]
+async fn shard_index_lock_is_released_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index");
+    let locked = open_locked_cache_file(&path).await.unwrap();
+    let other = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    assert!(matches!(
+        other.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(locked);
+    other.try_lock().unwrap();
 }
