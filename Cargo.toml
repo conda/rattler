@@ -114,7 +114,7 @@ memmap2 = "0.9"
 miette = "7"
 netrc-rs = "0.1"
 nfs3_server = { version = "0.11" }
-nfs3_types = { version = "0.5" }
+nfs3_types = { version = "0.6" }
 nom = "8"
 opendal = { version = "0.60", default-features = false }
 opendal-executor-tokio = { version = "0.60" }

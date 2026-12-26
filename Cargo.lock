@@ -1984,6 +1984,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive-where"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e2b94854e8576378ccda7c8de8a66ed8b4e8acbd2c50ec3418ea6c8aaf4b567"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "dialoguer"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4014,13 +4025,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nfs3_macros"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "484f11d2f28e3a0da312c2da80eae8a475ee3c7d7ac3b5885dc1497761c980e1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "nfs3_server"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43ae7bcd031d9b87b738e3a66db5e057bd1a109fca96779a5067b409c728bdde"
 dependencies = [
  "anyhow",
- "nfs3_types",
+ "nfs3_types 0.5.3",
  "tokio",
  "tracing",
 ]
@@ -4031,7 +4053,18 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "252b9bcc45b1f8fa853c7358243e6cdc24473b3eb877b65da87e7daf75003bf9"
 dependencies = [
- "nfs3_macros",
+ "nfs3_macros 0.5.1",
+]
+
+[[package]]
+name = "nfs3_types"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2693473758aa90eb8f2dd2ff4e81836849dabaf67457bc80f1397efcc97f1735"
+dependencies = [
+ "bytes",
+ "derive-where",
+ "nfs3_macros 0.6.0",
 ]
 
 [[package]]
@@ -6122,7 +6155,7 @@ dependencies = [
  "libc",
  "memmap2",
  "nfs3_server",
- "nfs3_types",
+ "nfs3_types 0.6.0",
  "rattler",
  "rattler_cache",
  "rattler_conda_types",
