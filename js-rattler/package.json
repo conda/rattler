@@ -40,7 +40,7 @@
         "@rollup/plugin-commonjs": "29.1.1",
         "@rollup/plugin-esm-shim": "0.2.0",
         "@rollup/plugin-node-resolve": "16.1.0",
-        "@rollup/plugin-typescript": "12.3.1",
+        "@rollup/plugin-typescript": "12.4.0",
         "@rollup/plugin-wasm": "6.3.0",
         "cross-env": "10.1.0",
         "jest": "30.5.2",
