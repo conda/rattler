@@ -110,7 +110,7 @@ jobs:
           rustup target add ${{ matrix.target }}
           rustup component add rust-src --target ${{ matrix.target }}
 
-      - uses: taiki-e/setup-cross-toolchain-action@926f9eb3af2b3f41b71e29cebb5615c3114be767 # v1.44.0
+      - uses: taiki-e/setup-cross-toolchain-action@badc3f6f9c8610857f621ec458a1507c54bf4484 # v1.44.1
         if: matrix.target != 'x86_64-unknown-linux-musl'
         with:
           target: ${{ matrix.target }}
