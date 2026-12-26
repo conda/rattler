@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
 use miette::{Context, IntoDiagnostic};
-use rattler::{default_cache_dir, install::Installer, package_cache::PackageCache};
+use rattler::install::Installer;
 use rattler_conda_types::{
     MatchSpec, Matches, PackageName, PackageRecord, ParseStrictness, PrefixRecord, RepoDataRecord,
     Subdir, package::DistArchiveIdentifier,
@@ -13,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use super::{
+    gateway::{load_config, package_cache},
     hyperlink,
     package_source::{PackageSource, client_for},
 };
@@ -103,9 +104,7 @@ pub async fn inject(opt: InjectOpt, offline: bool) -> miette::Result<()> {
 
     // Reuse the shared package cache so that archives downloaded for remote
     // packages are not fetched a second time during installation.
-    let cache_dir = default_cache_dir()
-        .map_err(|e| miette::miette!("could not determine default cache directory: {e}"))?;
-    let package_cache = PackageCache::new(cache_dir.join(rattler_cache::PACKAGE_CACHE_DIR));
+    let package_cache = package_cache(&load_config()?)?;
     for package in &resolved {
         if let Some(archive_path) = &package.cache_seed {
             package_cache

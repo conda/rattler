@@ -31,7 +31,7 @@ use std::{
 use crate::{
     commands::{
         client::create_client_with_middleware,
-        gateway::{build_gateway, load_config, resolve_channels_or_multi_channels},
+        gateway::{build_gateway, load_config, package_cache, resolve_channels_or_multi_channels},
         hyperlink,
         progress::{wrap_in_async_progress, wrap_in_progress},
         table::{Cell, Table},
@@ -278,7 +278,7 @@ async fn create_exec_prefix(
     }
 
     let prefix = cache_dir.join(EXEC_ENVS_DIR).join(&dir_name);
-    let package_cache = PackageCache::new(cache_dir.join(rattler_cache::PACKAGE_CACHE_DIR));
+    let package_cache = package_cache(config)?;
 
     if dematerialized {
         // The VFS mount has no persistent on-disk prefix, so we cache the
