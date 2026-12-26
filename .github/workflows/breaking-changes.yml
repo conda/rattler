@@ -34,7 +34,7 @@ jobs:
 
       # Keep this version aligned with the release-plz action.
       - name: Install cargo-semver-checks
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-semver-checks@0.52
 
