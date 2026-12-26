@@ -761,3 +761,76 @@ async def test_solve_additional_packages_exclude_newer(tmp_path: Path, sparse: b
         )
 
     assert {(r.name.normalized, str(r.version)) for r in result} == {("bar", "1.0"), ("foo", "1.0")}
+
+
+def flag_variants_repodata(tmp_path: Path) -> SparseRepoData:
+    """Two variants of `foo 1.0`: `release_1` wins by default (higher build number)."""
+    repodata_path = tmp_path / "noarch" / "repodata.json"
+    repodata_path.parent.mkdir()
+    variant = {"name": "foo", "version": "1.0", "depends": [], "subdir": "noarch"}
+    repodata_path.write_text(
+        json.dumps(
+            {
+                "info": {"subdir": "noarch"},
+                "packages": {
+                    "foo-1.0-release_1.tar.bz2": {
+                        **variant,
+                        "build": "release_1",
+                        "build_number": 1,
+                        "flags": ["release"],
+                    },
+                    "foo-1.0-debug_0.tar.bz2": {**variant, "build": "debug_0", "build_number": 0, "flags": ["debug"]},
+                },
+            }
+        )
+    )
+    return SparseRepoData(
+        channel=Channel(str(tmp_path)),
+        subdir="noarch",
+        path=repodata_path,
+    )
+
+
+@pytest.mark.parametrize(
+    ("prefer_flags", "avoid_flags", "expected_build"),
+    [
+        (None, None, "release_1"),
+        (["debug"], None, "debug_0"),
+        (["deb*"], None, "debug_0"),
+        (None, ["release"], "debug_0"),
+        (["cuda"], None, "release_1"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_solve_with_sparse_repodata_flag_preferences(
+    tmp_path: Path,
+    prefer_flags: list[str] | None,
+    avoid_flags: list[str] | None,
+    expected_build: str,
+) -> None:
+    solved_data = await solve_with_sparse_repodata(
+        ["foo"],
+        [flag_variants_repodata(tmp_path)],
+        prefer_flags=prefer_flags,
+        avoid_flags=avoid_flags,
+    )
+
+    assert [str(record.build) for record in solved_data] == [expected_build]
+
+
+@pytest.mark.asyncio
+async def test_solve_flag_preferences(tmp_path: Path) -> None:
+    solved_data = await solve(
+        [flag_variants_repodata(tmp_path)],
+        ["foo"],
+        platforms=["noarch"],
+        prefer_flags=["debug"],
+    )
+
+    assert [str(record.build) for record in solved_data] == ["debug_0"]
+
+
+@pytest.mark.asyncio
+async def test_solve_with_sparse_repodata_rejects_invalid_flag_matcher(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="invalid flag matcher"):
+        await solve_with_sparse_repodata(["foo"], [flag_variants_repodata(tmp_path)], avoid_flags=["^(debug$"])
