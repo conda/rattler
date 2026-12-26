@@ -662,11 +662,19 @@ impl Installer {
             .map(|specs| create_spec_mapping(specs))
             .map(Arc::new);
 
-        // Update existing records that weren't modified but have matching requested
-        // specs This needs to happen even if the transaction is empty
+        // Update existing records that weren't modified (and aren't ignored)
+        // when requested specs are provided. This needs to happen even if the
+        // transaction is empty.
         if let Some(spec_mapping) = &spec_mapping {
+            let ignored_packages = self.ignored_packages.as_ref();
+            let records_to_update = transaction
+                .unchanged_packages()
+                .par_iter()
+                .filter(|record| {
+                    ignored_packages.is_none_or(|ignored| !ignored.contains(record.name()))
+                });
             // We have requested_specs (even if empty), so update/clear as needed
-            update_existing_records(transaction.unchanged_packages(), spec_mapping, &prefix)?;
+            update_existing_records(records_to_update, spec_mapping, &prefix)?;
         }
 
         // If the transaction is empty we can short-circuit the installation
@@ -1966,6 +1974,97 @@ mod tests {
             installation_result.transaction.operations.is_empty(),
             "No operations should be performed on ignored packages"
         );
+    }
+
+    #[tokio::test]
+    async fn test_ignored_packages_preserve_requested_specs() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        // Install the package with an initial requested spec.
+        let initial_spec = MatchSpec::from_str("empty >=0.1.0", Strict).unwrap();
+        install_and_verify_success(
+            Installer::new().with_requested_specs(vec![initial_spec]),
+            &target_prefix,
+            repo_record.clone(),
+        )
+        .await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+
+        let ignored_packages = HashSet::from_iter([repo_record.package_record.name.clone()]);
+
+        // 1. Empty desired packages + empty requested_specs must leave the
+        // ignored package's requested_specs untouched instead of clearing it.
+        let result = Installer::new()
+            .with_ignored_packages(ignored_packages.clone())
+            .with_requested_specs(vec![])
+            .install(&target_prefix, Vec::<RepoDataRecord>::new())
+            .await
+            .unwrap();
+        assert!(result.transaction.operations.is_empty());
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+
+        // 2. Same package present in desired + a new spec must not overwrite
+        // the ignored package, while a non-ignored unchanged package in the
+        // same prefix still gets its requested_specs updated.
+        let mut other_repo = repo_record.clone();
+        other_repo.package_record.name = "other".parse().unwrap();
+        other_repo.identifier = "other-0.1.0-h4616a5c_0.conda".parse().unwrap();
+        let other_meta_path = get_meta_file_path(&target_prefix, &other_repo);
+        PrefixRecord::from_repodata_record(other_repo.clone(), Vec::new())
+            .write_to_path(&other_meta_path, true)
+            .unwrap();
+
+        let other_spec = MatchSpec::from_str("other >=0.1.0", Strict).unwrap();
+        let empty_new_spec = MatchSpec::from_str("empty >=0.2.0", Strict).unwrap();
+        Installer::new()
+            .with_ignored_packages(ignored_packages.clone())
+            .with_requested_specs(vec![other_spec, empty_new_spec])
+            .install(&target_prefix, vec![repo_record.clone(), other_repo])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+        assert_eq!(
+            read_prefix_record(&other_meta_path).requested_specs,
+            vec!["other >=0.1.0"]
+        );
+
+        // 3. Deprecated requested_spec on an ignored package must not be cleared
+        // or migrated.
+        #[allow(deprecated)]
+        let legacy_record = PrefixRecord {
+            repodata_record: repo_record.clone(),
+            requested_spec: Some("empty >=0.1.0".to_string()),
+            requested_specs: Vec::new(),
+            ..PrefixRecord::from_repodata_record(repo_record, Vec::new())
+        };
+        legacy_record.write_to_path(&meta_file_path, true).unwrap();
+
+        Installer::new()
+            .with_ignored_packages(ignored_packages)
+            .with_requested_specs(vec![])
+            .install(&target_prefix, Vec::<RepoDataRecord>::new())
+            .await
+            .unwrap();
+
+        let reloaded = read_prefix_record(&meta_file_path);
+        #[allow(deprecated)]
+        {
+            assert_eq!(reloaded.requested_spec.as_deref(), Some("empty >=0.1.0"));
+        }
+        assert!(reloaded.requested_specs.is_empty());
     }
 
     #[tokio::test]
