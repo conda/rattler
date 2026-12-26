@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.18](https://github.com/conda/rattler/compare/rattler_shell-v0.29.17...rattler_shell-v0.29.18) - 2026-12-26
+
+### Other
+
+- updated the following local packages: rattler_conda_types
+
 ## [0.29.17](https://github.com/conda/rattler/compare/rattler_shell-v0.29.16...rattler_shell-v0.29.17) - 2026-12-17
 
 ### Other
