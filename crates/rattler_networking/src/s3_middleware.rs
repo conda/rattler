@@ -304,17 +304,15 @@ impl S3 {
             s3_config_builder.set_region(sdk_config.region().cloned());
 
             // Infer if we expect path-style addressing from the endpoint URL.
-            if let Some(endpoint_url) = sdk_config.endpoint_url() {
-                // If the endpoint URL is localhost, we probably have to use path-style
-                // addressing. xref: https://github.com/awslabs/aws-sdk-rust/issues/1230
-                if endpoint_url.starts_with("http://localhost") {
-                    s3_config_builder = s3_config_builder.force_path_style(true);
-                }
-                // same with cloudflare R2
-                if let Ok(parsed) = Url::parse(endpoint_url)
-                    && let Some(host) = parsed.host_str()
-                    && (host == "r2.cloudflarestorage.com"
-                        || host.ends_with(".r2.cloudflarestorage.com"))
+            if let Some(endpoint_url) = sdk_config.endpoint_url()
+                && let Ok(parsed) = Url::parse(endpoint_url)
+                && let Some(host) = parsed.host_str()
+            {
+                // If the endpoint URL is localhost or Cloudflare R2, we probably have to use
+                // path-style addressing. xref: https://github.com/awslabs/aws-sdk-rust/issues/1230
+                if host == "localhost"
+                    || host == "r2.cloudflarestorage.com"
+                    || host.ends_with(".r2.cloudflarestorage.com")
                 {
                     s3_config_builder = s3_config_builder.force_path_style(true);
                 }
@@ -519,6 +517,34 @@ mod tests {
             presigned
                 .to_string()
                 .starts_with("https://my-account.r2.cloudflarestorage.com/rattler-s3-testing/channel/noarch/repodata.json?"),
+            "Unexpected presigned URL: {presigned:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_presigned_s3_request_localhost_endpoint_url() {
+        let s3 = S3::new(HashMap::new(), AuthenticationStorage::empty());
+        let presigned = async_with_vars(
+            [
+                ("AWS_ACCESS_KEY_ID", Some("minioadmin")),
+                ("AWS_SECRET_ACCESS_KEY", Some("minioadmin")),
+                ("AWS_REGION", Some("eu-central-1")),
+                ("AWS_ENDPOINT_URL", Some("https://localhost:9000")),
+            ],
+            async {
+                s3.generate_presigned_s3_url(
+                    Url::parse("s3://rattler-s3-testing/channel/noarch/repodata.json").unwrap(),
+                    &Method::GET,
+                )
+                .await
+                .unwrap()
+            },
+        )
+        .await;
+        assert!(
+            presigned.to_string().starts_with(
+                "https://localhost:9000/rattler-s3-testing/channel/noarch/repodata.json?"
+            ),
             "Unexpected presigned URL: {presigned:?}"
         );
     }
