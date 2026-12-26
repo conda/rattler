@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.4.0...rattler_virtual_package_detectors-v0.5.0) - 2026-12-26
+
+### Fixed
+
+- *(conda-types)* [**breaking**] harden paths in paths.json and enforce normalization ([#3400](https://github.com/conda/rattler/pull/3400))
+
 ## [0.4.0](https://github.com/conda/rattler/compare/rattler_virtual_package_detectors-v0.3.15...rattler_virtual_package_detectors-v0.4.0) - 2026-12-17
 
 ### Added
