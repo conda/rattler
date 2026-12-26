@@ -2435,18 +2435,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fs4"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
-dependencies = [
- "fs-err",
- "rustix 1.1.7",
- "tokio",
- "windows-sys 0.101.0",
-]
-
-[[package]]
 name = "fslock"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5428,7 +5416,6 @@ dependencies = [
  "dashmap",
  "dirs",
  "fs-err",
- "fs4",
  "futures",
  "hex",
  "itertools 0.15.0",

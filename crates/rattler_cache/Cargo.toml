@@ -23,7 +23,6 @@ dashmap = { workspace = true }
 dirs = { workspace = true }
 futures = { workspace = true }
 fs-err = { workspace = true }
-fs4 = { workspace = true, features = ["fs-err3-tokio", "tokio"] }
 itertools = { workspace = true }
 parking_lot = { workspace = true }
 rattler_conda_types = { workspace = true, default-features = false }
