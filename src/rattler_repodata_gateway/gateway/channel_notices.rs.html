@@ -234,12 +234,12 @@
 <a href=#232 id=232 data-nosnippet>232</a>            <span class="prelude-val">Ok</span>(response) =&gt; <span class="kw">match </span>response.error_for_status() {
 <a href=#233 id=233 data-nosnippet>233</a>                <span class="prelude-val">Ok</span>(response) =&gt; response,
 <a href=#234 id=234 data-nosnippet>234</a>                <span class="prelude-val">Err</span>(err) =&gt; {
-<a href=#235 id=235 data-nosnippet>235</a>                    <span class="macro">tracing::debug!</span>(url = %url.clone().redact(), <span class="string">"failed to fetch channel notices: {err}"</span>);
+<a href=#235 id=235 data-nosnippet>235</a>                    <span class="macro">tracing::debug!</span>(url = %url.clone().redact(), <span class="string">"failed to fetch channel notices: {}"</span>, err.redact());
 <a href=#236 id=236 data-nosnippet>236</a>                    <span class="kw">return </span>NoticeFetch::failed();
 <a href=#237 id=237 data-nosnippet>237</a>                }
 <a href=#238 id=238 data-nosnippet>238</a>            },
 <a href=#239 id=239 data-nosnippet>239</a>            <span class="prelude-val">Err</span>(err) =&gt; {
-<a href=#240 id=240 data-nosnippet>240</a>                <span class="macro">tracing::debug!</span>(url = %url.clone().redact(), <span class="string">"failed to fetch channel notices: {err}"</span>);
+<a href=#240 id=240 data-nosnippet>240</a>                <span class="macro">tracing::debug!</span>(url = %url.clone().redact(), <span class="string">"failed to fetch channel notices: {}"</span>, err.redact());
 <a href=#241 id=241 data-nosnippet>241</a>                <span class="kw">return </span>NoticeFetch::failed();
 <a href=#242 id=242 data-nosnippet>242</a>            }
 <a href=#243 id=243 data-nosnippet>243</a>        };
