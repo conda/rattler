@@ -90,8 +90,15 @@ impl NetRcStorage {
 
     /// Constructs a new [`NetRcStorage`] by reading the `.netrc` file at the given path. Returns
     /// an error if reading from the file failed or if parsing the file failed.
+    ///
+    /// Lines starting with `#` are ignored, like `curl` does.
     pub fn from_path(path: &Path) -> Result<Self, NetRcStorageError> {
-        let content = std::fs::read_to_string(path)?;
+        // The released versions of `netrc_rs` fail to parse comments.
+        let content = std::fs::read_to_string(path)?
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
         let netrc = Netrc::parse(content, false).map_err(NetRcStorageError::ParseError)?;
         let machines = netrc
             .machines
@@ -190,6 +197,34 @@ mod tests {
         );
 
         assert_eq!(storage.get("test_unknown").unwrap(), None);
+    }
+
+    #[test]
+    fn test_comment_lines_are_ignored() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(".netrc-comments");
+        std::fs::write(
+            &path,
+            "# first comment\n\
+             machine one login user1 password #pass#1\n\
+             \t# machine two login old password old\n\
+             machine two\n\
+             login user2\n\
+             # comment inside an entry\n\
+             password pass2\n",
+        )
+        .unwrap();
+
+        let storage = NetRcStorage::from_path(&path).unwrap();
+        for (host, username, password) in [("one", "user1", "#pass#1"), ("two", "user2", "pass2")] {
+            assert_eq!(
+                storage.get(host).unwrap(),
+                Some(Authentication::BasicHTTP {
+                    username: username.to_string(),
+                    password: password.to_string(),
+                })
+            );
+        }
     }
 
     #[test]
