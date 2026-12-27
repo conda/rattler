@@ -3,7 +3,7 @@ use std::future::Future;
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 #[cfg(feature = "gateway")]
-use rattler_conda_types::{Channel, RepodataRevisions};
+use rattler_conda_types::{Channel, RepodataRevisions, Subdir};
 #[cfg(feature = "sparse")]
 use rattler_conda_types::{RepodataRevision, RepodataRevisionMetadata};
 #[cfg(feature = "gateway")]
@@ -58,6 +58,20 @@ impl std::fmt::Display for UnsupportedRepodataRevision {
     }
 }
 
+/// The outcome of a completed download or subdir fetch reported to
+/// [`DownloadReporter`] / [`Reporter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadOutcome {
+    /// The resource was downloaded from the remote server.
+    Downloaded,
+    /// The cached resource was fresh or validated as unmodified (e.g. HTTP 304).
+    CacheHit,
+    /// The remote server returned 404 Not Found (or equivalent missing status).
+    NotFound,
+    /// The download failed or was cancelled before completing.
+    Failed,
+}
+
 /// A trait that enables being notified of download progress.
 pub trait DownloadReporter: Send + Sync {
     /// Called when a download of a file started.
@@ -87,12 +101,47 @@ pub trait DownloadReporter: Send + Sync {
     ///
     /// The `index` parameter is the index returned by `on_download_start`.
     fn on_download_complete(&self, _url: &Url, _index: usize) {}
+
+    /// Called when the download of a file finished with a [`DownloadOutcome`].
+    ///
+    /// By default this delegates to [`Self::on_download_complete`] for backwards
+    /// compatibility.
+    fn on_download_complete_with_outcome(
+        &self,
+        url: &Url,
+        index: usize,
+        _outcome: DownloadOutcome,
+    ) {
+        self.on_download_complete(url, index);
+    }
 }
 
 /// A trait that enables being notified of repodata fetching progress.
 pub trait Reporter: Send + Sync {
     /// Returns a reporter for downloading files.
     fn download_reporter(&self) -> Option<&dyn DownloadReporter>;
+
+    /// Called when fetching repodata for a channel subdirectory starts.
+    ///
+    /// Returns an index that can be used to identify the subdirectory in
+    /// [`Self::on_subdir_complete`].
+    #[cfg(feature = "gateway")]
+    fn on_subdir_start(&self, _channel: &Channel, _subdir: Subdir) -> usize {
+        0
+    }
+
+    /// Called when fetching repodata for a channel subdirectory finishes.
+    ///
+    /// The `index` parameter is the index returned by [`Self::on_subdir_start`].
+    #[cfg(feature = "gateway")]
+    fn on_subdir_complete(
+        &self,
+        _channel: &Channel,
+        _subdir: Subdir,
+        _index: usize,
+        _outcome: DownloadOutcome,
+    ) {
+    }
 
     /// Called when a channel advertises a repodata revision layout this client
     /// does not support.
@@ -141,6 +190,7 @@ pub(crate) fn report_unsupported_repodata_revisions(
 pub(crate) struct DownloadProgressGuard<'a> {
     reporter: Option<(&'a dyn DownloadReporter, usize)>,
     url: Url,
+    outcome: DownloadOutcome,
 }
 
 impl<'a> DownloadProgressGuard<'a> {
@@ -149,6 +199,7 @@ impl<'a> DownloadProgressGuard<'a> {
         Self {
             reporter: reporter.map(|reporter| (reporter, reporter.on_download_start(url))),
             url: url.clone(),
+            outcome: DownloadOutcome::Failed,
         }
     }
 
@@ -157,19 +208,67 @@ impl<'a> DownloadProgressGuard<'a> {
         self.reporter
     }
 
-    /// Reports the download complete under `url`, which can differ from the
-    /// requested url, for example after a redirect.
-    pub(crate) fn finish(mut self, url: &Url) {
-        // We transfer ownership into finish, do not return it
+    /// Reports the download complete as [`DownloadOutcome::Downloaded`] under
+    /// `url`, which can differ from the requested url, for example after a
+    /// redirect.
+    pub(crate) fn finish(self, url: &Url) {
+        self.finish_with(url, DownloadOutcome::Downloaded);
+    }
+
+    /// Reports the download complete with an explicit [`DownloadOutcome`] under
+    /// `url`.
+    pub(crate) fn finish_with(mut self, url: &Url, outcome: DownloadOutcome) {
+        // We transfer ownership into finish_with, do not return it
         // => force a "drop()" that completes the reporter.
         self.url = url.clone();
+        self.outcome = outcome;
     }
 }
 
 impl Drop for DownloadProgressGuard<'_> {
     fn drop(&mut self) {
         if let Some((reporter, index)) = self.reporter {
-            reporter.on_download_complete(&self.url, index);
+            reporter.on_download_complete_with_outcome(&self.url, index, self.outcome);
+        }
+    }
+}
+
+/// Reports a subdir fetch to a [`Reporter`] and reports it complete when
+/// dropped, so a cancelled or failed fetch does not leave a subdir progress bar
+/// open forever.
+#[cfg(feature = "gateway")]
+pub(crate) struct SubdirProgressGuard<'a> {
+    reporter: Option<(&'a dyn Reporter, usize)>,
+    channel: &'a Channel,
+    subdir: Subdir,
+    outcome: DownloadOutcome,
+}
+
+#[cfg(feature = "gateway")]
+impl<'a> SubdirProgressGuard<'a> {
+    pub(crate) fn start(
+        reporter: Option<&'a dyn Reporter>,
+        channel: &'a Channel,
+        subdir: Subdir,
+    ) -> Self {
+        Self {
+            reporter: reporter.map(|r| (r, r.on_subdir_start(channel, subdir))),
+            channel,
+            subdir,
+            outcome: DownloadOutcome::Failed,
+        }
+    }
+
+    pub(crate) fn finish(mut self, outcome: DownloadOutcome) {
+        self.outcome = outcome;
+    }
+}
+
+#[cfg(feature = "gateway")]
+impl Drop for SubdirProgressGuard<'_> {
+    fn drop(&mut self) {
+        if let Some((reporter, index)) = self.reporter {
+            reporter.on_subdir_complete(self.channel, self.subdir, index, self.outcome);
         }
     }
 }

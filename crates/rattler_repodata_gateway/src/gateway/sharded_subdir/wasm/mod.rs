@@ -35,6 +35,7 @@ pub struct ShardedSubdir {
     package_base_url: Url,
     sharded_repodata: ShardedRepodata,
     concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
+    pub(in crate::gateway) outcome: crate::DownloadOutcome,
 }
 
 impl ShardedSubdir {
@@ -112,6 +113,7 @@ impl ShardedSubdir {
             package_base_url: add_trailing_slash(&package_base_url).into_owned(),
             sharded_repodata,
             concurrent_requests_semaphore,
+            outcome: crate::DownloadOutcome::Downloaded,
         })
     }
 }

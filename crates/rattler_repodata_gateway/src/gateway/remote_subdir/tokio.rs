@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::{
-    Reporter,
-    fetch::{FetchRepoDataError, FetchRepoDataOptions, Variant, fetch_repo_data},
+    DownloadOutcome, Reporter,
+    fetch::{CacheResult, FetchRepoDataError, FetchRepoDataOptions, Variant, fetch_repo_data},
     gateway::{
         GatewayError, SourceConfig, error::SubdirNotFoundError, local_subdir::LocalSubdirClient,
     },
@@ -15,6 +15,7 @@ use rattler_networking::LazyClient;
 
 pub struct RemoteSubdirClient {
     pub(super) sparse: LocalSubdirClient,
+    pub(in crate::gateway) outcome: DownloadOutcome,
 }
 
 impl RemoteSubdirClient {
@@ -54,6 +55,13 @@ impl RemoteSubdirClient {
             e => GatewayError::FetchRepoDataError(e),
         })?;
 
+        let outcome = match repodata.cache_result {
+            CacheResult::CacheHit | CacheResult::CacheHitAfterFetch => DownloadOutcome::CacheHit,
+            CacheResult::CacheOutdated | CacheResult::CacheNotPresent => {
+                DownloadOutcome::Downloaded
+            }
+        };
+
         // Create a new sparse repodata client that can be used to read records from the
         // repodata.
         let sparse = simple_spawn_blocking::tokio::run_blocking_task(move || {
@@ -65,7 +73,7 @@ impl RemoteSubdirClient {
         })
         .await?;
 
-        Ok(Self { sparse })
+        Ok(Self { sparse, outcome })
     }
 
     /// Clears the on-disk cache for the given channel and platform.

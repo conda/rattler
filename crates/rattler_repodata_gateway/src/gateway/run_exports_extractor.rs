@@ -229,12 +229,16 @@ impl RunExportExtractor {
                     }
                 };
 
+                download.finish(&url);
                 Ok(run_exports)
             }
             Err(err) if err.status() != Some(StatusCode::NOT_FOUND) => {
                 Err(RunExportExtractorError::Request(url, err))
             }
-            _ => Ok(None),
+            _ => {
+                download.finish_with(&url, crate::DownloadOutcome::NotFound);
+                Ok(None)
+            }
         }
     }
 
@@ -276,12 +280,16 @@ impl RunExportExtractor {
                         ));
                     }
                 };
+                download.finish(&url);
                 Ok(run_exports)
             }
             Err(err) if err.status() != Some(StatusCode::NOT_FOUND) => {
                 Err(RunExportExtractorError::Request(url, err))
             }
-            _ => Ok(None),
+            _ => {
+                download.finish_with(&url, crate::DownloadOutcome::NotFound);
+                Ok(None)
+            }
         }
     }
 

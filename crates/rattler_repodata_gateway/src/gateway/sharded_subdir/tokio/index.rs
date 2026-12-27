@@ -8,7 +8,7 @@ use crate::{
         error::SubdirNotFoundError,
         sharded_subdir::{decode_zst_bytes_async, is_missing_sharded_repodata_status},
     },
-    reporter::{DownloadProgressGuard, ResponseReporterExt},
+    reporter::{DownloadOutcome, DownloadProgressGuard, ResponseReporterExt},
     utils::url_to_cache_filename,
 };
 use async_fd_lock::{LockWrite, RwLockWriteGuard};
@@ -52,7 +52,7 @@ pub async fn fetch_index(
     cache_freshness: CacheFreshness,
     concurrent_requests_semaphore: Option<Arc<tokio::sync::Semaphore>>,
     reporter: Option<&dyn Reporter>,
-) -> Result<ShardedRepodata, GatewayError> {
+) -> Result<(ShardedRepodata, DownloadOutcome), GatewayError> {
     async fn from_response(
         mut cache_file: RwLockWriteGuard<File>,
         cache_path: &Path,
@@ -60,7 +60,7 @@ pub async fn fetch_index(
         response: Response,
         download: DownloadProgressGuard<'_>,
         permit: Option<tokio::sync::SemaphorePermit<'_>>,
-    ) -> Result<ShardedRepodata, GatewayError> {
+    ) -> Result<(ShardedRepodata, DownloadOutcome), GatewayError> {
         let response = response.error_for_status()?;
         if !response.status().is_success() {
             let mut url = response.url().clone().redact();
@@ -117,7 +117,7 @@ pub async fn fetch_index(
         // Parse and write the file to disk concurrently
         let (_, sharded_index) = tokio::try_join!(cache_fut, parse_fut)?;
 
-        Ok(sharded_index)
+        Ok((sharded_index, DownloadOutcome::Downloaded))
     }
 
     // Fetch the sharded repodata from the remote server
@@ -176,7 +176,7 @@ pub async fn fetch_index(
                     "using locally cached shard index for {}",
                     channel_base_url.clone().redact()
                 );
-                return Ok(shard_index);
+                return Ok((shard_index, DownloadOutcome::CacheHit));
             }
         } else {
             let now = SystemTime::now();
@@ -223,7 +223,7 @@ pub async fn fetch_index(
                     }
                     if let Ok(shard_index) = read_shard_index_from_reader(&mut cache_reader).await {
                         tracing::debug!("shard index cache hit");
-                        return Ok(shard_index);
+                        return Ok((shard_index, DownloadOutcome::CacheHit));
                     }
                 }
                 Some(BeforeRequest::Stale {
@@ -311,7 +311,7 @@ pub async fn fetch_index(
                                 )
                             })?;
 
-                        download.finish(response.url());
+                        download.finish_with(response.url(), DownloadOutcome::NotFound);
 
                         // Return SubdirNotFoundError to trigger fallback
                         return Err(create_subdir_not_found_error(channel_base_url));
@@ -323,7 +323,7 @@ pub async fn fetch_index(
                         SystemTime::now(),
                     ) {
                         AfterResponse::NotModified(policy, _) => {
-                            download.finish(response.url());
+                            download.finish_with(response.url(), DownloadOutcome::CacheHit);
 
                             match read_shard_index_with_bytes(&mut cache_reader).await {
                                 Ok((shard_index, bytes)) => {
@@ -346,7 +346,7 @@ pub async fn fetch_index(
                                         )
                                     })?;
                                     tracing::debug!("shard index cache was not modified");
-                                    return Ok(shard_index);
+                                    return Ok((shard_index, DownloadOutcome::CacheHit));
                                 }
                                 Err(error) => {
                                     tracing::warn!(
@@ -440,6 +440,8 @@ pub async fn fetch_index(
                     e,
                 )
             })?;
+
+        download.finish_with(response.url(), DownloadOutcome::NotFound);
 
         // Return SubdirNotFoundError to trigger fallback
         return Err(create_subdir_not_found_error(channel_base_url));

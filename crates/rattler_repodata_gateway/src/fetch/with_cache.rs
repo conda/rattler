@@ -27,7 +27,7 @@ use crate::{
         CacheAction, CacheFreshness, FetchRepoDataError, RepoDataNotFoundError, Variant,
         cache::{CacheHeaders, Expiring, RepoDataState},
     },
-    reporter::{DownloadProgressGuard, DownloadReporter, ResponseReporterExt},
+    reporter::{DownloadOutcome, DownloadProgressGuard, DownloadReporter, ResponseReporterExt},
     utils::{AsyncEncoding, Encoding, LockedFile},
 };
 
@@ -383,6 +383,7 @@ pub async fn fetch_repo_data(
                     last_not_found = Some(RepoDataNotFoundError::from(
                         response.error_for_status().unwrap_err(),
                     ));
+                    download.finish_with(&repo_data_url, DownloadOutcome::NotFound);
                     continue 'candidates;
                 }
                 Ok(response) => response.error_for_status()?,
@@ -394,6 +395,7 @@ pub async fn fetch_repo_data(
             // If the content didn't change, simply return whatever we have on disk.
             if response.status() == StatusCode::NOT_MODIFIED {
                 tracing::debug!("repodata was unmodified");
+                download.finish_with(&repo_data_url, DownloadOutcome::CacheHit);
 
                 // Update the cache on disk with any new findings. Headers sent
                 // with the `304` replace the stored ones, others are kept.
