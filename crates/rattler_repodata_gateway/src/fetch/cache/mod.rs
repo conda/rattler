@@ -90,7 +90,8 @@ pub struct Expiring<T> {
 }
 
 impl<T> Expiring<T> {
-    pub fn value(&self, expiration: jiff::Span) -> Option<&T> {
+    /// Returns the value if it was checked less than `expiration` ago.
+    pub fn value(&self, expiration: jiff::SignedDuration) -> Option<&T> {
         let now = jiff::Timestamp::now();
         let expires_at = match self.last_checked.checked_add(expiration) {
             Ok(t) => t,

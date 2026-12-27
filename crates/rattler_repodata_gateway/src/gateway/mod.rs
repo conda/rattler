@@ -500,7 +500,7 @@ impl GatewayInner {
     /// error.
     ///
     /// Set `allow_sharded` to false to force full repodata scans.
-    #[instrument(skip(self, reporter, channel), fields(channel = %channel.base_url), err(level = Level::INFO))]
+    #[instrument(skip(self, reporter, channel), fields(channel = %channel.canonical_name()), err(level = Level::INFO))]
     async fn get_or_create_subdir(
         &self,
         channel: &Channel,
@@ -956,6 +956,59 @@ mod test {
         let gateway = Gateway::new();
         assert!(gateway.channel_notices([&channel]).await.is_empty());
         server.abort();
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn test_credentials_are_redacted_from_logs() {
+        // The repodata does not exist, and fetching the notices fails.
+        let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+            if uri.path().ends_with("notices.json") {
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                axum::http::StatusCode::NOT_FOUND
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let channel = Channel::from_url(
+            Url::parse(&format!(
+                "http://user:secret-password@{address}/t/secret-token/channel/"
+            ))
+            .unwrap(),
+        );
+
+        for cache_action in [CacheAction::CacheOrFetch, CacheAction::ForceCacheOnly] {
+            let cache_dir = tempfile::tempdir().unwrap();
+            let gateway = Gateway::builder()
+                .with_cache_dir(cache_dir.path())
+                .with_channel_config(crate::ChannelConfig {
+                    default: SourceConfig {
+                        cache_action,
+                        ..SourceConfig::default()
+                    },
+                    ..crate::ChannelConfig::default()
+                })
+                .finish();
+            assert!(gateway.channel_notices([&channel]).await.is_empty());
+            gateway
+                .query(
+                    vec![channel.clone()],
+                    vec![Subdir::NoArch],
+                    vec![PackageName::from_str("some-package").unwrap()].into_iter(),
+                )
+                .await
+                .unwrap_err();
+        }
+        server.abort();
+
+        assert!(logs_contain("failed to fetch channel notices"));
+        assert!(logs_contain("sharded repodata seems to be missing"));
+        assert!(logs_contain("no sharded repodata index is cached"));
+        assert!(!logs_contain("secret-password"));
+        assert!(!logs_contain("secret-token"));
     }
 
     #[tokio::test]

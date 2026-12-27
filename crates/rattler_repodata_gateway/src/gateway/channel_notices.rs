@@ -232,12 +232,12 @@ impl GatewayInner {
             Ok(response) => match response.error_for_status() {
                 Ok(response) => response,
                 Err(err) => {
-                    tracing::debug!(url = %url.clone().redact(), "failed to fetch channel notices: {err}");
+                    tracing::debug!(url = %url.clone().redact(), "failed to fetch channel notices: {}", err.redact());
                     return NoticeFetch::failed();
                 }
             },
             Err(err) => {
-                tracing::debug!(url = %url.clone().redact(), "failed to fetch channel notices: {err}");
+                tracing::debug!(url = %url.clone().redact(), "failed to fetch channel notices: {}", err.redact());
                 return NoticeFetch::failed();
             }
         };
