@@ -254,7 +254,7 @@ pub async fn fetch_repo_data(
                 // OR, The cache doesn't match the repodata.json that is on disk. This means the
                 // cache is not usable.
                 // OR, No cache available at all, and we cant refresh the data.
-                return Err(FetchRepoDataError::NoCacheAvailable(subdir_url.clone()));
+                return Err(FetchRepoDataError::NoCacheAvailable(subdir_url.redact()));
             }
             (
                 ValidatedCacheState::OutOfDate(cache_state)
@@ -328,7 +328,7 @@ pub async fn fetch_repo_data(
         candidates.remove(0);
 
         // Construct the HTTP request
-        tracing::debug!("fetching '{}'", &repo_data_url);
+        tracing::debug!("fetching '{}'", repo_data_url.clone().redact());
         let request_builder = client.client().get(repo_data_url.clone());
 
         let mut headers = HeaderMap::default();
@@ -727,7 +727,8 @@ pub async fn check_variant_availability(
 /// network failure or a `503` response. Such a result may be temporary so it
 /// must not be cached.
 async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<Expiring<bool>> {
-    tracing::debug!("checking availability of '{url}'");
+    let redacted_url = url.clone().redact();
+    tracing::debug!("checking availability of '{redacted_url}'");
 
     let is_available = if url.scheme() == "file" {
         // If the url is a file url we can simply check if the file exists.
@@ -737,7 +738,7 @@ async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<E
             Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
             Err(e) => {
                 tracing::warn!(
-                    "failed to determine if '{url}' exists: {e}. Assuming its unavailable.."
+                    "failed to determine if '{redacted_url}' exists: {e}. Assuming its unavailable.."
                 );
                 None
             }
@@ -749,14 +750,15 @@ async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<E
             Ok(response) if response.status() == StatusCode::NOT_FOUND => Some(false),
             Ok(response) => {
                 tracing::debug!(
-                    "HEAD request on '{url}' returned {}. Assuming its unavailable for now..",
+                    "HEAD request on '{redacted_url}' returned {}. Assuming its unavailable for now..",
                     response.status()
                 );
                 None
             }
             Err(e) => {
                 tracing::warn!(
-                    "failed to perform HEAD request on '{url}': {e}. Assuming its unavailable.."
+                    "failed to perform HEAD request on '{redacted_url}': {}. Assuming its unavailable..",
+                    e.redact()
                 );
                 None
             }
@@ -765,7 +767,7 @@ async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<E
 
     is_available.map(|value| {
         tracing::debug!(
-            "'{url}' seems to be {}",
+            "'{redacted_url}' seems to be {}",
             if value { "available" } else { "unavailable" }
         );
         Expiring {
@@ -1034,7 +1036,7 @@ mod test {
     use crate::{
         DownloadReporter, Reporter,
         fetch::{
-            CacheFreshness, FetchRepoDataError, RepoDataNotFoundError,
+            CacheAction, CacheFreshness, FetchRepoDataError, RepoDataNotFoundError,
             cache::{CacheHeaders, RepoDataState},
             with_cache::{
                 CacheResult, CachedRepoData, FetchRepoDataOptions, ValidatedCacheState,
@@ -1699,6 +1701,41 @@ mod test {
         *channel.zst_failure.lock().await = Some(StatusCode::FORBIDDEN);
         assert_eq!(channel.fetch().await, ("/repodata.json".to_owned(), None));
         assert_eq!(channel.zst_probes(), 1);
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_credentials_are_redacted_from_logs() {
+        // Nothing listens on the port once the listener is dropped, so every
+        // request fails and is logged.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!(
+            "http://user:secret-password@{}/t/secret-token/channel/",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        drop(listener);
+
+        for cache_action in [CacheAction::CacheOrFetch, CacheAction::UseCacheOnly] {
+            let cache_dir = TempDir::new().unwrap();
+            let result = fetch_repo_data(
+                url.clone(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_action,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+            .await;
+            assert!(result.is_err());
+        }
+
+        assert!(logs_contain("failed to perform HEAD request"));
+        assert!(logs_contain("no usable repodata cache"));
+        assert!(!logs_contain("secret-password"));
+        assert!(!logs_contain("secret-token"));
     }
 
     #[tracing_test::traced_test]
