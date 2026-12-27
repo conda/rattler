@@ -406,6 +406,9 @@ pub struct CondaDependencyProvider<'a> {
     /// Holds all the cached candidates for each package name.
     records: HashMap<NameId, Candidates>,
 
+    /// Lower-tier records that only a `channel::name` requirement may select.
+    lower_tier: HashSet<SolvableId>,
+
     /// Caches the records of each package grouped by version, so a version spec
     /// is tested once per version.
     version_index: RefCell<VersionIndex<'a>>,
@@ -523,6 +526,9 @@ impl<'a> CondaDependencyProvider<'a> {
             .filter(|spec| spec.channel.is_some())
             .collect::<Vec<_>>();
 
+        // Records from a lower tier that stay available to qualified requirements.
+        let mut lower_tier = HashSet::new();
+
         // Hashmap that maps the package name to the priority tier it was first found in.
         // Only maintained (and consulted) for [`ChannelPriority::Strict`].
         let mut package_name_found_in_tier = HashMap::<&str, PriorityTier<'a>>::new();
@@ -546,6 +552,16 @@ impl<'a> CondaDependencyProvider<'a> {
         let multi_channels: HashSet<&'a str> = repodata
             .iter()
             .filter_map(|repo_data| repo_data.multi_channel)
+            .collect();
+
+        // Names that some dependency asks for as `channel::name`.
+        let qualified_names: HashSet<String> = repodata
+            .iter()
+            .flat_map(|repo_data| repo_data.records.iter())
+            .flat_map(|record| record.package_record.depends.iter())
+            .filter_map(|dep| dep.split_once("::"))
+            .filter_map(|(_, rest)| rest.split([' ', '[', '<', '>', '=', '!', '~']).next())
+            .map(str::to_lowercase)
             .collect();
 
         // Add additional records
@@ -715,7 +731,12 @@ impl<'a> CondaDependencyProvider<'a> {
                     {
                         std::collections::hash_map::Entry::Occupied(first_tier) => {
                             // Add the record to the excluded list when it is from a different tier.
-                            if *first_tier.get() != tier {
+                            if *first_tier.get() != tier
+                                && qualified_names
+                                    .contains(record.package_record.name.as_normalized())
+                            {
+                                lower_tier.insert(solvable_id);
+                            } else if *first_tier.get() != tier {
                                 if let Some(channel) = &record.channel {
                                     tracing::debug!(
                                         "Ignoring '{}' from '{}' because of strict channel priority.",
@@ -828,6 +849,7 @@ impl<'a> CondaDependencyProvider<'a> {
             pool,
             name_to_condition: RefCell::default(),
             records,
+            lower_tier,
             version_index: RefCell::default(),
             dependency_tiebreak_cache: RefCell::default(),
             version_ranks: RefCell::default(),
@@ -1360,6 +1382,7 @@ impl DependencyProvider for CondaDependencyProvider<'_> {
                 &self.pool,
                 &self.records,
                 self.pool.resolve_version_set_package_name(version_set),
+                &self.lower_tier,
                 candidates,
                 spec,
                 inverse,

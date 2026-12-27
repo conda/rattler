@@ -1,4 +1,7 @@
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use rattler_conda_types::{
     GenericVirtualPackage, Matches, NamelessMatchSpec, Version, VersionSpec,
@@ -24,11 +27,13 @@ impl<'a> VersionIndex<'a> {
     /// Returns the `candidates` that match `spec`, or the others if `inverse` is
     /// set. The version spec is tested once per group of `name`; candidates in a
     /// passing group, or in none (like virtual packages), are then matched in full.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn filter(
         &mut self,
         pool: &Pool<SolverMatchSpec<'a>, NameType>,
         records: &HashMap<NameId, Candidates>,
         name: NameId,
+        lower_tier: &HashSet<SolvableId>,
         candidates: &[SolvableId],
         spec: &NamelessMatchSpec,
         inverse: bool,
@@ -53,7 +58,12 @@ impl<'a> VersionIndex<'a> {
                 let fails_version = group.is_some_and(|group| {
                     groups.contains(&group) && !self.group_matches[(group - groups.start) as usize]
                 });
-                (!fails_version && matches_one_by_one(pool, candidate, spec)) != inverse
+                let matched = !fails_version && matches_one_by_one(pool, candidate, spec);
+                if inverse {
+                    !matched
+                } else {
+                    matched && (spec.channel.is_some() || !lower_tier.contains(&candidate))
+                }
             })
             .collect()
     }

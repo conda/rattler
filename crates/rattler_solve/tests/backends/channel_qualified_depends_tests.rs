@@ -87,13 +87,27 @@ pub(super) fn channel_qualified_depends<T: SolverImpl + Default>() {
             .channel_priority(ChannelPriority::Flexible)
             .specs(["foo"])
             .expect_present([&foo_cuda]),
+        SolverCase::new("a channel-qualified dependency is honored under strict priority")
+            .repository([foo_pkg.clone(), zlib_high.clone()])
+            .repository([zlib_low.clone()])
+            .channel_priority(ChannelPriority::Strict)
+            .specs(["foo"])
+            .expect_present([&zlib_low])
+            .expect_absent([&zlib_high]),
+        SolverCase::new("an unqualified request keeps strict priority")
+            .repository([foo_pkg.clone(), zlib_high.clone()])
+            .repository([zlib_low.clone()])
+            .channel_priority(ChannelPriority::Strict)
+            .specs(["zlib"])
+            .expect_present([&zlib_high])
+            .expect_absent([&zlib_low]),
         SolverCase::new(
-            "a channel-qualified dependency is unsatisfiable when strict priority excludes its channel",
+            "an unqualified dependency cannot use a lower channel under strict priority",
         )
-        .repository([foo_pkg.clone(), zlib_high.clone()])
+        .repository([foo_pkg.clone(), bar_pkg.clone(), zlib_high.clone()])
         .repository([zlib_low.clone()])
         .channel_priority(ChannelPriority::Strict)
-        .specs(["foo"])
+        .specs(["foo", "bar"])
         .expect_unsolvable(),
     ]);
 }
