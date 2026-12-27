@@ -9,6 +9,7 @@ use rattler_conda_types::{
     Channel, ChannelUrl, MatchSpec, Matches, PackageName, PackageNameMatcher, RepoDataRecord,
     Subdir, referenced_virtual_packages,
 };
+use rattler_redaction::Redact;
 use url::Url;
 
 use super::{
@@ -882,7 +883,7 @@ impl QueryExecutor {
                 let records = query
                     .execute()
                     .await
-                    .map_err(|e| GatewayError::DirectUrlQueryError(url.to_string(), e))?;
+                    .map_err(|e| GatewayError::DirectUrlQueryError(url.redact().to_string(), e))?;
 
                 // Check if record actually has the same name
                 if let Some(record) = records.first()
@@ -920,7 +921,7 @@ impl QueryExecutor {
     fn spawn_direct_url_fetches(&mut self) -> Result<(), GatewayError> {
         if let Some(spec) = self.direct_url_specs.first() {
             return Err(GatewayError::DirectUrlQueryNotSupported(
-                spec.url.to_string(),
+                spec.url.clone().redact().to_string(),
             ));
         }
         Ok(())

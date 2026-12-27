@@ -2,6 +2,7 @@ use std::{path::Path, sync::Arc};
 
 use file_url::url_to_path;
 use rattler_conda_types::{Channel, Subdir};
+use rattler_redaction::Redact;
 
 use crate::{
     GatewayError, Reporter, SourceConfig,
@@ -66,7 +67,8 @@ impl<'g> SubdirBuilder<'g> {
                     Ok(client) => Some(client),
                     Err(GatewayError::SubdirNotFoundError(_)) => {
                         tracing::info!(
-                            "sharded repodata seems to be missing for {url}, falling back to repodata.json files",
+                            "sharded repodata seems to be missing for {}, falling back to repodata.json files",
+                            url.clone().redact(),
                         );
                         None
                     }
@@ -76,7 +78,8 @@ impl<'g> SubdirBuilder<'g> {
                         // `repodata.json`; if it is not, the fallback reports
                         // that itself, which is the more useful error.
                         tracing::info!(
-                            "no sharded repodata index is cached for {url}, falling back to repodata.json files",
+                            "no sharded repodata index is cached for {}, falling back to repodata.json files",
+                            url.clone().redact(),
                         );
                         None
                     }

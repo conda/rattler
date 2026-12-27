@@ -14,6 +14,7 @@ use rattler_conda_types::{
     package::{DistArchiveType, RunExportsJson},
 };
 use rattler_networking::LazyClient;
+use rattler_redaction::Redact;
 use reqwest_middleware::ClientWithMiddleware;
 use thiserror::Error;
 use tokio::sync::Semaphore;
@@ -124,7 +125,7 @@ impl RunExportExtractor {
     /// `run_exports.json` file in the channel subdirectory, and if that fails,
     /// it will download the package to the cache and read the
     /// `run_exports.json` file from there.
-    #[instrument(skip_all, fields(record = %record.url.as_str()))]
+    #[instrument(skip_all, fields(record = %record.url.clone().redact()))]
     pub async fn extract(
         mut self,
         record: &RepoDataRecord,
