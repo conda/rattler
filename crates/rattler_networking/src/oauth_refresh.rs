@@ -113,6 +113,36 @@ fn stale_auth_fallback(auth: Authentication, failure: OAuthRefreshFailure) -> OA
     }
 }
 
+/// Take an exclusive lock on the file at `path`, creating it if needed. The lock
+/// is released when the returned file is dropped.
+///
+/// The holder keeps the lock while it awaits the token endpoint, so waiting for
+/// it on the async runtime could block the thread the holder needs to finish.
+/// Wait on a separate thread instead.
+#[cfg(not(target_arch = "wasm32"))]
+async fn lock_file(path: std::path::PathBuf) -> std::io::Result<std::fs::File> {
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::Builder::new()
+        .name("oauth-refresh-lock".into())
+        .spawn(move || {
+            let result = (|| {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)?;
+                file.lock()?;
+                Ok(file)
+            })();
+            // If the caller is gone, this drops the file and releases the lock.
+            let _ = sender.send(result);
+        })?;
+    receiver.await.map_err(std::io::Error::other)?
+}
+
 /// Refresh an OAuth token if it is expired (or close to expiring) and
 /// store the refreshed credential back to `storage`.
 pub(crate) async fn maybe_refresh_oauth(
@@ -133,15 +163,7 @@ pub(crate) async fn maybe_refresh_oauth(
 
     #[cfg(not(target_arch = "wasm32"))]
     let _file_lock_guard = if let Some(lock_path) = storage.oauth_refresh_lock_path() {
-        let result = (|| -> std::io::Result<fslock::LockFile> {
-            if let Some(parent) = lock_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut lock = fslock::LockFile::open(&lock_path)?;
-            lock.lock()?;
-            Ok(lock)
-        })();
-        match result {
+        match lock_file(lock_path).await {
             Ok(lock) => Some(lock),
             Err(e) => {
                 tracing::warn!("Failed to acquire cross-process OAuth refresh lock: {e}");
