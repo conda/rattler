@@ -30,8 +30,10 @@ impl std::ops::Deref for Prefix {
 
 impl Prefix {
     /// Create a new prefix, initializing it properly (creating directories, excluding from backups, etc.)
+    ///
+    /// A relative `path` is made absolute, because the prefix is written into installed files.
     pub fn create(path: impl Into<PathBuf>) -> Result<Self, std::io::Error> {
-        let path = path.into();
+        let path = std::path::absolute(path.into())?;
 
         // Create the target directory if it doesn't exist
         fs_err::create_dir_all(path.join("conda-meta"))?;

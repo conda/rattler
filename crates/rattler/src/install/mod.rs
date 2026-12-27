@@ -1669,6 +1669,43 @@ mod test {
         Ok(())
     }
 
+    /// Regression test for <https://github.com/conda/rattler/issues/1037>.
+    #[tokio::test]
+    async fn test_relative_prefix_is_patched_as_absolute_path() {
+        let package = tempdir().unwrap();
+        fs_err::write(package.path().join("config"), "root=/placeholder").unwrap();
+
+        let current_dir = std::env::current_dir().unwrap();
+        let environment = tempfile::tempdir_in(&current_dir).unwrap();
+        let relative_path = environment.path().strip_prefix(&current_dir).unwrap();
+        let prefix = Prefix::create(relative_path).unwrap();
+
+        let options = InstallOptions {
+            index_json: Some(
+                serde_json::from_str(
+                    r#"{"name":"test-pkg","version":"1.0","build":"0","build_number":0}"#,
+                )
+                .unwrap(),
+            ),
+            paths_json: Some(
+                serde_json::from_str(
+                    r#"{"paths_version":1,"paths":[{"_path":"config","path_type":"hardlink","file_mode":"text","prefix_placeholder":"/placeholder"}]}"#,
+                )
+                .unwrap(),
+            ),
+            platform: Some(Subdir::Linux64),
+            ..InstallOptions::default()
+        };
+        link_package(package.path(), &prefix, &InstallDriver::default(), options)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fs_err::read_to_string(environment.path().join("config")).unwrap(),
+            format!("root={}", environment.path().display())
+        );
+    }
+
     /// `link_package_sync` runs the per-file linking in parallel via rayon,
     /// so its result must be sorted by `relative_path` before returning to
     /// produce reproducible `conda-meta/<package>.json` files.
