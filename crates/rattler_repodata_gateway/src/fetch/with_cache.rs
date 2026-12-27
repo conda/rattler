@@ -370,22 +370,34 @@ pub async fn fetch_repo_data(
         loop {
             let request_start_time = SystemTime::now();
             let response = match client.execute(request.try_clone().unwrap()).await {
-                Ok(response) if response.status() == StatusCode::NOT_FOUND => {
-                    let unavailable = Some(Expiring {
-                        value: false,
-                        last_checked: jiff::Timestamp::now(),
-                    });
-                    match content_encoding {
-                        Encoding::Zst => variant_availability.has_zst = unavailable,
-                        Encoding::Bz2 => variant_availability.has_bz2 = unavailable,
-                        _ => {}
+                Ok(response) => match response.error_for_status() {
+                    Ok(response) => response,
+                    Err(err) => {
+                        // A compressed variant that cannot be fetched is skipped in favor of
+                        // the next candidate, but only a 404 proves that it doesn't exist.
+                        let is_not_found = err.status() == Some(StatusCode::NOT_FOUND);
+                        let availability = is_not_found.then(|| Expiring {
+                            value: false,
+                            last_checked: jiff::Timestamp::now(),
+                        });
+                        match content_encoding {
+                            Encoding::Zst => variant_availability.has_zst = availability,
+                            Encoding::Bz2 => variant_availability.has_bz2 = availability,
+                            Encoding::Passthrough | Encoding::GZip => {
+                                if !is_not_found {
+                                    return Err(err.into());
+                                }
+                            }
+                        }
+                        tracing::debug!(
+                            "'{}' could not be fetched: {:?}",
+                            repo_data_url.clone().redact(),
+                            err.status()
+                        );
+                        last_not_found = Some(RepoDataNotFoundError::from(err));
+                        continue 'candidates;
                     }
-                    last_not_found = Some(RepoDataNotFoundError::from(
-                        response.error_for_status().unwrap_err(),
-                    ));
-                    continue 'candidates;
-                }
-                Ok(response) => response.error_for_status()?,
+                },
                 Err(e) => {
                     return Err(FetchRepoDataError::from(e));
                 }
@@ -650,7 +662,7 @@ pub async fn check_variant_availability(
 ) -> VariantAvailability {
     // Determine from the cache which variant are available. This is currently
     // cached for a maximum of 14 days.
-    let expiration_duration = jiff::Span::new().days(14);
+    let expiration_duration = jiff::SignedDuration::from_hours(14 * 24);
     let has_zst = if options.zstd_enabled {
         cache_state
             .and_then(|state| state.has_zst.as_ref())
@@ -677,13 +689,7 @@ pub async fn check_variant_availability(
             // The last cached value was valid, so we simply copy that
             ready(cache_state.and_then(|state| state.has_zst.clone())).left_future()
         }
-        None => async {
-            Some(Expiring {
-                value: check_valid_download_target(&zst_repodata_url, client).await,
-                last_checked: jiff::Timestamp::now(),
-            })
-        }
-        .right_future(),
+        None => check_valid_download_target(&zst_repodata_url, client).right_future(),
     };
 
     // Create a future to determine if bz2 is available. We only check this if we
@@ -702,10 +708,7 @@ pub async fn check_variant_availability(
                     // The last cached value was value so we simply copy that.
                     cache_state.and_then(|state| state.has_bz2.clone())
                 }
-                None => Some(Expiring {
-                    value: check_valid_download_target(&bz2_repodata_url, client).await,
-                    last_checked: jiff::Timestamp::now(),
-                }),
+                None => check_valid_download_target(&bz2_repodata_url, client).await,
             }
         }
         .left_future()
@@ -719,38 +722,57 @@ pub async fn check_variant_availability(
 }
 
 /// Performs a HEAD request on the given URL to see if it is available.
-async fn check_valid_download_target(url: &Url, client: &LazyClient) -> bool {
+///
+/// Returns `None` if the check was inconclusive, for example because of a
+/// network failure or a `503` response. Such a result may be temporary so it
+/// must not be cached.
+async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<Expiring<bool>> {
     tracing::debug!("checking availability of '{url}'");
 
-    if url.scheme() == "file" {
+    let is_available = if url.scheme() == "file" {
         // If the url is a file url we can simply check if the file exists.
         let path = url.to_file_path().unwrap();
-        let exists = fs_err::tokio::metadata(path).await.is_ok();
-        tracing::debug!(
-            "'{url}' seems to be {}",
-            if exists { "available" } else { "unavailable" }
-        );
-        exists
+        match fs_err::tokio::metadata(path).await {
+            Ok(_) => Some(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
+            Err(e) => {
+                tracing::warn!(
+                    "failed to determine if '{url}' exists: {e}. Assuming its unavailable.."
+                );
+                None
+            }
+        }
     } else {
         // Otherwise, perform a HEAD request to determine whether the url seems valid.
         match client.client().head(url.clone()).send().await {
+            Ok(response) if response.status().is_success() => Some(true),
+            Ok(response) if response.status() == StatusCode::NOT_FOUND => Some(false),
             Ok(response) => {
-                if response.status().is_success() {
-                    tracing::debug!("'{url}' seems to be available");
-                    true
-                } else {
-                    tracing::debug!("'{url}' seems to be unavailable");
-                    false
-                }
+                tracing::debug!(
+                    "HEAD request on '{url}' returned {}. Assuming its unavailable for now..",
+                    response.status()
+                );
+                None
             }
             Err(e) => {
                 tracing::warn!(
                     "failed to perform HEAD request on '{url}': {e}. Assuming its unavailable.."
                 );
-                false
+                None
             }
         }
-    }
+    };
+
+    is_available.map(|value| {
+        tracing::debug!(
+            "'{url}' seems to be {}",
+            if value { "available" } else { "unavailable" }
+        );
+        Expiring {
+            value,
+            last_checked: jiff::Timestamp::now(),
+        }
+    })
 }
 
 // Ensures that the URL contains a trailing slash. This is important for the
@@ -991,7 +1013,7 @@ mod test {
         Router,
         body::Body,
         extract::State,
-        http::{Request, StatusCode},
+        http::{Method, Request, StatusCode},
         middleware,
         middleware::Next,
         response::{IntoResponse, Response},
@@ -1006,6 +1028,7 @@ mod test {
     use tempfile::TempDir;
     use tokio::{io::AsyncWriteExt, sync::Mutex};
     use tokio_util::io::ReaderStream;
+    use tower_http::services::ServeDir;
     use url::Url;
 
     use crate::{
@@ -1515,6 +1538,167 @@ mod test {
                 value, ..
             }) if !value
         );
+    }
+
+    /// Serves a channel that has both `repodata.json` and `repodata.json.zst`,
+    /// and that can be told to fail requests for the latter.
+    struct ZstChannel {
+        url: Url,
+        /// When set, requests for `repodata.json.zst` return this status.
+        zst_failure: Arc<Mutex<Option<StatusCode>>>,
+        /// The number of `HEAD` requests received for `repodata.json.zst`.
+        zst_probes: Arc<AtomicUsize>,
+        cache_dir: TempDir,
+        _subdir_path: TempDir,
+    }
+
+    impl ZstChannel {
+        async fn new() -> Self {
+            let subdir_path = TempDir::new().unwrap();
+            std::fs::write(subdir_path.path().join("repodata.json"), FAKE_REPO_DATA).unwrap();
+            write_encoded(
+                FAKE_REPO_DATA.as_bytes(),
+                &subdir_path.path().join("repodata.json.zst"),
+                Encoding::Zst,
+            )
+            .await
+            .unwrap();
+
+            let zst_failure = Arc::new(Mutex::new(None::<StatusCode>));
+            let zst_probes = Arc::new(AtomicUsize::new(0));
+            let (failure, probes) = (zst_failure.clone(), zst_probes.clone());
+            let app = Router::new()
+                .fallback_service(ServeDir::new(subdir_path.path()))
+                .layer(middleware::from_fn(
+                    move |req: Request<Body>, next: Next| {
+                        let (failure, probes) = (failure.clone(), probes.clone());
+                        async move {
+                            if req.uri().path().ends_with(".zst") {
+                                if req.method() == Method::HEAD {
+                                    probes.fetch_add(1, Ordering::SeqCst);
+                                }
+                                if let Some(status) = *failure.lock().await {
+                                    return status.into_response();
+                                }
+                            }
+                            next.run(req).await
+                        }
+                    },
+                ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+            tokio::spawn(axum::serve(listener, app).into_future());
+
+            Self {
+                url,
+                zst_failure,
+                zst_probes,
+                cache_dir: TempDir::new().unwrap(),
+                _subdir_path: subdir_path,
+            }
+        }
+
+        /// Fetches the repodata, bypassing the freshness of cached repodata.
+        /// Returns the name of the fetched file and the cached availability of
+        /// the zst variant.
+        async fn fetch(&self) -> (String, Option<bool>) {
+            let result = fetch_repo_data(
+                self.url.clone(),
+                LazyClient::default(),
+                self.cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness: CacheFreshness::AlwaysRevalidate,
+                    bz2_enabled: false,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&result.repo_data_json_path).unwrap(),
+                FAKE_REPO_DATA
+            );
+            (
+                result.cache_state.url.path().to_owned(),
+                result.cache_state.has_zst.map(|state| state.value),
+            )
+        }
+
+        /// Makes the cached availability of the zst variant look older.
+        fn age_zst_availability(&self, age: jiff::SignedDuration) {
+            let state_path = std::fs::read_dir(self.cache_dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.to_string_lossy().ends_with(".info.json"))
+                .unwrap();
+            let mut state = RepoDataState::from_path(&state_path).unwrap();
+            state.has_zst.as_mut().unwrap().last_checked = jiff::Timestamp::now() - age;
+            state.to_path(&state_path).unwrap();
+        }
+
+        fn zst_probes(&self) -> usize {
+            self.zst_probes.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Regression test for <https://github.com/conda/rattler/issues/3435>.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_variant_availability_is_cached_for_14_days() {
+        for (failure, expected) in [
+            (None, ("/repodata.json.zst".to_owned(), Some(true))),
+            (
+                Some(StatusCode::NOT_FOUND),
+                ("/repodata.json".to_owned(), Some(false)),
+            ),
+        ] {
+            let channel = ZstChannel::new().await;
+            *channel.zst_failure.lock().await = failure;
+
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 1);
+
+            channel.age_zst_availability(jiff::SignedDuration::from_hours(13 * 24));
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 1);
+
+            channel.age_zst_availability(jiff::SignedDuration::from_hours(15 * 24));
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 2);
+        }
+    }
+
+    /// Only a `404` proves that a variant does not exist. Any other failure may
+    /// be temporary and must not disable the variant for later fetches.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_inconclusive_variant_probe_is_not_cached() {
+        let channel = ZstChannel::new().await;
+        *channel.zst_failure.lock().await = Some(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(channel.fetch().await, ("/repodata.json".to_owned(), None));
+
+        *channel.zst_failure.lock().await = None;
+        assert_eq!(
+            channel.fetch().await,
+            ("/repodata.json.zst".to_owned(), Some(true))
+        );
+    }
+
+    /// A variant that is cached as available is requested without a probe, so
+    /// the request itself must fall back when the variant cannot be fetched.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_failing_cached_variant_falls_back_to_repodata_json() {
+        let channel = ZstChannel::new().await;
+        assert_eq!(
+            channel.fetch().await,
+            ("/repodata.json.zst".to_owned(), Some(true))
+        );
+
+        *channel.zst_failure.lock().await = Some(StatusCode::FORBIDDEN);
+        assert_eq!(channel.fetch().await, ("/repodata.json".to_owned(), None));
+        assert_eq!(channel.zst_probes(), 1);
     }
 
     #[tracing_test::traced_test]
