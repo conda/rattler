@@ -100,7 +100,7 @@ humantime = "2"
 indexmap = "2"
 indicatif = "0.18"
 insta = { version = "1" }
-itertools = "0.15"
+itertools = "0.16"
 js-sys = "0.3"
 keyring-core = "1"
 lazy-regex = "3"

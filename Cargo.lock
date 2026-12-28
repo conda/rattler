@@ -1659,7 +1659,7 @@ name = "create-resolvo-snapshot"
 version = "0.1.0"
 dependencies = [
  "clap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "rattler_cache",
  "rattler_conda_types",
  "rattler_repodata_gateway",
@@ -2326,7 +2326,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 name = "file_url"
 version = "0.3.3"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "percent-encoding",
  "rstest",
  "thiserror 2.0.24",
@@ -3416,6 +3416,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -4621,7 +4630,7 @@ dependencies = [
  "divan",
  "fs-err",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "proptest",
  "tempfile",
  "tracing",
@@ -5268,7 +5277,7 @@ dependencies = [
  "indexmap 2.15.0",
  "indicatif",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "memchr",
  "memmap2",
@@ -5332,7 +5341,7 @@ dependencies = [
  "indexmap 2.15.0",
  "indicatif",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "miette",
  "rattler",
@@ -5407,7 +5416,7 @@ dependencies = [
  "fs-err",
  "futures",
  "hex",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "parking_lot 0.13.0",
  "rattler_conda_types",
  "rattler_config",
@@ -5475,7 +5484,7 @@ dependencies = [
  "hex-literal",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "lazy-regex",
  "memmap2",
@@ -5517,7 +5526,7 @@ version = "0.4.0"
 dependencies = [
  "assert_matches",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nom 8.0.0",
  "rand 0.10.5",
  "rstest",
@@ -5672,7 +5681,7 @@ dependencies = [
  "hex",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "miette",
  "pep440_rs",
@@ -5761,7 +5770,7 @@ dependencies = [
  "http",
  "http-auth",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "keyring-core",
  "netrc-rs",
  "rattler_config",
@@ -5898,7 +5907,7 @@ dependencies = [
  "humantime",
  "indicatif",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "js-sys",
  "libc",
@@ -5980,7 +5989,7 @@ dependencies = [
  "fs-err",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "libc",
  "rattler_conda_types",
  "rattler_pty",
@@ -6028,7 +6037,7 @@ dependencies = [
  "futures",
  "hex",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "libc",
  "once_cell",
