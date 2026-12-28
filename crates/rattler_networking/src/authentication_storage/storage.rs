@@ -93,6 +93,18 @@ impl AuthenticationStorage {
     /// - file storage from the default location
     /// - netrc storage
     pub fn from_env_and_defaults() -> Result<Self, AuthenticationStorageError> {
+        Self::from_env_and_defaults_with_keyring_key("rattler")
+    }
+
+    /// Like [`Self::from_env_and_defaults`], but stores credentials in the
+    /// keyring under `keyring_key` instead of `rattler`.
+    ///
+    /// Programs that must not share keyring entries with other rattler-based
+    /// programs can use this to keep their own.
+    #[cfg_attr(not(feature = "keyring"), allow(unused_variables))]
+    pub fn from_env_and_defaults_with_keyring_key(
+        keyring_key: &str,
+    ) -> Result<Self, AuthenticationStorageError> {
         let mut storage = Self::empty();
 
         if let Ok(auth_file) = std::env::var("RATTLER_AUTH_FILE") {
@@ -104,7 +116,9 @@ impl AuthenticationStorage {
             storage.add_backend(Arc::from(FileStorage::from_path(path.into())?));
         }
         #[cfg(feature = "keyring")]
-        storage.add_backend(Arc::from(KeyringAuthenticationStorage::default()));
+        storage.add_backend(Arc::from(KeyringAuthenticationStorage::from_key(
+            keyring_key,
+        )));
         #[cfg(feature = "dirs")]
         storage.add_backend(Arc::from(FileStorage::new()?));
         #[cfg(feature = "netrc-rs")]
