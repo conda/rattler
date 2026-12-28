@@ -102,6 +102,10 @@ impl From<PostProcessingError> for InstallerError {
             PostProcessingError::ClobberingDetected(paths) => {
                 InstallerError::ClobberingDetected(paths)
             }
+            PostProcessingError::FailedToCopySymlinkTarget(path, err) => InstallerError::LinkError(
+                path.display().to_string(),
+                InstallError::FailedToLink(path, err),
+            ),
         }
     }
 }

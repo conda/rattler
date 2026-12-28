@@ -80,6 +80,7 @@ pub use crate::install::entry_point::{get_windows_launcher, python_entry_point_t
 use crate::install::{
     clobber_registry::{CLOBBERS_DIR_NAME, ClobberRegistry},
     entry_point::{create_unix_python_entry_point, create_windows_python_entry_point},
+    link::PendingSymlinkCopy,
 };
 
 /// An error that might occur when installing a package.
@@ -914,6 +915,7 @@ pub fn link_package_sync(
                     &entry,
                     link_path
                         .clobber_path
+                        .clone()
                         .unwrap_or(link_path.computed_path.clone()),
                     &package_dir,
                     target_dir,
@@ -929,7 +931,39 @@ pub fn link_package_sync(
 
                 let result = match link_result {
                     Ok(Some(linked_file)) => linked_file,
-                    Ok(None) => continue,
+                    Ok(None) => {
+                        let Ok(link_target) =
+                            fs::read_link(package_dir.join(entry.relative_path.as_str()))
+                        else {
+                            continue;
+                        };
+                        // The symlink points to a file that is not in this package.
+                        let parent = link_path.computed_path.parent().unwrap_or(Path::new(""));
+                        let target = parent.join(link_target);
+                        let destination = link_path
+                            .clobber_path
+                            .unwrap_or_else(|| link_path.computed_path.clone());
+                        clobber_registry
+                            .lock()
+                            .unwrap()
+                            .pending_symlink_copies
+                            .push(PendingSymlinkCopy {
+                                target,
+                                destination: destination.clone(),
+                            });
+                        path_entries.push(Ok(prefix_record::PathsEntry {
+                            relative_path: destination,
+                            original_path: is_clobber.then_some(link_path.computed_path),
+                            path_type: entry.path_type.into(),
+                            no_link: entry.no_link,
+                            sha256: entry.sha256,
+                            sha256_in_prefix: None,
+                            size_in_bytes: entry.size_in_bytes,
+                            file_mode: None,
+                            prefix_placeholder: None,
+                        }));
+                        continue;
+                    }
                     Err(e) => {
                         return vec![Err(InstallError::FailedToLink(
                             entry.relative_path.as_str().into(),
@@ -1840,5 +1874,104 @@ mod test {
             .find(|p| p.path_type == rattler_conda_types::prefix_record::PathType::HardLink)
             .expect("expected patched entry in sync link");
         assert!(patched_sync.sha256_in_prefix.is_some());
+    }
+
+    /// A package can contain a symlink to a file of another package. When symlinks
+    /// are not allowed that file can only be copied once all packages are linked.
+    #[cfg(unix)]
+    #[test]
+    fn test_symlink_to_file_of_other_package_is_copied() {
+        use std::os::unix::fs::symlink;
+
+        use rattler_conda_types::{
+            PackageRecord, PrefixRecord, RepoDataRecord,
+            package::{IndexJson, PathType, PathsEntry, PathsJson},
+        };
+
+        let temp_dir = tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let prefix = Prefix::create(root.join("env")).unwrap();
+        fs_err::write(root.join("outside.txt"), "outside").unwrap();
+
+        let links = temp_dir.path().join("links");
+        fs_err::create_dir_all(links.join("lib")).unwrap();
+        symlink("libfoo.so.1", links.join("lib/libfoo.so")).unwrap();
+        symlink("libfoo.so.1.0", links.join("lib/libfoo.so.1")).unwrap();
+        symlink("../../outside.txt", links.join("lib/outside")).unwrap();
+        symlink("does-not-exist", links.join("lib/dangling")).unwrap();
+
+        let files = temp_dir.path().join("files");
+        fs_err::create_dir_all(files.join("lib")).unwrap();
+        fs_err::write(files.join("lib/libfoo.so.1.0"), "library").unwrap();
+
+        let driver = InstallDriver::default();
+        let link = |name: &str, package_dir: &Path, path_type, paths: &[&str]| {
+            let index_json: IndexJson = serde_json::from_str(&format!(
+                r#"{{"name": "{name}", "version": "1.0.0", "build": "0", "build_number": 0}}"#
+            ))
+            .unwrap();
+            let paths = paths.iter().map(|path| PathsEntry {
+                relative_path: path.parse().unwrap(),
+                no_link: false,
+                path_type,
+                prefix_placeholder: None,
+                sha256: None,
+                size_in_bytes: None,
+            });
+            let options = InstallOptions {
+                index_json: Some(index_json),
+                paths_json: Some(PathsJson {
+                    paths: paths.collect(),
+                    paths_version: 1,
+                }),
+                allow_symbolic_links: Some(false),
+                allow_ref_links: Some(false),
+                ..InstallOptions::default()
+            };
+            let registry = driver.clobber_registry.clone();
+            let (paths, _) =
+                crate::install::link_package_sync(package_dir, &prefix, registry, options).unwrap();
+            let record = PrefixRecord::from_repodata_record(
+                RepoDataRecord {
+                    package_record: PackageRecord::new(
+                        name.parse().unwrap(),
+                        "1.0.0".parse::<Version>().unwrap(),
+                        "0".parse().unwrap(),
+                    ),
+                    identifier: format!("{name}-1.0.0-0.conda").parse().unwrap(),
+                    url: Url::parse(&format!("https://example.com/{name}-1.0.0-0.conda")).unwrap(),
+                    channel: None,
+                },
+                paths,
+            );
+            let meta_path = prefix.path().join("conda-meta").join(record.file_name());
+            record.write_to_path(meta_path, true).unwrap();
+            record.files.len()
+        };
+
+        let names = ["libfoo.so", "libfoo.so.1", "outside", "dangling"];
+        let paths = names.map(|name| format!("lib/{name}"));
+        let paths = paths.each_ref().map(String::as_str);
+        let linked = link("links", &links, PathType::SoftLink, &paths);
+        link("files", &files, PathType::HardLink, &["lib/libfoo.so.1.0"]);
+
+        let transaction = crate::install::Transaction::<PrefixRecord, RepoDataRecord> {
+            operations: vec![],
+            python_info: None,
+            current_python_info: None,
+            platform: Subdir::Linux64,
+            unchanged: vec![],
+        };
+        driver.post_process(&transaction, &prefix, None).unwrap();
+
+        let content = names.map(|name| {
+            let path = prefix.path().join("lib").join(name);
+            assert!(!path.is_symlink(), "{name} is a symlink");
+            fs_err::read_to_string(path).ok()
+        });
+        let library = Some("library".to_string());
+        assert_eq!(content, [library.clone(), library, None, None]);
+        // The package has to own its files, otherwise they are not removed with it.
+        assert_eq!(linked, names.len());
     }
 }
