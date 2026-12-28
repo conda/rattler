@@ -2446,15 +2446,15 @@ dependencies = [
 
 [[package]]
 name = "fuser"
-version = "0.19.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94a147f6d231dc1eddfe6e2ad35d6c3676a5bd6776d3975c8703ea4679f90cc3"
+checksum = "efe7e145c6082bf40f47d61d2e287c20f6c7e5014ebb5414cb04af36ef9fb610"
 dependencies = [
  "bitflags",
  "libc",
  "log",
  "memchr",
- "nix 0.31.4",
+ "nix",
  "num_enum",
  "page_size",
  "parking_lot 0.12.5",
@@ -4025,19 +4025,6 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
- "memoffset",
-]
-
-[[package]]
-name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
@@ -4046,6 +4033,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -5863,7 +5851,7 @@ name = "rattler_pty"
 version = "0.2.19"
 dependencies = [
  "libc",
- "nix 0.32.0",
+ "nix",
  "signal-hook",
  "tokio",
 ]
@@ -9401,7 +9389,7 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix",
  "time",
  "typed-path",
  "windows-sys 0.101.0",
