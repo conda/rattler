@@ -696,7 +696,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 name = "file_url"
 version = "0.3.3"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "percent-encoding",
  "thiserror 2.0.24",
  "typed-path",
@@ -1366,6 +1366,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -2097,7 +2106,7 @@ dependencies = [
  "fs-err",
  "futures",
  "hex",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "parking_lot 0.13.0",
  "rattler_conda_types",
  "rattler_digest",
@@ -2129,7 +2138,7 @@ dependencies = [
  "glob",
  "hex",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "lazy-regex",
  "memmap2",
@@ -2161,7 +2170,7 @@ dependencies = [
 name = "rattler_conda_version"
 version = "0.4.0"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nom",
  "serde",
  "smallvec",
@@ -2232,7 +2241,7 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "http-auth",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "reqwest",
  "retry-policies",
  "serde",
@@ -2320,7 +2329,7 @@ dependencies = [
  "http-cache-semantics",
  "humansize",
  "humantime",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "js-sys",
  "libc",
@@ -2364,7 +2373,7 @@ version = "17.0.0"
 dependencies = [
  "futures",
  "hex",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "rattler_conda_types",
  "resolvo",

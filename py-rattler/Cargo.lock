@@ -1880,7 +1880,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 name = "file_url"
 version = "0.3.3"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "percent-encoding",
  "thiserror 2.0.24",
  "typed-path",
@@ -2794,6 +2794,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3601,7 +3610,7 @@ dependencies = [
  "ahash",
  "fs-err",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "proptest",
  "tempfile",
  "tracing",
@@ -4149,7 +4158,7 @@ dependencies = [
  "humantime",
  "indexmap 2.15.0",
  "indicatif",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "memchr",
  "memmap2",
@@ -4202,7 +4211,7 @@ dependencies = [
  "fs-err",
  "futures",
  "hex",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "parking_lot 0.13.0",
  "rattler_conda_types",
  "rattler_digest",
@@ -4234,7 +4243,7 @@ dependencies = [
  "glob",
  "hex",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "lazy-regex",
  "memmap2",
@@ -4265,7 +4274,7 @@ dependencies = [
 name = "rattler_conda_version"
 version = "0.4.0"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nom",
  "serde",
  "smallvec",
@@ -4370,7 +4379,7 @@ dependencies = [
  "file_url",
  "hex",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "pep440_rs",
  "pep508_rs",
@@ -4447,7 +4456,7 @@ dependencies = [
  "google-cloud-auth",
  "http",
  "http-auth",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "keyring-core",
  "netrc-rs",
  "rattler_config",
@@ -4564,7 +4573,7 @@ dependencies = [
  "humansize",
  "humantime",
  "indicatif",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "js-sys",
  "libc",
@@ -4628,7 +4637,7 @@ dependencies = [
  "enum_dispatch",
  "fs-err",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "libc",
  "rattler_conda_types",
  "rattler_pty",
@@ -4669,7 +4678,7 @@ version = "17.0.0"
 dependencies = [
  "futures",
  "hex",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "rattler_conda_types",
  "resolvo",
