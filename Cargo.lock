@@ -5830,6 +5830,7 @@ dependencies = [
  "rattler_digest",
  "rattler_networking",
  "rattler_redaction",
+ "rayon",
  "reqwest",
  "rstest",
  "rstest_reuse",
