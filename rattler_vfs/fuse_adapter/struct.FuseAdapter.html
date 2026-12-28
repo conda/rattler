@@ -24,7 +24,7 @@ use this in other all other directory stream operations (readdir, releasedir,
 fsyncdir). Filesystem may also implement stateless directory I/O and not store
 anything in fh, though that makes it impossible to implement standard conforming
 directory stream operations in case the contents of the directory can change
-between opendir and releasedir.</div></details><details class="toggle method-toggle" open><summary><section id="method.getattr" class="method trait-impl"><a class="src rightside" href="../../src/rattler_vfs/fuse_adapter.rs.html#242-250">Source</a><a href="#method.getattr" class="anchor">§</a><h4 class="code-header">fn <a class="fn">getattr</a>(
+between opendir and releasedir. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.getattr" class="method trait-impl"><a class="src rightside" href="../../src/rattler_vfs/fuse_adapter.rs.html#242-250">Source</a><a href="#method.getattr" class="anchor">§</a><h4 class="code-header">fn <a class="fn">getattr</a>(
     &amp;self,
     _req: &amp;Request,
     ino: INodeNo,
@@ -60,7 +60,7 @@ call there will be exactly one release call. The filesystem may reply with an
 error, but error values are not returned to <code>close()</code> or <code>munmap()</code> which triggered
 the release. fh will contain the value set by the open method, or will be undefined
 if the open method didn’t set any value. flags will contain the same flags as for
-open.</div></details><details class="toggle method-toggle" open><summary><section id="method.read" class="method trait-impl"><a class="src rightside" href="../../src/rattler_vfs/fuse_adapter.rs.html#381-435">Source</a><a href="#method.read" class="anchor">§</a><h4 class="code-header">fn <a class="fn">read</a>(
+open. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.read" class="method trait-impl"><a class="src rightside" href="../../src/rattler_vfs/fuse_adapter.rs.html#381-435">Source</a><a href="#method.read" class="anchor">§</a><h4 class="code-header">fn <a class="fn">read</a>(
     &amp;self,
     _req: &amp;Request,
     ino: INodeNo,
@@ -206,8 +206,7 @@ will be undefined if the open method didn’t set any value. <a>Read more</a></d
     _flags: <a class="enum" href="https://doc.rust-lang.org/1.100.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;BsdFileFlags&gt;,
     _kill_suid_gid: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.bool.html">bool</a>,
     reply: ReplyAttr,
-)</h4></section></summary><div class='docblock'>Set file attributes. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.destroy" class="method trait-impl"><a href="#method.destroy" class="anchor">§</a><h4 class="code-header">fn <a class="fn">destroy</a>(&amp;mut self)</h4></section></summary><div class='docblock'>Clean up filesystem.
-Called on filesystem exit.</div></details><details class="toggle method-toggle" open><summary><section id="method.forget" class="method trait-impl"><a href="#method.forget" class="anchor">§</a><h4 class="code-header">fn <a class="fn">forget</a>(&amp;self, _req: &amp;Request, _ino: INodeNo, _nlookup: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.u64.html">u64</a>)</h4></section></summary><div class='docblock'>Forget about an inode.
+)</h4></section></summary><div class='docblock'>Set file attributes. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.destroy" class="method trait-impl"><a href="#method.destroy" class="anchor">§</a><h4 class="code-header">fn <a class="fn">destroy</a>(&amp;self)</h4></section></summary><div class='docblock'>Clean up filesystem. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.interrupt" class="method trait-impl"><a href="#method.interrupt" class="anchor">§</a><h4 class="code-header">fn <a class="fn">interrupt</a>(&amp;self, _req: &amp;Request, unique: RequestId) -&gt; <a class="enum" href="https://doc.rust-lang.org/1.100.0/core/result/enum.Result.html" title="enum core::result::Result">Result</a>&lt;<a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.unit.html">()</a>, Errno&gt;</h4></section></summary><div class='docblock'>Interrupt a request that is in progress. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.forget" class="method trait-impl"><a href="#method.forget" class="anchor">§</a><h4 class="code-header">fn <a class="fn">forget</a>(&amp;self, _req: &amp;Request, _ino: INodeNo, _nlookup: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.u64.html">u64</a>)</h4></section></summary><div class='docblock'>Forget about an inode.
 The nlookup parameter indicates the number of lookups previously performed on
 this inode. If the filesystem implements inode lifetimes, it is recommended that
 inodes acquire a single reference on each lookup, and lose nlookup references on
@@ -346,7 +345,17 @@ otherwise this is not always the case.  For checking lock ownership,
 ‘fi-&gt;owner’ must be used. The <code>l_pid</code> field in ‘struct flock’ should only be
 used to fill in this field in <code>getlk()</code>. Note: if the locking methods are not
 implemented, the kernel will still allow file locking to work locally.
-Hence these are only interesting for network filesystems and similar.</div></details><details class="toggle method-toggle" open><summary><section id="method.bmap" class="method trait-impl"><a href="#method.bmap" class="anchor">§</a><h4 class="code-header">fn <a class="fn">bmap</a>(
+Hence these are only interesting for network filesystems and similar. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.flock" class="method trait-impl"><a href="#method.flock" class="anchor">§</a><h4 class="code-header">fn <a class="fn">flock</a>(
+    &amp;self,
+    req: &amp;Request,
+    ino: INodeNo,
+    fh: FileHandle,
+    lock_owner: LockOwner,
+    typ: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.i32.html">i32</a>,
+    pid: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.u32.html">u32</a>,
+    sleep: <a class="primitive" href="https://doc.rust-lang.org/1.100.0/std/primitive.bool.html">bool</a>,
+    reply: ReplyEmpty,
+)</h4></section></summary><div class='docblock'>Acquire, convert or release a BSD file lock, as <code>flock(2)</code> takes. <a>Read more</a></div></details><details class="toggle method-toggle" open><summary><section id="method.bmap" class="method trait-impl"><a href="#method.bmap" class="anchor">§</a><h4 class="code-header">fn <a class="fn">bmap</a>(
     &amp;self,
     _req: &amp;Request,
     ino: INodeNo,
