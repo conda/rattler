@@ -130,6 +130,7 @@ MenuInstSchema {
                         },
                     },
                 ),
+                freedesktop: None,
             },
         },
     ],

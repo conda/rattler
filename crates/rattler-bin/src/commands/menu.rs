@@ -52,13 +52,16 @@ pub async fn install_menu(opts: InstallOpt) -> miette::Result<()> {
             )
         })?;
     let prefix = std::path::absolute(&opts.target_prefix).into_diagnostic()?;
-    rattler_menuinst::install_menuitems_for_record(
+    let installed = rattler_menuinst::install_menuitems_for_record(
         &prefix,
         record,
         crate::host_platform()?,
         MenuMode::User,
     )
     .into_diagnostic()?;
+    for warning in &installed.warnings {
+        tracing::warn!("{warning}");
+    }
 
     Ok(())
 }

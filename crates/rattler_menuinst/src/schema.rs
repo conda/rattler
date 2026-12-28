@@ -502,12 +502,79 @@ pub struct MacOS {
     pub info_plist_extra: Option<IndexMap<String, serde_json::Value>>,
 }
 
+/// The app ID of an application, i.e. the name of its desktop file
+/// `$PREFIX/share/applications/<app_id>.desktop` without the `.desktop`
+/// extension. It is also the application's D-Bus well-known name.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+#[serde(try_from = "String", into = "String")]
+pub struct FreedesktopAppId(String);
+
+/// Error returned when parsing an invalid [`FreedesktopAppId`].
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "invalid freedesktop app ID '{0}': must consist of dot-separated elements of ASCII letters, \
+     digits, '_' and '-', and be at most 255 characters long"
+)]
+pub struct InvalidFreedesktopAppId(String);
+
+impl FreedesktopAppId {
+    /// Returns the app ID as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for FreedesktopAppId {
+    type Error = InvalidFreedesktopAppId;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let valid_element = |element: &str| {
+            !element.is_empty()
+                && element
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        };
+        if value.len() > 255 || !value.split('.').all(valid_element) {
+            return Err(InvalidFreedesktopAppId(value));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<FreedesktopAppId> for String {
+    fn from(value: FreedesktopAppId) -> Self {
+        value.0
+    }
+}
+
+impl std::fmt::Display for FreedesktopAppId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Freedesktop-specific instructions.
+///
+/// Exports the desktop file `$PREFIX/share/applications/<app_id>.desktop`
+/// that the package ships, together with the files of the same app ID.
+///
+/// Of the item-level keys, only `activate`, `precommand` and `precreate` are
+/// used. The desktop file supplies the others.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Freedesktop {
+    /// The app ID of the desktop file to export.
+    pub app_id: FreedesktopAppId,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Platforms {
     pub linux: Option<Platform<Linux>>,
     pub osx: Option<Platform<MacOS>>,
     pub win: Option<Platform<Windows>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freedesktop: Option<Platform<Freedesktop>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

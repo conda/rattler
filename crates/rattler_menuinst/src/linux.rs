@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
+mod desktop_file;
+pub(crate) mod freedesktop;
 mod mime_config;
 
 use rattler_conda_types::Subdir;
@@ -135,6 +137,22 @@ impl Directories {
             slugify(&self.name)
         ))
     }
+}
+
+/// Returns the environment variables that activating `prefix` with bash sets.
+pub(crate) fn activation_env(prefix: &Path) -> Result<Vec<(String, String)>, MenuInstError> {
+    let platform = Subdir::current().ok_or(MenuInstError::UnknownHostPlatform)?;
+    let activator = Activator::from_path(prefix, shell::Bash::default(), platform)?;
+    let activation_variables = ActivationVariables {
+        path_modification_behavior: PathModificationBehavior::Prepend,
+        ..Default::default()
+    };
+    let mut env: Vec<_> = activator
+        .run_activation(activation_variables, None)?
+        .into_iter()
+        .collect();
+    env.sort();
+    Ok(env)
 }
 
 /// Update the mime database for a given directory
@@ -282,29 +300,14 @@ impl LinuxMenu {
     }
 
     fn command(&self) -> Result<String, MenuInstError> {
-        let envs = self
-            .command
-            .activate
-            .unwrap_or(true)
-            .then(|| {
-                // create a bash activation script and emit it into the script
-                let platform = Subdir::current().ok_or(MenuInstError::UnknownHostPlatform)?;
-                let activator =
-                    Activator::from_path(&self.prefix, shell::Bash::default(), platform)?;
-                let activation_variables = ActivationVariables {
-                    path_modification_behavior: PathModificationBehavior::Prepend,
-                    ..Default::default()
-                };
-                let activation_env = activator.run_activation(activation_variables, None)?;
-
-                let envs = activation_env
-                    .into_iter()
-                    .map(|(k, v)| format!(r#""{k}={v}""#))
-                    .collect();
-                Ok::<Vec<String>, MenuInstError>(envs)
-            })
-            .transpose()?
-            .unwrap_or_default();
+        let envs = if self.command.activate.unwrap_or(true) {
+            activation_env(&self.prefix)?
+                .into_iter()
+                .map(|(k, v)| format!(r#""{k}={v}""#))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let main_command = self
             .command
@@ -646,6 +649,11 @@ pub fn install_menu_item(
 
 /// Remove a menu item on Linux.
 pub fn remove_menu_item(tracker: &LinuxTracker) -> Result<(), MenuInstError> {
+    if let Some(export) = &tracker.freedesktop {
+        freedesktop::remove_menu_item(&tracker.paths, export);
+        return Ok(());
+    }
+
     for path in &tracker.paths {
         match fs::remove_file(path) {
             Ok(_) => {}

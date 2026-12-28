@@ -55,6 +55,22 @@ pub struct LinuxTracker {
     /// MIME type glob files that were registered on the system
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registered_mime_files: Vec<PathBuf>,
+
+    /// Set if the menu item was installed through the `freedesktop` platform.
+    /// In that case `paths` lists every file that was exported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freedesktop: Option<FreedesktopExport>,
+}
+
+/// Information about an app ID exported through the `freedesktop` platform.
+#[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FreedesktopExport {
+    /// The app ID that was exported
+    pub app_id: String,
+    /// The prefix the files were exported from
+    pub prefix: PathBuf,
+    /// The data directory the files were exported into
+    pub data_dir: PathBuf,
 }
 
 /// File extension that was installed
