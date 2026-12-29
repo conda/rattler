@@ -192,7 +192,7 @@ impl ShardedSubdir {
 
         if cache_path.exists() {
             // Acquire an exclusive lock before removing the file.
-            // This uses flock() on Unix (same as async_fd_lock used in normal flow).
+            // This uses flock() on Unix (as does std::fs::File::lock).
             // On Unix, the file can be deleted while locked and will be removed
             // when the last handle is closed.
             let mut lock = fslock::LockFile::open(&cache_path).map_err(std::io::Error::other)?;
