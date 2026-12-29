@@ -471,5 +471,11 @@ mod test {
                 .file_name(),
             Some("pkg.conda")
         );
+        assert_eq!(
+            UrlOrPath::from_str("https://example.com/dir/pkg.conda?next=/")
+                .unwrap()
+                .file_name(),
+            Some("pkg.conda")
+        );
     }
 }
