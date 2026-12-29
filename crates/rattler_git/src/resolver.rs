@@ -13,7 +13,7 @@ use crate::{
     git::{CheckoutOptions, GitReference},
     sha::GitSha,
     source::{Fetch, GitSource, cache_digest},
-    url::RepositoryUrl,
+    url::{RepositoryUrl, redacted},
 };
 use dashmap::DashMap;
 use dashmap::mapref::one::Ref;
@@ -55,7 +55,10 @@ impl GitResolver {
         reporter: Option<Arc<dyn Reporter>>,
         checkout_options: CheckoutOptions,
     ) -> Result<Fetch, GitError> {
-        debug!("Fetching source distribution from Git: {url}");
+        debug!(
+            "Fetching source distribution from Git: {}",
+            redacted(url.repository())
+        );
 
         let reference = RepositoryReference::from(&url);
 
@@ -99,7 +102,10 @@ impl GitResolver {
 
         write_guard.finish().await?;
 
-        tracing::debug!("Fetched source distribution from Git: {url}");
+        tracing::debug!(
+            "Fetched source distribution from Git: {}",
+            redacted(url.repository())
+        );
         Ok(fetch)
     }
 

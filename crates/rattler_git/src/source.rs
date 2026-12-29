@@ -20,15 +20,8 @@ use crate::{
     git::{CheckoutOptions, GitRemote, LfsFilter},
     resolver::RepositoryReference,
     sha::{GitOid, GitSha},
-    url::{RepositoryUrl, redact_credentials},
+    url::{RepositoryUrl, redacted},
 };
-
-/// `url` without credentials, for diagnostics.
-fn redacted(url: &::url::Url) -> ::url::Url {
-    let mut url = url.clone();
-    redact_credentials(&mut url);
-    url
-}
 
 /// Parses a tri-state LFS preference from the environment variable named
 /// `var_name`. Accepts `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`
@@ -207,7 +200,7 @@ impl GitSource {
 
                 // Report the checkout operation to the reporter.
                 let task = self.reporter.as_ref().map(|reporter| {
-                    reporter.on_checkout_start(remote.url(), self.git.reference.as_rev())
+                    reporter.on_checkout_start(&remote.redacted_url(), self.git.reference.as_rev())
                 });
 
                 let (db, actual_rev) = remote.checkout(
@@ -279,7 +272,7 @@ impl GitSource {
 
         // Report the checkout operation to the reporter.
         if let (Some(task), Some(reporter)) = (task, self.reporter.as_ref()) {
-            reporter.on_checkout_complete(remote.url(), short_id.as_str(), task);
+            reporter.on_checkout_complete(&remote.redacted_url(), short_id.as_str(), task);
         }
 
         tracing::trace!(

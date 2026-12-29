@@ -165,6 +165,33 @@ pub fn redact_credentials(url: &mut Url) {
     let _ = url.set_username("");
 }
 
+/// Returns `url` without its credentials, to show it to the user.
+pub(crate) fn redacted(url: &Url) -> Url {
+    let mut url = url.clone();
+    redact_credentials(&mut url);
+    url
+}
+
+/// Remove the credentials from every URL in `text`, like [`redact_credentials`]
+/// does for a single URL. The output of git can contain the URLs it was given.
+pub(crate) fn redact_credentials_in_text(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("://") {
+        let (before, after) = rest.split_at(start + "://".len());
+        redacted.push_str(before);
+        let end = after
+            .find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace())
+            .unwrap_or(after.len());
+        rest = match after[..end].rfind('@') {
+            Some(at) if !(before.ends_with("ssh://") && &after[..at] == "git") => &after[at + 1..],
+            _ => after,
+        };
+    }
+    redacted.push_str(rest);
+    redacted
+}
+
 impl From<RepositoryUrl> for Url {
     fn from(url: RepositoryUrl) -> Self {
         url.0
@@ -174,6 +201,27 @@ impl From<RepositoryUrl> for Url {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_are_removed_from_text() {
+        for (text, expected) in [
+            (
+                "clone of 'https://user:p'w@example.com/a.git' into '/a@b' failed",
+                "clone of 'https://example.com/a.git' into '/a@b' failed",
+            ),
+            (
+                "https://token@example.com ssh://me:pw@example.com:22/b.git\n",
+                "https://example.com ssh://example.com:22/b.git\n",
+            ),
+            (
+                "ssh://git@example.com/a.git https://example.com/a@v1 file:///a@b",
+                "ssh://git@example.com/a.git https://example.com/a@v1 file:///a@b",
+            ),
+            ("https://", "https://"),
+        ] {
+            assert_eq!(redact_credentials_in_text(text), expected);
+        }
+    }
 
     #[test]
     fn user_credential_does_not_affect_canonical_url() -> Result<(), url::ParseError> {
