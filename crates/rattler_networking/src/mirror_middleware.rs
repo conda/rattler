@@ -453,6 +453,47 @@ mod test {
     }
 
     #[tokio::test]
+    async fn test_mirror_middleware_merges_mirror_and_request_queries() {
+        async fn count_with_query(uri: http::Uri, State(state): State<String>) -> String {
+            format!("{state}: query={}", uri.query().unwrap_or(""))
+        }
+
+        let state = String::from("mirror server");
+        let router = Router::new()
+            .route("/channel/count", get(count_with_query))
+            .with_state(state);
+
+        let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router.into_make_service()).into_future());
+
+        let mirror_url: Url = format!("http://{}:{}/channel?m=1", addr.ip(), addr.port())
+            .parse()
+            .unwrap();
+
+        let mut mirror_map = std::collections::HashMap::new();
+        mirror_map.insert(
+            "https://prefix.dev/conda-forge".parse().unwrap(),
+            vec![mirror_setting(mirror_url)],
+        );
+
+        let middleware = MirrorMiddleware::from_map(mirror_map);
+        let client = reqwest_middleware::ClientBuilder::new(reqwest::Client::new())
+            .with(middleware)
+            .build();
+
+        let res = client
+            .get("https://prefix.dev/conda-forge/count?r=2")
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success(), "status: {}", res.status());
+        let body = res.text().await.unwrap();
+        assert_eq!(body, "mirror server: query=m=1&r=2");
+    }
+
+    #[tokio::test]
     async fn test_mirror_middleware_no_zstd_short_circuit_with_query() {
         let mirror_url: Url = "http://127.0.0.1:8080/channel".parse().unwrap();
         let mut mirror_setting = mirror_setting(mirror_url);
