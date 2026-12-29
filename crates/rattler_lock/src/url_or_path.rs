@@ -40,7 +40,21 @@ impl Ord for UrlOrPath {
         match (self.normalize().as_ref(), other.normalize().as_ref()) {
             (UrlOrPath::Url(self_url), UrlOrPath::Url(other_url)) => self_url.cmp(other_url),
             (UrlOrPath::Path(self_path), UrlOrPath::Path(other_path)) => {
-                self_path.as_str().cmp(other_path.as_str())
+                // Compare path strings, normalizing Windows drive letter case to match PartialEq.
+                fn normalize_drive(s: &str) -> Cow<'_, str> {
+                    let bytes = s.as_bytes();
+                    if bytes.len() >= 2
+                        && bytes[0].is_ascii_uppercase()
+                        && bytes[1] == b':'
+                    {
+                        let mut owned = s.to_owned();
+                        owned[..1].make_ascii_lowercase();
+                        Cow::Owned(owned)
+                    } else {
+                        Cow::Borrowed(s)
+                    }
+                }
+                normalize_drive(self_path.as_str()).cmp(&normalize_drive(other_path.as_str()))
             }
             (UrlOrPath::Url(_), UrlOrPath::Path(_)) => Ordering::Greater,
             (UrlOrPath::Path(_), UrlOrPath::Url(_)) => Ordering::Less,
@@ -475,5 +489,13 @@ mod test {
             .format("\n")
             .to_string();
         insta::assert_snapshot!(sorted_entries);
+    }
+
+    #[test]
+    fn test_order_drive_letter_case_insensitive() {
+        let upper = UrlOrPath::from_str("C:\\a").unwrap();
+        let lower = UrlOrPath::from_str("c:\\a").unwrap();
+        assert_eq!(upper, lower);
+        assert_eq!(upper.cmp(&lower), Ordering::Equal);
     }
 }
