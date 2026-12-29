@@ -81,6 +81,37 @@ pub static GIT: LazyLock<Result<PathBuf, GitBinaryError>> = LazyLock::new(|| {
     })
 });
 
+/// Variables that select the repository git works on. They take precedence over
+/// the working directory, and git sets them for the hooks and commands it runs
+/// (for example `git rebase --exec`).
+const REPOSITORY_ENV_VARS: [&str; 6] = [
+    GIT_DIR,
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
+/// Returns a command for the `git` executable that finds the repository from
+/// its working directory, and never uses the one that this process was started
+/// for.
+fn command_without_repository(git: &Path) -> Command {
+    let mut command = Command::new(git);
+    for name in REPOSITORY_ENV_VARS {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// Like [`command_without_repository`], for the `git` found by [`GIT`]. Every
+/// git command must be created by one of these two functions.
+fn git_command() -> Result<Command, GitBinaryError> {
+    Ok(command_without_repository(
+        GIT.as_ref().map_err(Clone::clone)?,
+    ))
+}
+
 /// Cached `git lfs` invoker. Probes `git lfs version` once; on success
 /// callers get a `GitLfs` whose [`GitLfs::cmd`] returns a fresh `Command`
 /// pre-set to `git lfs ...` with the terminal prompt disabled. Mirrors uv's
@@ -97,7 +128,7 @@ pub struct GitLfs {
 impl GitLfs {
     fn probe() -> Result<Self, GitBinaryError> {
         let git = GIT.as_ref().map_err(Clone::clone)?.clone();
-        let ok = Command::new(&git)
+        let ok = command_without_repository(&git)
             .args(["lfs", "version"])
             .env(GIT_TERMINAL_PROMPT, "0")
             .output()
@@ -111,7 +142,7 @@ impl GitLfs {
 
     /// Fresh `git lfs` command with `GIT_TERMINAL_PROMPT=0` already set.
     pub fn cmd(&self) -> Command {
-        let mut c = Command::new(&self.git);
+        let mut c = command_without_repository(&self.git);
         c.arg("lfs").env(GIT_TERMINAL_PROMPT, "0");
         c
     }
@@ -137,7 +168,6 @@ impl GitLfs {
         let output = command
             .arg(&*remote)
             .arg(revision.as_str())
-            .env_remove(GIT_DIR)
             .env_remove(GIT_LFS_SKIP_SMUDGE)
             .current_dir(&repo.path)
             .output()?;
@@ -786,7 +816,7 @@ impl GitDatabase {
     /// Get a short OID for a `revision`, usually 7 chars or more if ambiguous.
     pub(crate) fn to_short_id(&self, revision: GitOid) -> Result<String, GitError> {
         let output = git_output(
-            Command::new(GIT.as_ref().map_err(Clone::clone)?)
+            git_command()?
                 .arg("rev-parse")
                 .arg("--short")
                 .arg(revision.as_str())
@@ -829,7 +859,7 @@ impl GitRepository {
     pub(crate) fn open(path: &Path) -> Result<GitRepository, GitError> {
         // Make sure there is a Git repository at the specified path.
         // Use --git-dir to verify this is a valid git repository.
-        let output = Command::new(GIT.as_ref().map_err(Clone::clone)?)
+        let output = git_command()?
             .args(["rev-parse", "--git-dir"])
             .current_dir(path)
             .output()?;
@@ -846,11 +876,7 @@ impl GitRepository {
     /// Initializes a Git repository at `path`.
     fn init(path: &Path) -> Result<GitRepository, GitError> {
         // Initialize the repository.
-        git_output(
-            Command::new(GIT.as_ref().map_err(Clone::clone)?)
-                .arg("init")
-                .current_dir(path),
-        )?;
+        git_output(git_command()?.arg("init").current_dir(path))?;
 
         Ok(GitRepository {
             path: path.to_path_buf(),
@@ -868,7 +894,7 @@ impl GitRepository {
     /// callers keep the original failure instead of discarding a cache for an
     /// unrelated reason.
     fn is_connected(&self) -> bool {
-        let output = Command::new(match GIT.as_ref() {
+        let output = command_without_repository(match GIT.as_ref() {
             Ok(git) => git,
             Err(err) => {
                 tracing::warn!(
@@ -908,7 +934,7 @@ impl GitRepository {
     /// Parses the object ID of the given `refname`.
     fn rev_parse(&self, refname: &str) -> Result<GitOid, GitError> {
         let result = git_output(
-            Command::new(GIT.as_ref().map_err(Clone::clone)?)
+            git_command()?
                 .arg("rev-parse")
                 .arg(refname)
                 .current_dir(&self.path),
@@ -932,7 +958,7 @@ impl GitRepository {
         }
 
         // List all submodule URLs from .gitmodules
-        let output = Command::new(GIT.as_ref().map_err(Clone::clone)?)
+        let output = git_command()?
             .current_dir(&self.path)
             .args([
                 "config",
@@ -964,7 +990,7 @@ impl GitRepository {
             // Write the resolved URL into the repo config (not .gitmodules).
             // `git submodule update --init` reads from the repo config,
             // falling back to .gitmodules only for `submodule init`.
-            let output = Command::new(GIT.as_ref().map_err(Clone::clone)?)
+            let output = git_command()?
                 .current_dir(&self.path)
                 .args(["config", key, &resolved])
                 .output()?;
@@ -989,7 +1015,6 @@ impl GitRepository {
             .cmd()
             .arg("ls-files")
             .arg("--name-only")
-            .env_remove(GIT_DIR)
             .current_dir(&self.path)
             .output();
         match output {
@@ -1010,7 +1035,6 @@ impl GitRepository {
             .arg("fsck")
             .arg("--objects")
             .arg(revision.as_str())
-            .env_remove(GIT_DIR)
             .current_dir(&self.path)
             .output();
         match output {
@@ -1071,7 +1095,7 @@ impl GitCheckout {
         // Perform a local clone of the repository, which will attempt to use
         // hardlinks to set up the repository. This should speed up the clone operation
         // quite a bit if it works.
-        let mut clone_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+        let mut clone_cmd = git_command()?;
         clone_cmd
             .arg("clone")
             .arg("--local")
@@ -1144,7 +1168,7 @@ impl GitCheckout {
         // Perform the hard reset. Configure the filter explicitly when LFS is
         // enabled so materialization does not depend on a prior global
         // `git lfs install`.
-        let mut reset_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+        let mut reset_cmd = git_command()?;
         if let LfsCheckout::Smudge { pin: Some(url) } = lfs {
             reset_cmd.arg("-c").arg(format!("lfs.url={url}"));
         }
@@ -1184,7 +1208,7 @@ impl GitCheckout {
             // `protocol.file.allow` setting below. The database holds no LFS
             // objects for submodules and git-lfs ignores `GIT_ALLOW_PROTOCOL`,
             // so the smudge filter is always skipped offline.
-            let mut submodule_cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+            let mut submodule_cmd = git_command()?;
             if lfs.smudges() {
                 options.lfs_filter.configure_git(&mut submodule_cmd);
             }
@@ -1405,7 +1429,7 @@ impl GitRemote {
         options: &CheckoutOptions,
     ) -> Result<(), GitError> {
         let url = self.url.as_str();
-        let mut cmd = Command::new(GIT.as_ref().map_err(Clone::clone)?);
+        let mut cmd = git_command()?;
         cmd.args(FOREGROUND_MAINTENANCE_ARGS).arg("fetch");
         if tags {
             cmd.arg("--tags");
@@ -1414,11 +1438,6 @@ impl GitRemote {
             .arg("--update-head-ok") // see discussion in #2078
             .arg(url)
             .args(refspecs)
-            //     // If cargo is run by git (for example, the `exec` command in `git
-            //     // rebase`), the GIT_DIR is set by git and will point to the wrong
-            //     // location (this takes precedence over the cwd). Make sure this is
-            //     // unset so git will look at cwd for the repo.
-            .env_remove(GIT_DIR)
             // Disable interactive credential prompts so an unreachable or
             // non-existent remote fails fast instead of hanging waiting for
             // input on the controlling TTY.
