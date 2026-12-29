@@ -37,10 +37,21 @@ impl PartialOrd<Self> for UrlOrPath {
 
 impl Ord for UrlOrPath {
     fn cmp(&self, other: &Self) -> Ordering {
-        match (self, other) {
+        match (self.normalize().as_ref(), other.normalize().as_ref()) {
             (UrlOrPath::Url(self_url), UrlOrPath::Url(other_url)) => self_url.cmp(other_url),
             (UrlOrPath::Path(self_path), UrlOrPath::Path(other_path)) => {
-                self_path.as_str().cmp(other_path.as_str())
+                // Compare path strings, normalizing Windows drive letter case to match PartialEq.
+                fn normalize_drive(s: &str) -> Cow<'_, str> {
+                    let bytes = s.as_bytes();
+                    if bytes.len() >= 2 && bytes[0].is_ascii_uppercase() && bytes[1] == b':' {
+                        let mut owned = s.to_owned();
+                        owned[..1].make_ascii_lowercase();
+                        Cow::Owned(owned)
+                    } else {
+                        Cow::Borrowed(s)
+                    }
+                }
+                normalize_drive(self_path.as_str()).cmp(&normalize_drive(other_path.as_str()))
             }
             (UrlOrPath::Url(_), UrlOrPath::Path(_)) => Ordering::Greater,
             (UrlOrPath::Path(_), UrlOrPath::Url(_)) => Ordering::Less,
@@ -423,6 +434,38 @@ mod test {
     }
 
     #[test]
+    fn test_ord_consistent_with_eq() {
+        use std::collections::BTreeSet;
+
+        // Path equivalence with relative / redundant segments
+        let a = UrlOrPath::Path("./test-file.txt".into());
+        let b = UrlOrPath::Path("test-file.txt".into());
+        assert_eq!(a, b);
+        assert_eq!(a.cmp(&b), Ordering::Equal);
+        assert_eq!(b.cmp(&a), Ordering::Equal);
+
+        // URL vs Path equivalence for file:// URLs
+        let c = UrlOrPath::Url("file:///home/bob/test-file.txt".parse().unwrap());
+        let d = UrlOrPath::Path("/home/bob/test-file.txt".into());
+        assert_eq!(c, d);
+        assert_eq!(c.cmp(&d), Ordering::Equal);
+        assert_eq!(d.cmp(&c), Ordering::Equal);
+
+        // BTreeSet must treat equivalent items as identical
+        let mut set = BTreeSet::new();
+        set.insert(a.clone());
+        assert!(set.contains(&b));
+        set.insert(b);
+        assert_eq!(set.len(), 1);
+
+        let mut file_set = BTreeSet::new();
+        file_set.insert(c.clone());
+        assert!(file_set.contains(&d));
+        file_set.insert(d);
+        assert_eq!(file_set.len(), 1);
+    }
+
+    #[test]
     fn test_order() {
         let entries = [
             "https://conda.anaconda.org/conda-forge/linux-64/_libgcc_mutex-0.1-conda_forge.tar.bz2",
@@ -443,5 +486,13 @@ mod test {
             .format("\n")
             .to_string();
         insta::assert_snapshot!(sorted_entries);
+    }
+
+    #[test]
+    fn test_order_drive_letter_case_insensitive() {
+        let upper = UrlOrPath::from_str("C:\\a").unwrap();
+        let lower = UrlOrPath::from_str("c:\\a").unwrap();
+        assert_eq!(upper, lower);
+        assert_eq!(upper.cmp(&lower), Ordering::Equal);
     }
 }
