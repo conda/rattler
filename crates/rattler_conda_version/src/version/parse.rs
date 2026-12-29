@@ -1,7 +1,7 @@
 use super::{Component, StrictVersion, Version};
-use crate::version::flags::Flags;
 use crate::version::segment::Segment;
 use crate::version::{ComponentVec, SegmentVec};
+use crate::{ParseStrictness, version::flags::Flags};
 use nom::branch::alt;
 use nom::character::complete::{alpha1, char, digit1, one_of};
 use nom::combinator::{map, opt};
@@ -10,6 +10,7 @@ use nom::sequence::terminated;
 use nom::{IResult, Parser};
 use smallvec::SmallVec;
 use std::{
+    borrow::Cow,
     convert::Into,
     default::Default,
     error::Error,
@@ -36,7 +37,7 @@ impl Display for ParseVersionError {
         write!(
             f,
             "malformed version string '{}': {}",
-            &self.version, &self.kind
+            self.version, self.kind
         )
     }
 }
@@ -78,12 +79,15 @@ pub enum ParseVersionErrorKind {
     /// The parser expected a numeric or textual component.
     #[error("expected a version component e.g. `2` or `rc`")]
     ExpectedComponent,
-    /// Components are not separated by `.`, `-`, or `_` as required.
-    #[error("expected a '.', '-', or '_'")]
+    /// Components are not separated by `.` or `_` as required.
+    #[error("expected a '.' or '_'")]
     ExpectedSegmentSeparator,
-    /// The version mixes `-` and `_` as segment separators.
-    #[error("cannot use both underscores and dashes as version segment separators")]
-    CannotMixAndMatchDashesAndUnderscores,
+    /// The version contains a `-`. Package filenames use `-` to separate the
+    /// name, version, and build string, so a version cannot contain one.
+    #[error(
+        "'-' is not allowed in versions because package filenames use it to separate the name, version, and build string; use '_' or '.' instead"
+    )]
+    DashNotAllowed,
     /// The parser encountered trailing text after a valid version.
     #[error("encountered more characters but expected none")]
     ExpectedEof,
@@ -209,39 +213,16 @@ fn segment_parser<'i>(
     }
 }
 
-/// Parses a trailing underscore or dash.
-fn trailing_dash_underscore_parser(
+/// Parses a trailing underscore.
+fn trailing_underscore_parser(
     input: &str,
-    dash_or_underscore: Option<char>,
-) -> IResult<&str, (Option<Component>, Option<char>), ParseVersionErrorKind> {
-    // Parse a - or _. Return early if it cannot be found.
-    let (rest, Some(separator)) = opt(one_of::<_, _, (&str, ErrorKind)>("-_"))
+) -> IResult<&str, Option<Component>, ParseVersionErrorKind> {
+    let (rest, underscore) = opt(char::<_, (&str, ErrorKind)>('_'))
         .parse(input)
-        .map_err(|e| e.map(|(_, kind)| ParseVersionErrorKind::Nom(kind)))?
-    else {
-        return Ok((input, (None, dash_or_underscore)));
-    };
-
-    // Make sure dashes and underscores are not mixed.
-    let dash_or_underscore = match (dash_or_underscore, separator) {
-        (None, '-') => Some('-'),
-        (None, '_') => Some('_'),
-        (Some('-'), '_') | (Some('_'), '-') => {
-            return Err(nom::Err::Error(
-                ParseVersionErrorKind::CannotMixAndMatchDashesAndUnderscores,
-            ));
-        }
-        _ => dash_or_underscore,
-    };
-
+        .map_err(|e| e.map(|(_, kind)| ParseVersionErrorKind::Nom(kind)))?;
     Ok((
         rest,
-        (
-            Some(Component::UnderscoreOrDash {
-                is_dash: separator == '-',
-            }),
-            dash_or_underscore,
-        ),
+        underscore.map(|_| Component::UnderscoreOrDash { is_dash: false }),
     ))
 }
 
@@ -249,9 +230,7 @@ fn version_part_parser<'i>(
     components: &mut ComponentVec,
     segments: &mut SegmentVec,
     input: &'i str,
-    dash_or_underscore: Option<char>,
-) -> IResult<&'i str, Option<char>, ParseVersionErrorKind> {
-    let mut dash_or_underscore = dash_or_underscore;
+) -> IResult<&'i str, (), ParseVersionErrorKind> {
     let mut recovery_segment_idx = segments.len();
 
     // Parse the first segment of the version. It must exists.
@@ -261,10 +240,10 @@ fn version_part_parser<'i>(
     // Iterate over any additional segments that we find.
     let result = loop {
         // Parse a version segment separator.
-        let (rest, separator) = match opt(one_of("-._")).parse(input) {
+        let (rest, separator) = match opt(one_of("._")).parse(input) {
             Ok((_, None)) => {
                 // No additional separator found, exit early.
-                return Ok((input, dash_or_underscore));
+                return Ok((input, ()));
             }
             Ok((rest, Some(separator))) => (rest, separator),
 
@@ -279,28 +258,16 @@ fn version_part_parser<'i>(
             Err(e) => break Err(e),
         };
 
-        // Make sure dashes and underscores are not mixed.
-        match (dash_or_underscore, separator) {
-            (None, '-') => dash_or_underscore = Some('-'),
-            (None, '_') => dash_or_underscore = Some('_'),
-            (Some('-'), '_') | (Some('_'), '-') => {
-                break Err(nom::Err::Failure(
-                    ParseVersionErrorKind::CannotMixAndMatchDashesAndUnderscores,
-                ));
-            }
-            _ => {}
-        }
-
         // Parse the next segment.
         let (rest, segment) = match segment_parser(components, rest) {
             Ok(result) => result,
             Err(nom::Err::Error(_)) => {
                 // If parsing of a segment failed, check if perhaps the separator is followed by an
-                // underscore or dash.
-                match trailing_dash_underscore_parser(rest, dash_or_underscore)? {
-                    (rest, (Some(component), dash_or_underscore)) => {
-                        // We are parsing multiple dashes or underscores ("..__"), add a new segment
-                        // just for the trailing underscore/dash
+                // underscore.
+                match trailing_underscore_parser(rest)? {
+                    (rest, Some(component)) => {
+                        // We are parsing multiple underscores ("..__"), add a new segment just for
+                        // the trailing underscore
                         components.push(component);
                         segments.push(
                             Segment::new(1)
@@ -311,30 +278,46 @@ fn version_part_parser<'i>(
                         );
 
                         // Since the trailing is always at the end we immediately return
-                        return Ok((rest, dash_or_underscore));
+                        return Ok((rest, ()));
                     }
-                    (rest, (None, dash_or_underscore)) if separator == '-' || separator == '_' => {
-                        // We are parsing a single dash or underscore (".._"), update the last
-                        // segment we added
-                        let segment = segments
+                    (rest, None) if separator == '_' => {
+                        // We are parsing a single trailing underscore (".._"). CEP 33 makes it
+                        // part of the preceding string, if any, so `1.0a_` is `[0, 'a_']` and
+                        // sorts after `1.0a`. Like conda, `dev_` and `post_` are plain strings.
+                        // After a number it stays a separate component, so `1.0.1_` is
+                        // `[1, '_']` and sorts before `1.0.1a`.
+                        let last_component = components
                             .last_mut()
-                            .expect("there must be at least one segment added");
-                        components.push(Component::UnderscoreOrDash {
-                            is_dash: separator == '-',
-                        });
+                            .expect("there must be at least one component added");
+                        match last_component {
+                            Component::Iden(iden) => {
+                                *last_component =
+                                    Component::Iden(format!("{iden}_").into_boxed_str());
+                            }
+                            Component::Dev => *last_component = Component::Iden(Box::from("dev_")),
+                            Component::Post => {
+                                *last_component = Component::Iden(Box::from("post_"));
+                            }
+                            Component::Numeral(_) | Component::UnderscoreOrDash { .. } => {
+                                let segment = segments
+                                    .last_mut()
+                                    .expect("there must be at least one segment added");
+                                components.push(Component::UnderscoreOrDash { is_dash: false });
 
-                        *segment = segment
-                            .len()
-                            .checked_add(1)
-                            .and_then(|len| segment.with_component_count(len))
-                            .ok_or(nom::Err::Failure(
-                                ParseVersionErrorKind::TooManyComponentsInASegment,
-                            ))?;
+                                *segment = segment
+                                    .len()
+                                    .checked_add(1)
+                                    .and_then(|len| segment.with_component_count(len))
+                                    .ok_or(nom::Err::Failure(
+                                        ParseVersionErrorKind::TooManyComponentsInASegment,
+                                    ))?;
+                            }
+                        }
 
                         // Since the trailing is always at the end we immediately return
-                        return Ok((rest, dash_or_underscore));
+                        return Ok((rest, ()));
                     }
-                    _ => return Ok((input, dash_or_underscore)),
+                    _ => return Ok((input, ())),
                 }
             }
 
@@ -357,7 +340,7 @@ fn version_part_parser<'i>(
             segments.drain(recovery_segment_idx..);
             Err(e)
         }
-        Ok(separator) => Ok((input, separator)),
+        Ok(()) => Ok((input, ())),
     }
 }
 
@@ -371,6 +354,13 @@ pub(crate) fn version_parser(input: &str) -> IResult<&str, Version, ParseVersion
         return Err(nom::Err::Error(ParseVersionErrorKind::Empty));
     }
 
+    // Package filenames use `-` to separate the name, version, and build string, so a version
+    // cannot contain one. Callers pass only the text that makes up the version, so any dash in
+    // the input belongs to it.
+    if input.contains('-') {
+        return Err(nom::Err::Failure(ParseVersionErrorKind::DashNotAllowed));
+    }
+
     // Parse an optional epoch.
     let (input, epoch) = opt(epoch_parser).parse(input)?;
     if let Some(epoch) = epoch {
@@ -379,8 +369,7 @@ pub(crate) fn version_parser(input: &str) -> IResult<&str, Version, ParseVersion
     }
 
     // Parse the common part of the version
-    let (rest, dash_or_underscore) =
-        version_part_parser(&mut components, &mut segments, input, None)?;
+    let (rest, ()) = version_part_parser(&mut components, &mut segments, input)?;
 
     // Parse the local version part
     let rest = if let Ok((local_version_part, _)) = char::<_, (&str, ErrorKind)>('+')(rest) {
@@ -405,12 +394,7 @@ pub(crate) fn version_parser(input: &str) -> IResult<&str, Version, ParseVersion
             }
         }
 
-        match version_part_parser(
-            &mut components,
-            &mut segments,
-            local_version_part,
-            dash_or_underscore,
-        ) {
+        match version_part_parser(&mut components, &mut segments, local_version_part) {
             Ok((rest, _)) => rest,
             Err(e) => return Err(e),
         }
@@ -428,19 +412,57 @@ pub(crate) fn version_parser(input: &str) -> IResult<&str, Version, ParseVersion
     ))
 }
 
+/// Rewrites the `-` in `input` to `_` when `strictness` is lenient.
+///
+/// Versions cannot contain `-`, but existing metadata (e.g. dependencies in repodata) uses it as a
+/// segment separator. Like conda, lenient parsing reads those dashes as underscores as long as the
+/// version does not use underscores as well. Otherwise `input` is returned unchanged, and
+/// [`version_parser`] rejects any dashes it contains.
+pub(crate) fn normalize_dashes(input: &str, strictness: ParseStrictness) -> Cow<'_, str> {
+    match strictness {
+        ParseStrictness::Lenient if input.contains('-') && !input.contains('_') => {
+            Cow::Owned(input.replace('-', "_"))
+        }
+        ParseStrictness::Lenient | ParseStrictness::Strict => Cow::Borrowed(input),
+    }
+}
+
+impl Version {
+    /// Parses a conda version literal with the requested strictness.
+    ///
+    /// [`ParseStrictness::Strict`] rejects any `-` because package filenames use it to separate
+    /// the name, version, and build string. [`ParseStrictness::Lenient`] reads `-` as `_`, like
+    /// conda, unless the version also contains `_`. The parsed version is displayed with `_`.
+    ///
+    /// The [`FromStr`] implementation, which `str::parse` and deserialization use, parses
+    /// strictly.
+    ///
+    /// ```
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.2-10", ParseStrictness::Lenient).unwrap();
+    /// assert_eq!(version.to_string(), "1.2_10");
+    /// assert!(Version::from_str("1.2-10", ParseStrictness::Strict).is_err());
+    /// ```
+    pub fn from_str(source: &str, strictness: ParseStrictness) -> Result<Self, ParseVersionError> {
+        match version_parser(&normalize_dashes(source, strictness)) {
+            Ok(("", version)) => Ok(version),
+            Ok(_) => Err(ParseVersionError::new(
+                source,
+                ParseVersionErrorKind::ExpectedEof,
+            )),
+            Err(nom::Err::Failure(e) | nom::Err::Error(e)) => {
+                Err(ParseVersionError::new(source, e))
+            }
+            Err(_) => unreachable!("not streaming, so no other error possible"),
+        }
+    }
+}
+
 impl FromStr for Version {
     type Err = ParseVersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match version_parser(s) {
-            Ok(("", version)) => Ok(version),
-            Ok(_) => Err(ParseVersionError::new(
-                s,
-                ParseVersionErrorKind::ExpectedEof,
-            )),
-            Err(nom::Err::Failure(e) | nom::Err::Error(e)) => Err(ParseVersionError::new(s, e)),
-            Err(_) => unreachable!("not streaming, so no other error possible"),
-        }
+        Version::from_str(s, ParseStrictness::Strict)
     }
 }
 
@@ -448,25 +470,30 @@ impl FromStr for StrictVersion {
     type Err = ParseVersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(StrictVersion::from(Version::from_str(s)?))
+        Ok(StrictVersion::from(Version::from_str(
+            s,
+            ParseStrictness::Strict,
+        )?))
     }
 }
 
 #[cfg(test)]
 mod test {
-    use super::Version;
-    use crate::version::SegmentFormatter;
+    use super::{ParseVersionErrorKind, Version};
     use crate::version::parse::version_parser;
+    use crate::{ParseStrictness, version::SegmentFormatter};
     use serde::Serialize;
     use std::collections::BTreeMap;
     use std::path::Path;
-    use std::str::FromStr;
 
     #[test]
     fn test_parse_star() {
         assert_eq!(
             version_parser("1.*"),
-            Ok((".*", Version::from_str("1").unwrap()))
+            Ok((
+                ".*",
+                Version::from_str("1", ParseStrictness::Strict).unwrap()
+            ))
         );
     }
 
@@ -483,6 +510,7 @@ mod test {
             "$",
             ".",
             "1!1.2a.3-rc1",
+            "1!1.2a.3_rc1",
             "1+",
             "1+$",
             "1+.",
@@ -492,6 +520,10 @@ mod test {
             "1-2_3",
             "1.0.1_",
             "1.0.1-",
+            "1.0a_",
+            "1.0dev_",
+            "1.0post_",
+            "1!2.15.1alpha_",
             "1.0.1post.za",
             "1@2",
             "1_",
@@ -506,7 +538,7 @@ mod test {
 
         let mut index_map: BTreeMap<String, VersionOrError> = BTreeMap::default();
         for version_str in versions {
-            let version_or_error = match Version::from_str(version_str) {
+            let version_or_error = match Version::from_str(version_str, ParseStrictness::Strict) {
                 Ok(version) => {
                     assert_eq!(version_str, version.to_string().as_str());
                     VersionOrError::Version(version)
@@ -517,6 +549,48 @@ mod test {
         }
 
         insta::assert_debug_snapshot!(index_map);
+    }
+
+    #[test]
+    fn test_dash_not_allowed() {
+        for version in ["1.0-rc1", "1-2", "1.0.1-", "-1", "1!-1", "1+local-1", "1_-"] {
+            assert_eq!(
+                Version::from_str(version, ParseStrictness::Strict)
+                    .unwrap_err()
+                    .kind,
+                ParseVersionErrorKind::DashNotAllowed,
+                "{version}"
+            );
+        }
+    }
+
+    /// Lenient parsing reads `-` as `_` unless the version mixes both.
+    #[test]
+    fn test_lenient_dash() {
+        for (version, expected) in [
+            ("1.0-rc1", "1.0_rc1"),
+            ("1-2-3", "1_2_3"),
+            ("1.0.1-", "1.0.1_"),
+            ("1!1.2-10+local-1", "1!1.2_10+local_1"),
+        ] {
+            let parsed = Version::from_str(version, ParseStrictness::Lenient).unwrap();
+            assert_eq!(
+                parsed,
+                Version::from_str(expected, ParseStrictness::Strict).unwrap(),
+                "{version}"
+            );
+            assert_eq!(parsed.to_string(), expected, "{version}");
+        }
+
+        for version in ["1-2_3", "1_-"] {
+            let error = Version::from_str(version, ParseStrictness::Lenient).unwrap_err();
+            assert_eq!(
+                error.kind,
+                ParseVersionErrorKind::DashNotAllowed,
+                "{version}"
+            );
+            assert_eq!(error.version, version);
+        }
     }
 
     /// Parse a large number of versions and see if parsing succeeded.
@@ -535,7 +609,7 @@ mod test {
             }
 
             let (version, debug_parsed) = line.split_once('=').unwrap();
-            let parsed_version = Version::from_str(version).unwrap();
+            let parsed_version = Version::from_str(version, ParseStrictness::Strict).unwrap();
             let parsed_version_debug_string = format!(
                 "{:?}",
                 SegmentFormatter::new(

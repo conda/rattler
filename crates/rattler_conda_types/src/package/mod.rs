@@ -3,6 +3,7 @@
 mod about;
 mod archive_identifier;
 mod archive_type;
+mod build_string;
 mod entry_point;
 mod files;
 mod has_prefix;
@@ -12,14 +13,17 @@ mod no_link;
 mod no_softlink;
 mod package_metadata;
 mod paths;
+mod relative_path;
 mod run_exports;
 
 use std::io::Read;
 use std::path::Path;
+
 pub use {
     about::AboutJson,
     archive_identifier::{ArchiveIdentifier, CondaArchiveIdentifier, DistArchiveIdentifier},
     archive_type::{CondaArchiveType, DistArchiveType, WheelArchiveType},
+    build_string::{BuildString, BuildStringError},
     entry_point::{EntryPoint, EntryPointDottedField, ParseEntryPointError},
     files::Files,
     has_prefix::HasPrefix,
@@ -29,7 +33,11 @@ pub use {
     no_link::NoLink,
     no_softlink::NoSoftlink,
     package_metadata::PackageMetadata,
-    paths::{FileMode, PathType, PathsEntry, PathsJson, PrefixPlaceholder},
+    paths::{
+        FileMode, InvalidOffsetsError, OffsetEncoding, OffsetGroup, OffsetRanges, PathType,
+        PathsEntry, PathsJson, PrefixOffsets, PrefixPlaceholder,
+    },
+    relative_path::{InvalidPackageRelativePath, PackageRelativePath},
     run_exports::RunExportsJson,
 };
 

@@ -1,5 +1,6 @@
 use super::{CondaArchiveType, DistArchiveType};
 use itertools::Itertools;
+use percent_encoding::percent_decode_str;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 use std::fmt::{Display, Formatter};
 use std::path::Path;
@@ -92,7 +93,11 @@ impl CondaArchiveIdentifier {
     /// reverse engineer the information that went into it. This function tries to do just that.
     pub fn try_from_url(url: &Url) -> Option<Self> {
         let filename = url.path_segments().and_then(Iterator::last)?;
-        Self::try_from_filename(filename)
+        let filename = percent_decode_str(filename).decode_utf8().ok()?;
+        if filename.contains(['/', '\\']) {
+            return None;
+        }
+        Self::try_from_filename(&filename)
     }
 }
 
@@ -177,7 +182,11 @@ impl DistArchiveIdentifier {
     /// reverse engineer the information that went into it. This function tries to do just that.
     pub fn try_from_url(url: &Url) -> Option<Self> {
         let filename = url.path_segments().and_then(Iterator::last)?;
-        Self::try_from_filename(filename)
+        let filename = percent_decode_str(filename).decode_utf8().ok()?;
+        if filename.contains(['/', '\\']) {
+            return None;
+        }
+        Self::try_from_filename(&filename)
     }
 }
 
@@ -249,5 +258,41 @@ mod test {
             CondaArchiveIdentifier::try_from_filename("numpy-1.24.0-cp39-cp39-linux_x86_64.whl"),
             None
         );
+    }
+
+    #[test]
+    pub fn test_from_url_percent_decodes_filename() {
+        let url = Url::parse(
+            "https://conda.anaconda.org/conda-forge/linux-64/w3m-0.5.3%2Bgit20220429-hfd8a14c_1.conda",
+        )
+        .unwrap();
+        assert_eq!(
+            CondaArchiveIdentifier::try_from_url(&url)
+                .unwrap()
+                .to_file_name(),
+            "w3m-0.5.3+git20220429-hfd8a14c_1.conda"
+        );
+
+        let url = Url::parse(
+            "https://conda.anaconda.org/conda-forge/noarch/dagster-airbyte-1%210.26.14-pyhe01879c_0.conda",
+        )
+        .unwrap();
+        assert_eq!(
+            DistArchiveIdentifier::try_from_url(&url)
+                .unwrap()
+                .identifier
+                .version,
+            "1!0.26.14"
+        );
+
+        // Decoded path separators are not part of a filename.
+        for url in [
+            "https://example.com/channel/linux-64/foo%2Fbar-1.0-h123_0.conda",
+            "https://example.com/channel/linux-64/foo%5Cbar-1.0-h123_0.conda",
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert_eq!(CondaArchiveIdentifier::try_from_url(&url), None);
+            assert_eq!(DistArchiveIdentifier::try_from_url(&url), None);
+        }
     }
 }

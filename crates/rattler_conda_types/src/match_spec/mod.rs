@@ -53,6 +53,11 @@ use package_name_matcher::PackageNameMatcher;
 /// in a single bracket section, and the same spec always renders to the same
 /// string.
 ///
+/// Neither form renders credentials: userinfo, an HTTP(S) `/t/<token>/` path
+/// segment, query strings, and fragments other than a package digest are
+/// removed from channel and package URLs. A spec carrying them therefore does
+/// not round-trip through its string form.
+///
 /// When `MatchSpec` attribute values are simple strings, the are interpreted using the
 /// following conventions:
 ///   - If the string begins with `^` and ends with `$`, it is converted to a regex.
@@ -428,7 +433,7 @@ impl Matches<PackageRecord> for NamelessMatchSpec {
         }
 
         if let Some(build_string) = self.build.as_ref()
-            && !build_string.matches(&other.build)
+            && !build_string.matches(other.build.as_str())
         {
             return false;
         }
@@ -501,7 +506,7 @@ impl Matches<PackageRecord> for MatchSpec {
         }
 
         if let Some(build_string) = self.build.as_ref()
-            && !build_string.matches(&other.build)
+            && !build_string.matches(other.build.as_str())
         {
             return false;
         }
@@ -569,11 +574,7 @@ impl Matches<RepoDataRecord> for MatchSpec {
             return false;
         }
 
-        if !self.matches(&other.package_record) {
-            return false;
-        }
-
-        true
+        self.matches(&other.package_record)
     }
 }
 
@@ -586,11 +587,7 @@ impl Matches<RepoDataRecord> for NamelessMatchSpec {
             return false;
         }
 
-        if !self.matches(&other.package_record) {
-            return false;
-        }
-
-        true
+        self.matches(&other.package_record)
     }
 }
 
@@ -608,7 +605,7 @@ impl Matches<GenericVirtualPackage> for MatchSpec {
         }
 
         if let Some(build_string) = self.build.as_ref()
-            && !build_string.matches(&other.build_string)
+            && !build_string.matches(other.build_string.as_str())
         {
             return false;
         }
@@ -694,8 +691,11 @@ mod tests {
 
     use crate::{
         Flag, MatchSpec, NamelessMatchSpec, PackageName, PackageRecord, ParseMatchSpecError,
-        ParseMatchSpecOptions, ParseStrictness::*, RepoDataRecord, RepodataRevision, StringMatcher,
-        Version, match_spec::Matches, package::DistArchiveIdentifier,
+        ParseMatchSpecOptions, ParseStrictness,
+        ParseStrictness::*,
+        RepoDataRecord, RepodataRevision, StringMatcher, Version,
+        match_spec::Matches,
+        package::{BuildString, DistArchiveIdentifier},
         parse_mode::ParseStrictnessWithNameMatcher,
     };
     use insta::assert_snapshot;
@@ -816,8 +816,8 @@ mod tests {
             md5: parse_digest_from_hex::<Md5>("dede6252c964db3f3e41c7d30d07f6bf"),
             ..PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
-                Version::from_str("1.0").unwrap(),
-                String::from("foo_bar_py310_1"),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+                "foo_bar_py310_1".parse::<BuildString>().unwrap(),
             )
         };
 
@@ -891,8 +891,8 @@ mod tests {
             flags: vec![Flag::new_unchecked("cuda"), Flag::new_unchecked("blas:mkl")],
             ..PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
-                Version::from_str("1.0").unwrap(),
-                String::from("foo_bar_py310_1"),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+                "foo_bar_py310_1".parse::<BuildString>().unwrap(),
             )
         };
         assert!(spec.matches(&matching_record));
@@ -976,8 +976,8 @@ mod tests {
         let repodata_record = RepoDataRecord {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
-                Version::from_str("1.0").unwrap(),
-                String::from(""),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -1012,8 +1012,8 @@ mod tests {
         let mut repodata_record = RepoDataRecord {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
-                Version::from_str("1.0").unwrap(),
-                String::from(""),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -1041,8 +1041,8 @@ mod tests {
         let repodata_record_no_license = RepoDataRecord {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("mamba"),
-                Version::from_str("1.0").unwrap(),
-                String::from(""),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+                "0".parse::<BuildString>().unwrap(),
             ),
             identifier: "mamba-1.0-py37_0.conda"
                 .parse::<DistArchiveIdentifier>()
@@ -1112,8 +1112,8 @@ mod tests {
     fn test_match_generic_virtual_package(#[case] spec_str: &str, #[case] expected: bool) {
         let virtual_package = crate::GenericVirtualPackage {
             name: PackageName::new_unchecked("foo"),
-            version: Version::from_str("1.0").unwrap(),
-            build_string: String::from("py37_0"),
+            version: Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
+            build_string: "py37_0".parse::<BuildString>().unwrap(),
         };
 
         let spec = MatchSpec::from_str(spec_str, Strict).unwrap();
@@ -1195,18 +1195,18 @@ mod tests {
         .unwrap();
         assert!(spec.matches(&PackageRecord::new(
             PackageName::from_str("foo").unwrap(),
-            Version::from_str("13.0").unwrap(),
-            String::from(""),
+            Version::from_str("13.0", ParseStrictness::Strict).unwrap(),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(!spec.matches(&PackageRecord::new(
             PackageName::from_str("foo").unwrap(),
-            Version::from_str("11.0").unwrap(),
-            String::from(""),
+            Version::from_str("11.0", ParseStrictness::Strict).unwrap(),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(spec.matches(&PackageRecord::new(
             PackageName::from_str("foo-bar").unwrap(),
-            Version::from_str("12.0").unwrap(),
-            String::from(""),
+            Version::from_str("12.0", ParseStrictness::Strict).unwrap(),
+            "0".parse::<BuildString>().unwrap(),
         )));
 
         let spec = MatchSpec::from_str(
@@ -1219,14 +1219,14 @@ mod tests {
         .unwrap();
         assert!(!spec.matches(&PackageRecord::new(
             PackageName::from_str("foo-bar").unwrap(),
-            Version::from_str("12.0").unwrap(),
-            String::from(""),
+            Version::from_str("12.0", ParseStrictness::Strict).unwrap(),
+            "0".parse::<BuildString>().unwrap(),
         )));
         assert!(spec.matches(&{
             let mut record = PackageRecord::new(
                 PackageName::from_str("foo-bar").unwrap(),
-                Version::from_str("12.0").unwrap(),
-                String::from(""),
+                Version::from_str("12.0", ParseStrictness::Strict).unwrap(),
+                "0".parse::<BuildString>().unwrap(),
             );
             record.license = Some("MIT".into());
             record

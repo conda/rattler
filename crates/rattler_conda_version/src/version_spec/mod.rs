@@ -136,8 +136,8 @@ impl LogicalOperator {
 /// # use rattler_conda_version::{ParseStrictness, Version, VersionSpec};
 /// # use std::str::FromStr;
 /// let spec = VersionSpec::from_str(">=1.2,<2", ParseStrictness::Lenient).unwrap();
-/// assert!(spec.matches(&Version::from_str("1.5").unwrap()));
-/// assert!(!spec.matches(&Version::from_str("2.0").unwrap()));
+/// assert!(spec.matches(&Version::from_str("1.5", ParseStrictness::Strict).unwrap()));
+/// assert!(!spec.matches(&Version::from_str("2.0", ParseStrictness::Strict).unwrap()));
 /// ```
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -364,7 +364,7 @@ mod tests {
 
     use crate::{
         ParseStrictness, Version, VersionSpec,
-        version::StrictVersion,
+        version::{ParseVersionError, ParseVersionErrorKind, StrictVersion},
         version_spec::{
             EqualityOperator, LogicalOperator, ParseVersionSpecError, RangeOperator,
             StrictRangeOperator, parse::ParseConstraintError,
@@ -380,14 +380,14 @@ mod tests {
             VersionSpec::from_str("==1.2.3", ParseStrictness::Strict),
             Ok(VersionSpec::Exact(
                 EqualityOperator::Equals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
             VersionSpec::from_str(">=1.2.3", ParseStrictness::Strict),
             Ok(VersionSpec::Range(
                 RangeOperator::GreaterEquals,
-                Version::from_str("1.2.3").unwrap(),
+                Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
             ))
         );
         assert_eq!(
@@ -408,9 +408,12 @@ mod tests {
                 vec![
                     VersionSpec::Range(
                         RangeOperator::GreaterEquals,
-                        Version::from_str("1.2.3").unwrap(),
+                        Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
                     ),
-                    VersionSpec::Range(RangeOperator::Less, Version::from_str("2.0.0").unwrap()),
+                    VersionSpec::Range(
+                        RangeOperator::Less,
+                        Version::from_str("2.0.0", ParseStrictness::Strict).unwrap()
+                    ),
                 ],
             ))
         );
@@ -421,9 +424,12 @@ mod tests {
                 vec![
                     VersionSpec::Range(
                         RangeOperator::GreaterEquals,
-                        Version::from_str("1.2.3").unwrap(),
+                        Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
                     ),
-                    VersionSpec::Range(RangeOperator::Less, Version::from_str("1.0.0").unwrap()),
+                    VersionSpec::Range(
+                        RangeOperator::Less,
+                        Version::from_str("1.0.0", ParseStrictness::Strict).unwrap()
+                    ),
                 ],
             ))
         );
@@ -434,9 +440,12 @@ mod tests {
                 vec![
                     VersionSpec::Range(
                         RangeOperator::GreaterEquals,
-                        Version::from_str("1.2.3").unwrap(),
+                        Version::from_str("1.2.3", ParseStrictness::Strict).unwrap(),
                     ),
-                    VersionSpec::Range(RangeOperator::Less, Version::from_str("1.0.0").unwrap()),
+                    VersionSpec::Range(
+                        RangeOperator::Less,
+                        Version::from_str("1.0.0", ParseStrictness::Strict).unwrap()
+                    ),
                 ],
             ))
         );
@@ -444,8 +453,18 @@ mod tests {
 
     #[test]
     fn test_group_flattening() {
-        let exact = |v: &str| VersionSpec::Exact(Equals, Version::from_str(v).unwrap());
-        let le = |v: &str| VersionSpec::Range(LessEquals, Version::from_str(v).unwrap());
+        let exact = |v: &str| {
+            VersionSpec::Exact(
+                Equals,
+                Version::from_str(v, ParseStrictness::Strict).unwrap(),
+            )
+        };
+        let le = |v: &str| {
+            VersionSpec::Range(
+                LessEquals,
+                Version::from_str(v, ParseStrictness::Strict).unwrap(),
+            )
+        };
 
         // A single-element parenthesized group is unwrapped, not nested.
         assert_eq!(
@@ -486,18 +505,18 @@ mod tests {
 
     #[test]
     fn test_matches() {
-        let v1 = Version::from_str("1.2.0").unwrap();
+        let v1 = Version::from_str("1.2.0", ParseStrictness::Strict).unwrap();
         let vs1 = VersionSpec::from_str(">=1.2.3,<2.0.0", ParseStrictness::Strict).unwrap();
         assert!(!vs1.matches(&v1));
 
         let vs2 = VersionSpec::from_str("==1.2.0", ParseStrictness::Strict).unwrap();
         assert!(vs2.matches(&v1));
 
-        let v2 = Version::from_str("1.2.3").unwrap();
+        let v2 = Version::from_str("1.2.3", ParseStrictness::Strict).unwrap();
         assert!(vs1.matches(&v2));
         assert!(!vs2.matches(&v2));
 
-        let v3 = Version::from_str("1!1.2.3").unwrap();
+        let v3 = Version::from_str("1!1.2.3", ParseStrictness::Strict).unwrap();
 
         assert!(!vs1.matches(&v3));
         assert!(!vs2.matches(&v3));
@@ -521,17 +540,58 @@ mod tests {
     #[case("2.38.0a.*", false)]
     fn issue_685(#[case] spec: &str, #[case] starts_with: bool) {
         let spec = VersionSpec::from_str(spec, ParseStrictness::Strict).unwrap();
-        let version = &Version::from_str("2.38").unwrap();
+        let version = &Version::from_str("2.38", ParseStrictness::Strict).unwrap();
         assert_eq!(spec.matches(version), starts_with);
+    }
+
+    #[rstest]
+    #[case(">=3.7b,<3.7c", "3.7b_", true)]
+    #[case(">=3.7b,<3.7c", "3.7c_", false)]
+    #[case("3.7b.*", "3.7b_", true)]
+    #[case("3.7b0.*", "3.7b_", false)]
+    #[case("3.7b_.*", "3.7b", false)]
+    #[case("~=3.7.0b", "3.7.0b_", true)]
+    #[case("1.0dev.*", "1.0dev_", false)]
+    fn issue_3196(#[case] spec: &str, #[case] version: &str, #[case] matches: bool) {
+        let spec = VersionSpec::from_str(spec, ParseStrictness::Strict).unwrap();
+        let version = &Version::from_str(version, ParseStrictness::Strict).unwrap();
+        assert_eq!(spec.matches(version), matches);
     }
 
     #[test]
     fn issue_225() {
         let spec = VersionSpec::from_str("~=2.4", ParseStrictness::Strict).unwrap();
-        assert!(!spec.matches(&Version::from_str("3.1").unwrap()));
-        assert!(spec.matches(&Version::from_str("2.4").unwrap()));
-        assert!(spec.matches(&Version::from_str("2.5").unwrap()));
-        assert!(!spec.matches(&Version::from_str("2.1").unwrap()));
+        assert!(!spec.matches(&Version::from_str("3.1", ParseStrictness::Strict).unwrap()));
+        assert!(spec.matches(&Version::from_str("2.4", ParseStrictness::Strict).unwrap()));
+        assert!(spec.matches(&Version::from_str("2.5", ParseStrictness::Strict).unwrap()));
+        assert!(!spec.matches(&Version::from_str("2.1", ParseStrictness::Strict).unwrap()));
+    }
+
+    #[test]
+    fn issue_2949() {
+        let spec_prefix = VersionSpec::from_str("1.1c.1.*", ParseStrictness::Strict).unwrap();
+        assert!(
+            spec_prefix.matches(&Version::from_str("1.1c0.1", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            spec_prefix.matches(&Version::from_str("1.1c.1", ParseStrictness::Strict).unwrap())
+        );
+
+        let spec_compatible = VersionSpec::from_str("~=1.1c.1.1", ParseStrictness::Strict).unwrap();
+        assert!(
+            spec_compatible
+                .matches(&Version::from_str("1.1c0.1.2", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            spec_compatible
+                .matches(&Version::from_str("1.1c.1.2", ParseStrictness::Strict).unwrap())
+        );
+
+        let spec_prefix_zero = VersionSpec::from_str("1.1c0.1.*", ParseStrictness::Strict).unwrap();
+        assert!(
+            spec_prefix_zero
+                .matches(&Version::from_str("1.1c.1", ParseStrictness::Strict).unwrap())
+        );
     }
 
     #[test]
@@ -575,6 +635,45 @@ mod tests {
         );
 
         assert!(VersionSpec::from_str("0.2.18.*.*", ParseStrictness::Strict).is_err());
+    }
+
+    /// Dependencies in existing repodata use `-` in versions, e.g.
+    /// `r-matrix >=1.2-10`. Lenient parsing reads those as `_`, strict parsing
+    /// rejects them.
+    #[test]
+    fn dash_in_version_spec() {
+        let lenient = |s| VersionSpec::from_str(s, ParseStrictness::Lenient);
+        assert_eq!(
+            lenient(">=1.2-10,<2.14.0-dev0").unwrap(),
+            lenient(">=1.2_10,<2.14.0_dev0").unwrap()
+        );
+        assert!(
+            lenient("<2.14.0-dev0")
+                .unwrap()
+                .matches(&Version::from_str("2.14.0rc1", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            !lenient(">=1.2-10")
+                .unwrap()
+                .matches(&Version::from_str("1.2.9", ParseStrictness::Strict).unwrap())
+        );
+
+        let is_dash_error = |error| {
+            matches!(
+                error,
+                ParseVersionSpecError::InvalidConstraint(ParseConstraintError::InvalidVersion(
+                    ParseVersionError {
+                        kind: ParseVersionErrorKind::DashNotAllowed,
+                        ..
+                    }
+                ))
+            )
+        };
+        // Mixing `-` and `_` is ambiguous, conda rejects that as well.
+        assert!(is_dash_error(lenient(">=1.2-10_1").unwrap_err()));
+        assert!(is_dash_error(
+            VersionSpec::from_str(">=1.2-10", ParseStrictness::Strict).unwrap_err()
+        ));
     }
 
     #[test]

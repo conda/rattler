@@ -52,7 +52,8 @@ impl PackageName {
     /// the entire matchspec.
     ///
     /// This extracts the package name by splitting on whitespace or version
-    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`).
+    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped.
     ///
     /// # Examples
     ///
@@ -64,6 +65,9 @@ impl PackageName {
     ///
     /// let name = PackageName::from_matchspec_str("numpy>=1.0,<2.0").unwrap();
     /// assert_eq!(name.as_source(), "numpy");
+    ///
+    /// let name = PackageName::from_matchspec_str("conda-forge::numpy >=1.0").unwrap();
+    /// assert_eq!(name.as_source(), "numpy");
     /// ```
     pub fn from_matchspec_str(spec: &str) -> Result<Self, InvalidPackageNameError> {
         Self::try_from(name_from_matchspec_str(spec))
@@ -74,7 +78,8 @@ impl PackageName {
     /// valid matchspec.
     ///
     /// This extracts the package name by splitting on whitespace or version
-    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). The original
+    /// constraint characters (`>`, `<`, `=`, `!`, `~`, `;`). A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped. The original
     /// capitalization is preserved in the source, while the normalized version
     /// is lowercase.
     ///
@@ -92,6 +97,9 @@ impl PackageName {
     /// let name = PackageName::from_matchspec_str_unchecked("Pillow >=10");
     /// assert_eq!(name.as_source(), "Pillow");
     /// assert_eq!(name.as_normalized(), "pillow");
+    ///
+    /// let name = PackageName::from_matchspec_str_unchecked("conda-forge::Pillow >=10");
+    /// assert_eq!(name.as_source(), "Pillow");
     /// ```
     pub fn from_matchspec_str_unchecked(spec: &str) -> Self {
         let (name, has_upper) = scan_matchspec_name(spec);
@@ -112,7 +120,8 @@ impl PackageName {
     /// This is a lightweight alternative to [`Self::from_matchspec_str_unchecked`]
     /// that avoids allocation when the package name is already lowercase.
     /// Returns a borrowed string slice when no normalization is needed, or an
-    /// owned string when the name contains uppercase characters.
+    /// owned string when the name contains uppercase characters. A leading
+    /// `channel::` or `channel/subdir::` qualifier is skipped.
     ///
     /// # Examples
     ///
@@ -123,6 +132,10 @@ impl PackageName {
     /// // Lowercase names are borrowed (no allocation)
     /// let name = PackageName::normalized_name_from_matchspec_str("numpy>=1.0");
     /// assert!(matches!(name, Cow::Borrowed("numpy")));
+    ///
+    /// // A channel qualifier is skipped
+    /// let name = PackageName::normalized_name_from_matchspec_str("conda-forge::numpy>=1.0");
+    /// assert_eq!(name, "numpy");
     ///
     /// // Uppercase names are normalized and owned (allocation required)
     /// let name = PackageName::normalized_name_from_matchspec_str("Pillow >=10");
@@ -193,7 +206,14 @@ fn is_matchspec_delimiter(b: u8) -> bool {
 
 /// Scans a matchspec string to find the package name boundary and whether it
 /// contains uppercase characters. Single-pass over the bytes.
+///
+/// A channel qualifier (`channel::name`, e.g. `conda-forge::zlib`) is skipped
+/// so the returned name never includes the channel.
 fn scan_matchspec_name(spec: &str) -> (&str, bool) {
+    let spec = match spec.find("::") {
+        Some(idx) if !spec[..idx].bytes().any(is_matchspec_delimiter) => &spec[idx + 2..],
+        _ => spec,
+    };
     let bytes = spec.as_bytes();
     let mut has_upper = false;
     let mut end = bytes.len();
@@ -222,6 +242,10 @@ pub enum InvalidPackageNameError {
         "'{0}' is not a valid package name. Package names can only contain 0-9, a-z, A-Z, -, _, or ."
     )]
     InvalidCharacters(String),
+
+    /// The package name is empty
+    #[error("a package name cannot be empty")]
+    Empty,
 }
 
 impl TryFrom<&String> for PackageName {
@@ -244,6 +268,10 @@ impl TryFrom<String> for PackageName {
     type Error = InvalidPackageNameError;
 
     fn try_from(source: String) -> Result<Self, Self::Error> {
+        if source.is_empty() {
+            return Err(InvalidPackageNameError::Empty);
+        }
+
         // Ensure that the string only contains valid characters
         if !source
             .bytes()
@@ -469,6 +497,10 @@ mod test {
         assert_eq!(name1, name2);
 
         assert!(PackageName::try_from("invalid$").is_err());
+        assert_eq!(
+            PackageName::try_from(""),
+            Err(InvalidPackageNameError::Empty)
+        );
     }
 
     #[rstest]
@@ -491,6 +523,14 @@ mod test {
     #[case(r#"osx-dependency[when="__osx"]"#, "osx-dependency")]
     #[case(r#"numpy >=1.0[when="python >=3.9"]"#, "numpy")]
     #[case(r#"foo[version=">=1.0", when="python >=3.6"]"#, "foo")]
+    // Channel-qualified specs: the channel qualifier is not part of the name.
+    #[case("conda-forge::zlib", "zlib")]
+    #[case("conda-forge::zlib >=1.2", "zlib")]
+    #[case("https://conda.anaconda.org/conda-forge::zlib", "zlib")]
+    #[case("channel/subdir::name", "name")]
+    // A `::` inside a condition is not a channel qualifier.
+    #[case(r#"foo[when="conda-forge::bar"]"#, "foo")]
+    #[case("foo; if conda-forge::bar", "foo")]
     fn test_from_matchspec_str(#[case] spec: &str, #[case] expected: &str) {
         let name = PackageName::from_matchspec_str(spec).unwrap();
         assert_eq!(name.as_source(), expected);
@@ -503,6 +543,8 @@ mod test {
     #[case("Pillow >=10", "Pillow", "pillow")]
     #[case(r#"package[when="side-dependency=0.2"]"#, "package", "package")]
     #[case(r#"Numpy[when="python >=3.9"]"#, "Numpy", "numpy")]
+    #[case("conda-forge::zlib", "zlib", "zlib")]
+    #[case("conda-forge::ZLib >=1.0", "ZLib", "zlib")]
     fn test_from_matchspec_str_unchecked(
         #[case] spec: &str,
         #[case] expected_source: &str,
@@ -518,6 +560,10 @@ mod test {
         // Invalid package name characters should fail
         let result = PackageName::from_matchspec_str("invalid$package >=1.0");
         assert!(result.is_err());
+
+        // A spec without a name should fail
+        let result = PackageName::from_matchspec_str(">=1.0");
+        assert_eq!(result, Err(InvalidPackageNameError::Empty));
     }
 
     #[rstest]

@@ -22,10 +22,11 @@ pub use indicatif::{
 use itertools::Itertools;
 use rattler_cache::package_cache::{CacheMetadata, CacheReporter};
 use rattler_conda_types::{
-    MatchSpec, PackageName, PackageNameMatcher, PackageRecord, Platform, PrefixRecord,
-    RepoDataRecord, prefix_record::Link, utils::ensure_safe_path_component,
+    MatchSpec, PackageName, PackageNameMatcher, PackageRecord, PrefixRecord, RepoDataRecord,
+    Subdir, package::DistArchiveType, prefix_record::Link, utils::ensure_safe_path_component,
 };
 use rattler_networking::{LazyClient, retry_policies::default_retry_policy};
+use rattler_redaction::strip_url_for_serialization;
 use rayon::prelude::*;
 pub use reporter::Reporter;
 use simple_spawn_blocking::tokio::run_blocking_task;
@@ -82,7 +83,7 @@ pub struct Installer {
     io_semaphore: Option<Arc<Semaphore>>,
     concurrent_requests_semaphore: Option<Arc<Semaphore>>,
     reporter: Option<Arc<dyn Reporter>>,
-    target_platform: Option<Platform>,
+    target_platform: Option<Subdir>,
     apple_code_sign_behavior: AppleCodeSignBehavior,
     alternative_target_prefix: Option<PathBuf>,
     reinstall_packages: Option<HashSet<PackageName>>,
@@ -367,7 +368,7 @@ impl Installer {
     /// Sets the target platform of the installation. If not specifically set
     /// this will default to the current platform.
     #[must_use]
-    pub fn with_target_platform(self, target_platform: Platform) -> Self {
+    pub fn with_target_platform(self, target_platform: Subdir) -> Self {
         Self {
             target_platform: Some(target_platform),
             ..self
@@ -379,7 +380,7 @@ impl Installer {
     ///
     /// This function is similar to [`Self::with_target_platform`], but modifies
     /// an existing instance.
-    pub fn set_target_platform(&mut self, target_platform: Platform) -> &mut Self {
+    pub fn set_target_platform(&mut self, target_platform: Subdir) -> &mut Self {
         self.target_platform = Some(target_platform);
         self
     }
@@ -570,7 +571,7 @@ impl Installer {
         // Construct a transaction from the current and desired situation.
         let target_platform = self
             .target_platform
-            .or_else(Platform::current)
+            .or_else(Subdir::current)
             .ok_or(InstallerError::UnknownHostPlatform)?;
         let desired_records: Vec<_> = records.into_iter().collect();
         let mut transaction = Transaction::from_current_and_desired(
@@ -613,7 +614,7 @@ impl Installer {
 
         // Validate that if the target platform is NoArch, all packages to be installed
         // must also be noarch (subdir == "noarch")
-        if target_platform == Platform::NoArch {
+        if target_platform == Subdir::NoArch {
             let non_noarch_packages: Vec<String> = transaction
                 .installed_packages()
                 .filter(|record| record.package_record.subdir != "noarch")
@@ -661,11 +662,19 @@ impl Installer {
             .map(|specs| create_spec_mapping(specs))
             .map(Arc::new);
 
-        // Update existing records that weren't modified but have matching requested
-        // specs This needs to happen even if the transaction is empty
+        // Update existing records that weren't modified (and aren't ignored)
+        // when requested specs are provided. This needs to happen even if the
+        // transaction is empty.
         if let Some(spec_mapping) = &spec_mapping {
+            let ignored_packages = self.ignored_packages.as_ref();
+            let records_to_update = transaction
+                .unchanged_packages()
+                .par_iter()
+                .filter(|record| {
+                    ignored_packages.is_none_or(|ignored| !ignored.contains(record.name()))
+                });
             // We have requested_specs (even if empty), so update/clear as needed
-            update_existing_records(transaction.unchanged_packages(), spec_mapping, &prefix)?;
+            update_existing_records(records_to_update, spec_mapping, &prefix)?;
         }
 
         // If the transaction is empty we can short-circuit the installation
@@ -929,7 +938,15 @@ async fn link_package(
     driver: &InstallDriver,
     requested_specs: Vec<String>,
 ) -> Result<(), InstallerError> {
-    let record = record.clone();
+    // Prefix records ship with the environment, so they must not carry the
+    // credentials the package was fetched with.
+    let mut record = record.clone();
+    record.url = strip_url_for_serialization(&record.url);
+    if let Some(channel) = &mut record.channel
+        && let Ok(url) = url::Url::parse(channel)
+    {
+        *channel = strip_url_for_serialization(&url).to_string();
+    }
     let target_prefix = target_prefix.clone();
     let cached_package_dir = cached_package_dir.to_path_buf();
     let clobber_registry = driver.clobber_registry.clone();
@@ -1036,17 +1053,33 @@ async fn populate_cache(
             .await
             .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
     } else {
-        cache
-            .get_or_fetch_from_url_with_retry(
-                &record.package_record,
-                record.url.clone(),
-                downloader,
-                default_retry_policy(),
-                reporter,
-                concurrent_requests_semaphore,
-            )
-            .await
-            .map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
+        let result = match record.identifier.archive_type {
+            DistArchiveType::Wheel(_) => {
+                cache
+                    .get_or_fetch_wheel_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+            DistArchiveType::Conda(_) => {
+                cache
+                    .get_or_fetch_from_url_with_retry(
+                        &record.package_record,
+                        record.url.clone(),
+                        downloader,
+                        default_retry_policy(),
+                        reporter,
+                        concurrent_requests_semaphore,
+                    )
+                    .await
+            }
+        };
+        result.map_err(|e| InstallerError::FailedToFetch(record.identifier.to_string(), e))
     }
 }
 
@@ -1211,7 +1244,7 @@ fn update_requested_specs_in_json(
 /// interpolated into `conda-meta` paths (GHSA-h672-p7h7-97v9).
 fn ensure_record_path_safe(record: &PackageRecord) -> Result<(), InstallerError> {
     ensure_safe_path_component(record.name.as_normalized())
-        .and_then(|()| ensure_safe_path_component(&record.build))
+        .and_then(|()| ensure_safe_path_component(record.build.as_str()))
         .map_err(InstallerError::UnsafePackageRecord)
 }
 
@@ -1335,7 +1368,10 @@ mod tests {
 
     use super::*;
     use rattler_conda_types::{
-        MatchSpec, PackageName, ParseStrictness::Strict, package::IndexJson, prefix::Prefix,
+        MatchSpec, PackageName,
+        ParseStrictness::Strict,
+        package::{BuildString, IndexJson},
+        prefix::Prefix,
     };
     use rattler_package_streaming::seek::read_package_file;
     use tempfile::TempDir;
@@ -1349,7 +1385,7 @@ mod tests {
             PackageRecord::new(
                 PackageName::new_unchecked(name),
                 "1.0".parse::<VersionWithSource>().unwrap(),
-                build.to_string(),
+                BuildString::new_unchecked(build),
             )
         };
 
@@ -1396,7 +1432,7 @@ mod tests {
     fn replacement_record(record: &RepoDataRecord, version: &str, build: &str) -> RepoDataRecord {
         let mut replacement = record.clone();
         replacement.package_record.version = version.parse().unwrap();
-        replacement.package_record.build = build.to_string();
+        replacement.package_record.build = build.parse().unwrap();
         replacement.identifier = format!(
             "{}-{version}-{build}.conda",
             replacement.package_record.name.as_normalized()
@@ -1576,6 +1612,56 @@ mod tests {
             "empty >=0.1.0",
             "requested_specs should match the original spec"
         );
+    }
+
+    #[tokio::test]
+    async fn test_requested_specs_do_not_persist_credentials() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        let options = rattler_conda_types::ParseMatchSpecOptions::strict().with_conditionals(true);
+        let requested_specs = [
+            "https://user:password@example.com/t/channel-token/private::empty",
+            "empty[url='https://example.com/t/url-token/empty-0.1.0.conda?sig=signature#sha256:abc123']",
+            "empty[when='python[channel=\"https://user:password@example.com/conditional\"]']",
+            "empty[url='file:///t/artifacts/empty-0.1.0.conda']",
+            "empty[url='s3://bucket/t/artifacts/empty-0.1.0.conda']",
+        ]
+        .into_iter()
+        .map(|spec| MatchSpec::from_str(spec, options).unwrap())
+        .collect();
+
+        // The record itself was fetched with credentials too.
+        let mut repo_record = repo_record;
+        repo_record.channel =
+            Some("https://user:password@example.com/t/channel-token/private/".to_string());
+        repo_record.url.set_query(Some("sig=record-signature"));
+
+        let installer = Installer::new().with_requested_specs(requested_specs);
+        install_and_verify_success(installer, &target_prefix, repo_record.clone()).await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        let raw = std::fs::read_to_string(&meta_file_path).unwrap();
+        for secret in ["password", "channel-token", "url-token", "signature"] {
+            assert!(
+                !raw.contains(secret),
+                "conda-meta contains `{secret}`:\n{raw}"
+            );
+        }
+
+        let record = read_prefix_record(&meta_file_path);
+        assert_eq!(
+            record.repodata_record.channel.as_deref(),
+            Some("https://example.com/private/")
+        );
+        assert_eq!(record.repodata_record.url.query(), None);
+        insta::assert_yaml_snapshot!(record.requested_specs, @r#"
+        - "empty[channel=\"https://example.com/private/\"]"
+        - "empty[url=\"https://example.com/empty-0.1.0.conda#sha256:abc123\"]"
+        - "empty[when=\"python[channel=\\\"https://example.com/conditional/\\\"]\"]"
+        - "empty[url=\"file:///t/artifacts/empty-0.1.0.conda\"]"
+        - "empty[url=\"s3://bucket/t/artifacts/empty-0.1.0.conda\"]"
+        "#);
     }
 
     #[tokio::test]
@@ -1891,6 +1977,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_ignored_packages_preserve_requested_specs() {
+        let (_temp_dir, target_prefix) = create_test_environment();
+        let repo_record = create_dummy_repo_record();
+
+        // Install the package with an initial requested spec.
+        let initial_spec = MatchSpec::from_str("empty >=0.1.0", Strict).unwrap();
+        install_and_verify_success(
+            Installer::new().with_requested_specs(vec![initial_spec]),
+            &target_prefix,
+            repo_record.clone(),
+        )
+        .await;
+
+        let meta_file_path = get_meta_file_path(&target_prefix, &repo_record);
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+
+        let ignored_packages = HashSet::from_iter([repo_record.package_record.name.clone()]);
+
+        // 1. Empty desired packages + empty requested_specs must leave the
+        // ignored package's requested_specs untouched instead of clearing it.
+        let result = Installer::new()
+            .with_ignored_packages(ignored_packages.clone())
+            .with_requested_specs(vec![])
+            .install(&target_prefix, Vec::<RepoDataRecord>::new())
+            .await
+            .unwrap();
+        assert!(result.transaction.operations.is_empty());
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+
+        // 2. Same package present in desired + a new spec must not overwrite
+        // the ignored package, while a non-ignored unchanged package in the
+        // same prefix still gets its requested_specs updated.
+        let mut other_repo = repo_record.clone();
+        other_repo.package_record.name = "other".parse().unwrap();
+        other_repo.identifier = "other-0.1.0-h4616a5c_0.conda".parse().unwrap();
+        let other_meta_path = get_meta_file_path(&target_prefix, &other_repo);
+        PrefixRecord::from_repodata_record(other_repo.clone(), Vec::new())
+            .write_to_path(&other_meta_path, true)
+            .unwrap();
+
+        let other_spec = MatchSpec::from_str("other >=0.1.0", Strict).unwrap();
+        let empty_new_spec = MatchSpec::from_str("empty >=0.2.0", Strict).unwrap();
+        Installer::new()
+            .with_ignored_packages(ignored_packages.clone())
+            .with_requested_specs(vec![other_spec, empty_new_spec])
+            .install(&target_prefix, vec![repo_record.clone(), other_repo])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read_prefix_record(&meta_file_path).requested_specs,
+            vec!["empty >=0.1.0"]
+        );
+        assert_eq!(
+            read_prefix_record(&other_meta_path).requested_specs,
+            vec!["other >=0.1.0"]
+        );
+
+        // 3. Deprecated requested_spec on an ignored package must not be cleared
+        // or migrated.
+        #[allow(deprecated)]
+        let legacy_record = PrefixRecord {
+            repodata_record: repo_record.clone(),
+            requested_spec: Some("empty >=0.1.0".to_string()),
+            requested_specs: Vec::new(),
+            ..PrefixRecord::from_repodata_record(repo_record, Vec::new())
+        };
+        legacy_record.write_to_path(&meta_file_path, true).unwrap();
+
+        Installer::new()
+            .with_ignored_packages(ignored_packages)
+            .with_requested_specs(vec![])
+            .install(&target_prefix, Vec::<RepoDataRecord>::new())
+            .await
+            .unwrap();
+
+        let reloaded = read_prefix_record(&meta_file_path);
+        #[allow(deprecated)]
+        {
+            assert_eq!(reloaded.requested_spec.as_deref(), Some("empty >=0.1.0"));
+        }
+        assert!(reloaded.requested_specs.is_empty());
+    }
+
+    #[tokio::test]
     async fn test_migrate_deprecated_requested_spec() {
         let (_temp_dir, target_prefix) = create_test_environment();
         let repo_record = create_dummy_repo_record();
@@ -1957,7 +2134,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_noarch_platform_rejects_platform_specific_packages() {
-        use rattler_conda_types::Platform;
+        use rattler_conda_types::Subdir;
 
         let (_temp_dir, target_prefix) = create_test_environment();
 
@@ -1965,8 +2142,8 @@ mod tests {
         let mut platform_specific_package = create_dummy_repo_record();
         platform_specific_package.package_record.subdir = "osx-arm64".to_string();
 
-        // Try to install this platform-specific package with Platform::NoArch
-        let installer = Installer::new().with_target_platform(Platform::NoArch);
+        // Try to install this platform-specific package with Subdir::NoArch
+        let installer = Installer::new().with_target_platform(Subdir::NoArch);
         let result = installer
             .install(&target_prefix, vec![platform_specific_package.clone()])
             .await;
@@ -1996,7 +2173,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_noarch_platform_accepts_noarch_packages() {
-        use rattler_conda_types::{NoArchType, Platform};
+        use rattler_conda_types::{NoArchType, Subdir};
 
         let (_temp_dir, target_prefix) = create_test_environment();
 
@@ -2005,8 +2182,8 @@ mod tests {
         noarch_package.package_record.subdir = "noarch".to_string();
         noarch_package.package_record.noarch = NoArchType::generic();
 
-        // Try to install this noarch package with Platform::NoArch
-        let installer = Installer::new().with_target_platform(Platform::NoArch);
+        // Try to install this noarch package with Subdir::NoArch
+        let installer = Installer::new().with_target_platform(Subdir::NoArch);
         let result = installer
             .install(&target_prefix, vec![noarch_package.clone()])
             .await;

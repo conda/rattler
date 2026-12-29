@@ -1,0 +1,22 @@
+---
+source: crates/rattler_conda_types/src/repo_data/patches.rs
+expression: repodata
+---
+info: ~
+packages: {}
+packages.conda: {}
+v3:
+  conda:
+    kept-1.0-0:
+      build: "0"
+      build_number: 0
+      depends: []
+      name: kept
+      subdir: noarch
+      version: "1.0"
+removed:
+  - both-1.0-0.conda
+  - v3only-1.0-0.conda
+  - v3only-1.0-0.tar.bz2
+  - wheel-1.0-0.whl
+repodata_version: 1

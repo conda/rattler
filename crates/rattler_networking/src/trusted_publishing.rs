@@ -1,92 +1,22 @@
 //! Trusted publishing (via OIDC).
 //!
-//! Owns the OIDC exchange with the server's mint endpoint and provides
-//! [`TrustedPublishingFlow`] and [`PrefixAuthAmbientFlow`] for
-//! [`crate::challenge_middleware`].
-//!
-//! The flow:
-//! 1. Ask `ambient-id` for an OIDC ID token with the configured `audience`
-//!    claim (`None` outside supported CI providers).
-//! 2. Exchange it at the server's mint endpoint for a short-lived bearer
-//!    token.
+//! Provides [`TrustedPublishingFlow`] and [`PrefixAuthAmbientFlow`] for
+//! [`crate::challenge_middleware`] and [`check_trusted_publishing`] for
+//! uploads. The token exchange itself lives in [`crate::oidc_exchange`].
 
+use crate::LazyClient;
 use std::sync::Arc;
 
-use reqwest::StatusCode;
 use reqwest_middleware::ClientWithMiddleware;
-use serde::Serialize;
-use thiserror::Error;
 use url::Url;
 
-use crate::challenge_middleware::{AuthFlow, AuthFlowError, BearerToken, Challenge};
-
-/// Default path of the prefix.dev-convention mint endpoint.
-const DEFAULT_MINT_PATH: &str = "/api/oidc/mint_token";
-
-/// Knobs for the trusted-publishing flow. Use
-/// [`for_prefix_dev`](Self::for_prefix_dev) for the prefix.dev defaults.
-///
-/// On GitLab CI the runner must populate the OIDC ID token under an env
-/// var that `ambient-id` derives from [`audience`](Self::audience)
-/// (uppercased, non-alphanumerics to `_`, suffixed `_ID_TOKEN`; audience
-/// `prefix.dev` resolves to `PREFIX_DEV_ID_TOKEN`). Set it via the
-/// `id_tokens` block in `.gitlab-ci.yml`.
-#[derive(Debug, Clone)]
-pub struct TrustedPublishingOptions {
-    /// The `aud` claim requested in the OIDC ID token. The server validates
-    /// this against the trusted-publisher configuration before minting a
-    /// token.
-    pub audience: String,
-    /// Path on the server where the ID token is exchanged for a bearer token.
-    ///
-    /// Joined onto challenged URLs with [`Url::join`]; it must start with
-    /// `/` or it would resolve relative to the challenged URL's path.
-    /// [`TrustedPublishingFlow::new`] normalizes a missing leading slash.
-    pub mint_path: String,
-}
-
-impl TrustedPublishingOptions {
-    /// Options preconfigured for prefix.dev: audience `prefix.dev`, mint path
-    /// `/api/oidc/mint_token`.
-    pub fn for_prefix_dev() -> Self {
-        Self {
-            audience: "prefix.dev".to_string(),
-            mint_path: DEFAULT_MINT_PATH.to_string(),
-        }
-    }
-
-    /// Options for a server following the prefix.dev convention: the OIDC
-    /// audience is the server's host name (scoping each ID token to the
-    /// server it is sent to) and tokens are minted at
-    /// `/api/oidc/mint_token`.
-    ///
-    /// Returns `None` when `server` has no host. Does not validate scheme
-    /// or host; callers handling ambient CI credentials must enforce
-    /// `https` and an allow-list themselves. The audience is the
-    /// URL-normalized host: lowercased, punycode, no port.
-    pub fn for_host(server: &Url) -> Option<Self> {
-        Some(Self {
-            audience: server.host_str()?.to_string(),
-            mint_path: DEFAULT_MINT_PATH.to_string(),
-        })
-    }
-
-    /// Like [`Self::for_host`], except prefix.dev deployments
-    /// (`prefix.dev` and `*.prefix.dev`) get the shared audience
-    /// `prefix.dev`, which is what they validate GitHub OIDC tokens
-    /// against; tokens are still minted at the deployment's own host.
-    ///
-    /// Returns `None` when `server` has no host. The [`Self::for_host`]
-    /// caveats apply.
-    pub fn for_server(server: &Url) -> Option<Self> {
-        let host = server.host_str()?;
-        if host == "prefix.dev" || host.ends_with(".prefix.dev") {
-            Some(Self::for_prefix_dev())
-        } else {
-            Self::for_host(server)
-        }
-    }
-}
+use crate::{
+    challenge_middleware::{AuthFlow, AuthFlowError, BearerToken, Challenge},
+    oidc_exchange::{
+        DEFAULT_MINT_PATH, ExchangeProtocol, OidcExchangeError, OidcExchangeOptions, get_token,
+        is_prefix_dev_host,
+    },
+};
 
 /// Outcome of an optional trusted-publishing attempt.
 pub enum TrustedPublishResult {
@@ -95,40 +25,12 @@ pub enum TrustedPublishResult {
     /// We checked for trusted publishing and got a token.
     Configured(BearerToken),
     /// We checked for optional trusted publishing, but it didn't succeed.
-    Ignored(TrustedPublishingError),
-}
-
-/// Errors that can occur during the trusted-publishing flow.
-#[derive(Debug, Error)]
-pub enum TrustedPublishingError {
-    /// Failed to parse a URL.
-    #[error(transparent)]
-    Url(#[from] url::ParseError),
-    /// HTTP request failed at the reqwest layer.
-    #[error("Failed to fetch: `{0}`")]
-    Reqwest(Url, #[source] reqwest::Error),
-    /// HTTP request failed at the reqwest-middleware layer.
-    #[error("Failed to fetch: `{0}`")]
-    ReqwestMiddleware(Url, #[source] reqwest_middleware::Error),
-    /// The mint endpoint returned an error.
-    #[error(
-        "Server returned error code {0} from the mint endpoint, is trusted publishing correctly configured?\nResponse: {1}"
-    )]
-    MintToken(StatusCode, String),
-    /// Retrieving the OIDC ID token from the CI provider failed.
-    #[error("Failed to retrieve an OIDC ID token from the CI provider")]
-    OidcToken(#[from] ambient_id::Error),
+    Ignored(OidcExchangeError),
 }
 
 /// Deprecated alias kept for backwards compatibility.
 #[deprecated(note = "use `rattler_networking::BearerToken` instead")]
 pub type TrustedPublishingToken = BearerToken;
-
-/// The body sent to the server's mint endpoint.
-#[derive(Serialize)]
-struct MintTokenRequest {
-    token: String,
-}
 
 /// If applicable, attempt to obtain a bearer token via trusted publishing.
 ///
@@ -139,7 +41,7 @@ struct MintTokenRequest {
 pub async fn check_trusted_publishing(
     client: &ClientWithMiddleware,
     server_url: &Url,
-    options: &TrustedPublishingOptions,
+    options: &OidcExchangeOptions,
 ) -> TrustedPublishResult {
     match get_token(client, server_url, options).await {
         Ok(Some(token)) => TrustedPublishResult::Configured(token),
@@ -148,63 +50,6 @@ pub async fn check_trusted_publishing(
             tracing::debug!("Could not obtain trusted publishing credentials, skipping: {err}");
             TrustedPublishResult::Ignored(err)
         }
-    }
-}
-
-/// Returns the short-lived token to use against `server_url`, or `None` when
-/// `ambient-id` reports no usable CI provider.
-///
-/// Delegates OIDC ID-token retrieval to `ambient-id`; this function owns the
-/// mint exchange with `server_url`.
-pub async fn get_token(
-    client: &ClientWithMiddleware,
-    server_url: &Url,
-    options: &TrustedPublishingOptions,
-) -> Result<Option<BearerToken>, TrustedPublishingError> {
-    let detector = ambient_id::Detector::new_with_client(client.clone());
-    let Some(oidc_token) = detector.detect(&options.audience).await? else {
-        return Ok(None);
-    };
-
-    let publish_token = get_publish_token(&oidc_token, server_url, client, options).await?;
-
-    tracing::info!("Received OIDC token from CI provider, using trusted publishing");
-
-    Ok(Some(publish_token))
-}
-
-async fn get_publish_token(
-    oidc_token: &ambient_id::IdToken,
-    server_url: &Url,
-    client: &ClientWithMiddleware,
-    options: &TrustedPublishingOptions,
-) -> Result<BearerToken, TrustedPublishingError> {
-    let mint_token_url = server_url.join(&options.mint_path)?;
-    tracing::info!("Querying the trusted publishing token from {mint_token_url}");
-    let mint_token_payload = MintTokenRequest {
-        token: oidc_token.reveal().to_string(),
-    };
-
-    let response = client
-        .post(mint_token_url.clone())
-        .json(&mint_token_payload)
-        .send()
-        .await
-        .map_err(|err| TrustedPublishingError::ReqwestMiddleware(mint_token_url.clone(), err))?;
-
-    let status = response.status();
-    let body = response
-        .bytes()
-        .await
-        .map_err(|err| TrustedPublishingError::Reqwest(mint_token_url.clone(), err))?;
-
-    if status.is_success() {
-        Ok(BearerToken::new(String::from_utf8_lossy(&body).to_string()))
-    } else {
-        Err(TrustedPublishingError::MintToken(
-            status,
-            String::from_utf8_lossy(&body).to_string(),
-        ))
     }
 }
 
@@ -227,23 +72,39 @@ async fn get_publish_token(
 /// trusted host.
 #[derive(Debug, Clone)]
 pub struct TrustedPublishingFlow {
-    options: TrustedPublishingOptions,
-    client: ClientWithMiddleware,
+    options: OidcExchangeOptions,
+    client: LazyClient<AuthFlowError>,
 }
 
 impl TrustedPublishingFlow {
-    /// Create a flow with custom [`TrustedPublishingOptions`]. A missing
-    /// leading `/` on [`TrustedPublishingOptions::mint_path`] is normalized.
-    pub fn new(mut options: TrustedPublishingOptions, client: ClientWithMiddleware) -> Self {
-        if !options.mint_path.starts_with('/') {
-            options.mint_path.insert(0, '/');
+    /// Create a flow with custom [`OidcExchangeOptions`]. A missing
+    /// leading `/` on an [`ExchangeProtocol::PrefixMint`] path is normalized.
+    pub fn new(mut options: OidcExchangeOptions, client: ClientWithMiddleware) -> Self {
+        if let ExchangeProtocol::PrefixMint { path } = &mut options.exchange
+            && !path.starts_with('/')
+        {
+            path.insert(0, '/');
         }
-        Self { options, client }
+        Self {
+            options,
+            client: client.into(),
+        }
     }
 
-    /// Create a flow preconfigured for prefix.dev.
+    /// Create a flow preconfigured for prefix.dev: audience `prefix.dev`,
+    /// mint path `/api/oidc/mint_token`.
     pub fn for_prefix_dev(client: ClientWithMiddleware) -> Self {
-        Self::new(TrustedPublishingOptions::for_prefix_dev(), client)
+        Self::with_prefix_client(client.into())
+    }
+
+    fn with_prefix_client(client: LazyClient<AuthFlowError>) -> Self {
+        let options = OidcExchangeOptions {
+            audience: "prefix.dev".to_string(),
+            exchange: ExchangeProtocol::PrefixMint {
+                path: DEFAULT_MINT_PATH.to_string(),
+            },
+        };
+        Self { options, client }
     }
 }
 
@@ -261,17 +122,11 @@ impl AuthFlow for TrustedPublishingFlow {
         {
             return Ok(None);
         }
-        get_token(&self.client, url, &self.options)
+        let client = self.client.try_client().map_err(AuthFlowError::new)?;
+        get_token(client, url, &self.options)
             .await
             .map_err(AuthFlowError::new)
     }
-}
-
-/// Returns `true` for `prefix.dev` and any true subdomain (`*.prefix.dev`).
-/// Lookalikes (`evil-prefix.dev`, `prefix.dev.evil.com`) and trailing-dot
-/// hosts (`beta.prefix.dev.`, preserved as-is by [`Url`]) fail closed.
-fn is_prefix_dev_host(host: &str) -> bool {
-    host == "prefix.dev" || host.ends_with(".prefix.dev")
 }
 
 /// Origin-gated [`AuthFlow`] for the prefix.dev family, safe to register
@@ -279,7 +134,7 @@ fn is_prefix_dev_host(host: &str) -> bool {
 /// behind [`crate::AuthChallengeMiddleware::default`].
 ///
 /// Delegates to an inner flow (by default [`TrustedPublishingFlow`] with
-/// [`TrustedPublishingOptions::for_prefix_dev`]) only for `https` URLs on
+/// [`TrustedPublishingFlow::for_prefix_dev`]) only for `https` URLs on
 /// `prefix.dev` or a true subdomain. The gate keys on the request URL
 /// alone; server-controlled challenge params such as `realm` cannot open
 /// it. Outside CI the inner flow reports "not applicable".
@@ -289,6 +144,12 @@ pub struct PrefixAuthAmbientFlow {
 }
 
 impl PrefixAuthAmbientFlow {
+    /// Create the middleware-free exchange transport on the first eligible
+    /// challenge. Clones share the initialization result, including errors.
+    pub fn with_lazy_client(client: LazyClient<AuthFlowError>) -> Self {
+        Self::wrapping(Arc::new(TrustedPublishingFlow::with_prefix_client(client)))
+    }
+
     /// Create the flow with `client` used for the mint exchange. The client
     /// must not itself layer in [`crate::AuthChallengeMiddleware`] or the
     /// mint call will recurse.
@@ -307,7 +168,12 @@ impl Default for PrefixAuthAmbientFlow {
     /// The flow with a plain (middleware-free) HTTP client for the mint
     /// exchange.
     fn default() -> Self {
-        Self::new(reqwest_middleware::ClientBuilder::new(reqwest::Client::new()).build())
+        Self::with_lazy_client(LazyClient::new_fallible(|| {
+            reqwest::Client::builder()
+                .build()
+                .map(ClientWithMiddleware::from)
+                .map_err(AuthFlowError::new)
+        }))
     }
 }
 
@@ -369,10 +235,13 @@ mod tests {
         // returns the minted bearer token as the raw response body.
         let router = axum::Router::new().route(
             "/api/oidc/mint_token",
-            post(|Json(body): Json<serde_json::Value>| async move {
-                assert_eq!(body["token"], "fake.oidc.token");
-                "pfx-jwt.minted"
-            }),
+            post(
+                |headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                    assert_eq!(headers["x-test-transport"], "injected");
+                    assert_eq!(body["token"], "fake.oidc.token");
+                    "pfx-jwt.minted"
+                },
+            ),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -382,7 +251,7 @@ mod tests {
         // Force the GitLab detector: GITLAB_CI on, every other provider off.
         // (rattler's own CI runs on GitHub Actions, so GITHUB_ACTIONS must be
         // explicitly unset.)
-        let token = temp_env::async_with_vars(
+        temp_env::async_with_vars(
             [
                 ("GITLAB_CI", Some("true")),
                 ("PREFIX_DEV_ID_TOKEN", Some("fake.oidc.token")),
@@ -391,21 +260,25 @@ mod tests {
                 ("CIRCLECI", None),
             ],
             async {
-                let flow = TrustedPublishingFlow::for_prefix_dev(plain_client());
-                flow.acquire_token(
-                    &server_url.join("/channel/repodata.json").unwrap(),
-                    &bearer_challenge(),
-                )
-                .await
-                .unwrap()
+                let flow = TrustedPublishingFlow::with_prefix_client(
+                    crate::LazyClient::new_fallible(|| {
+                        let mut headers = reqwest::header::HeaderMap::new();
+                        headers.insert("x-test-transport", "injected".parse().unwrap());
+                        reqwest::Client::builder()
+                            .default_headers(headers)
+                            .build()
+                            .map(ClientWithMiddleware::from)
+                            .map_err(AuthFlowError::new)
+                    }),
+                );
+                let url = server_url.join("/channel/repodata.json").unwrap();
+                for flow in [flow.clone(), flow] {
+                    let token = flow.acquire_token(&url, &bearer_challenge()).await.unwrap();
+                    assert_eq!(token.unwrap().secret(), "pfx-jwt.minted");
+                }
             },
         )
         .await;
-
-        assert_eq!(
-            token.expect("expected a minted token").secret(),
-            "pfx-jwt.minted"
-        );
     }
 
     #[tokio::test]
@@ -431,9 +304,11 @@ mod tests {
             ],
             async {
                 let flow = TrustedPublishingFlow::new(
-                    TrustedPublishingOptions {
+                    OidcExchangeOptions {
                         audience: "prefix.dev".to_string(),
-                        mint_path: "api/x".to_string(),
+                        exchange: ExchangeProtocol::PrefixMint {
+                            path: "api/x".to_string(),
+                        },
                     },
                     plain_client(),
                 );
@@ -534,78 +409,6 @@ mod tests {
         assert_eq!(mints.load(Ordering::SeqCst), 1);
     }
 
-    #[test]
-    fn for_prefix_dev_matches_prefix_dev() {
-        let opts = TrustedPublishingOptions::for_prefix_dev();
-        assert_eq!(opts.audience, "prefix.dev");
-        assert_eq!(opts.mint_path, "/api/oidc/mint_token");
-    }
-
-    #[test]
-    fn for_host_derives_audience_from_host() {
-        let options = TrustedPublishingOptions::for_host(
-            &Url::parse("https://beta.prefix.dev/some-channel/noarch/repodata.json").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(options.audience, "beta.prefix.dev");
-        assert_eq!(options.mint_path, "/api/oidc/mint_token");
-
-        let prod =
-            TrustedPublishingOptions::for_host(&Url::parse("https://prefix.dev").unwrap()).unwrap();
-        assert_eq!(
-            prod.audience,
-            TrustedPublishingOptions::for_prefix_dev().audience
-        );
-        assert_eq!(
-            prod.mint_path,
-            TrustedPublishingOptions::for_prefix_dev().mint_path
-        );
-    }
-
-    #[test]
-    fn for_host_returns_none_without_host() {
-        // data: URLs have no host component
-        let url = Url::parse("data:text/plain,hello").unwrap();
-        assert!(TrustedPublishingOptions::for_host(&url).is_none());
-    }
-
-    #[test]
-    fn for_host_normalizes_case_and_drops_default_port() {
-        let options = TrustedPublishingOptions::for_host(
-            &Url::parse("https://Beta.PREFIX.dev:443/some-channel").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(options.audience, "beta.prefix.dev");
-    }
-
-    #[test]
-    fn for_server_uses_shared_audience_for_prefix_dev_family() {
-        // prefix.dev deployments share the audience "prefix.dev"
-        let beta = TrustedPublishingOptions::for_server(
-            &Url::parse("https://beta.prefix.dev/some-channel").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(beta.audience, "prefix.dev");
-
-        let prod = TrustedPublishingOptions::for_server(&Url::parse("https://prefix.dev").unwrap())
-            .unwrap();
-        assert_eq!(prod.audience, "prefix.dev");
-
-        // hosts outside the family keep the host-derived audience
-        let other = TrustedPublishingOptions::for_server(
-            &Url::parse("https://conda.example.com/channel").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(other.audience, "conda.example.com");
-
-        // ...and lookalike hosts are not part of the family
-        let evil = TrustedPublishingOptions::for_server(
-            &Url::parse("https://evil-prefix.dev/channel").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(evil.audience, "evil-prefix.dev");
-    }
-
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -630,6 +433,35 @@ mod tests {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(Some(BearerToken::new("spy-token".to_string())))
         }
+    }
+
+    #[tokio::test]
+    async fn ambient_transport_is_only_initialized_for_an_eligible_challenge() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let flow =
+            PrefixAuthAmbientFlow::with_lazy_client(crate::LazyClient::new_fallible(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(AuthFlowError::new("could not initialize transport"))
+            }));
+        let prefix = Url::parse("https://prefix.dev").unwrap();
+        let other = Url::parse("https://example.org").unwrap();
+        assert!(
+            flow.acquire_token(&other, &bearer_challenge())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(flow.acquire_token(&prefix, &[]).await.unwrap().is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        for flow in [flow.clone(), flow] {
+            assert!(
+                flow.acquire_token(&prefix, &bearer_challenge())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

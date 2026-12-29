@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rattler_conda_types::ChannelUrl;
 use url::Url;
 
-use crate::fetch::CacheAction;
+use crate::fetch::{CacheAction, CacheFreshness};
 
 /// Describes additional properties that influence how the gateway fetches
 /// repodata for a specific channel.
@@ -20,9 +20,15 @@ pub struct SourceConfig {
     /// When enabled, sharded repodata will be used if available.
     pub sharded_enabled: bool,
 
-    /// Describes fetching repodata from a channel should interact with any
-    /// caches.
+    /// Describes how fetching repodata from a channel should interact with caches.
     pub cache_action: CacheAction,
+
+    /// Controls how long cached repodata is considered fresh.
+    ///
+    /// This applies when a subdirectory is loaded. A [`crate::Gateway`] keeps
+    /// loaded subdirectories in memory and does not check them again until
+    /// [`crate::Gateway::clear_repodata_cache`] is called.
+    pub cache_freshness: CacheFreshness,
 
     /// When the gateway may only read from the cache, report a package whose
     /// shard is absent as having no records instead of failing the query.
@@ -47,6 +53,7 @@ impl Default for SourceConfig {
             bz2_enabled: true,
             sharded_enabled: true,
             cache_action: CacheAction::default(),
+            cache_freshness: CacheFreshness::default(),
             missing_shards_are_empty: false,
         }
     }
@@ -60,6 +67,7 @@ impl From<rattler_config::config::repodata_config::RepodataChannelConfig> for So
             bz2_enabled: !value.disable_bzip2.unwrap_or(false),
             sharded_enabled: !value.disable_sharded.unwrap_or(false),
             cache_action: CacheAction::default(),
+            cache_freshness: CacheFreshness::default(),
             missing_shards_are_empty: false,
         }
     }
@@ -78,15 +86,28 @@ pub struct ChannelConfig {
     pub per_channel: HashMap<Url, SourceConfig>,
 }
 
+/// True iff `key` equals `target` or is followed by a `/` separator in
+/// `target`. Both inputs are expected to be slash-trimmed.
+fn is_prefix_match(key: &str, target: &str) -> bool {
+    if key == target {
+        return true;
+    }
+    let Some(rest) = target.strip_prefix(key) else {
+        return false;
+    };
+    rest.starts_with('/')
+}
+
 impl ChannelConfig {
     /// Returns the source configuration for the given channel. Locates the
     /// source configuration that best matches the requested channel.
     pub fn get(&self, channel: &ChannelUrl) -> &SourceConfig {
+        let channel_str = channel.as_str().trim_end_matches('/');
         self.per_channel
             .iter()
             .filter_map(|(url, config)| {
-                let key_url = url.as_str().strip_suffix('/').unwrap_or(url.as_str());
-                if channel.as_str().starts_with(key_url) {
+                let key_url = url.as_str().trim_end_matches('/');
+                if is_prefix_match(key_url, channel_str) {
                     Some((key_url.len(), config))
                 } else {
                     None
@@ -128,5 +149,63 @@ where
 {
     fn from(config: &rattler_config::config::ConfigBase<T>) -> Self {
         Self::from(&config.common)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::*;
+
+    #[test]
+    fn test_channel_config_prefix_matching() {
+        let mut config = ChannelConfig {
+            default: SourceConfig {
+                zstd_enabled: true,
+                sharded_enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let cf_url = Url::from_str("https://conda.anaconda.org/conda-forge").unwrap();
+        let cf_config = SourceConfig {
+            zstd_enabled: false,
+            ..Default::default()
+        };
+        config.per_channel.insert(cf_url, cf_config);
+
+        let root_url = Url::from_str("https://conda.anaconda.org").unwrap();
+        let root_config = SourceConfig {
+            sharded_enabled: false,
+            ..Default::default()
+        };
+        config.per_channel.insert(root_url, root_config);
+
+        // Exact channel match
+        let cf_channel =
+            ChannelUrl::from(Url::from_str("https://conda.anaconda.org/conda-forge/").unwrap());
+        assert!(!config.get(&cf_channel).zstd_enabled);
+
+        // Subchannel / label match
+        let cf_label = ChannelUrl::from(
+            Url::from_str("https://conda.anaconda.org/conda-forge/label/dev/").unwrap(),
+        );
+        assert!(!config.get(&cf_label).zstd_enabled);
+
+        // Channel with matching prefix name must NOT match conda-forge (should match root instead)
+        let cf_nightly = ChannelUrl::from(
+            Url::from_str("https://conda.anaconda.org/conda-forge-nightly/").unwrap(),
+        );
+        assert!(config.get(&cf_nightly).zstd_enabled);
+        assert!(!config.get(&cf_nightly).sharded_enabled);
+
+        // Hostname prefix collision must NOT match
+        let other_domain = ChannelUrl::from(
+            Url::from_str("https://conda.anaconda.org.attacker.com/conda-forge/").unwrap(),
+        );
+        assert!(config.get(&other_domain).zstd_enabled);
+        assert!(config.get(&other_domain).sharded_enabled);
     }
 }

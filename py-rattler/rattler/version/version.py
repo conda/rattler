@@ -17,9 +17,31 @@ class Version:
 
     _version: PyVersion
 
-    def __init__(self, version: str) -> None:
+    def __init__(self, version: str, strict: bool = False) -> None:
+        """
+        Parses a version string.
+
+        Parameters
+        ----------
+        version : str
+            The version string to parse.
+        strict : bool, optional
+            If False (the default), read `-` as `_`, as conda does, unless the
+            version also contains `_`. If True, reject `-` in the version.
+
+        Examples
+        --------
+        ```python
+        >>> Version("1.2-10")
+        Version("1.2_10")
+        >>> Version("1.2-10", strict=True)
+        Traceback (most recent call last):
+        rattler.exceptions.InvalidVersionError: malformed version string '1.2-10': '-' is not allowed in versions because package filenames use it to separate the name, version, and build string; use '_' or '.' instead
+        >>>
+        ```
+        """
         if isinstance(version, str):
-            self._version = PyVersion(version)
+            self._version = PyVersion(version, strict)
         else:
             raise TypeError(
                 f"Version constructor received unsupported type  {type(version).__name__!r} for the `version` parameter"
@@ -212,7 +234,7 @@ class Version:
         Examples
         --------
         ```python
-        >>> v = Version('1.0+3.2-alpha0')
+        >>> v = Version('1.0+3.2_alpha0')
         >>> v.has_local
         True
         >>> v2 = Version('1.0')
@@ -231,7 +253,7 @@ class Version:
         Examples
         --------
         ```python
-        >>> v = Version("1.2dev.3-alpha4.5+6.8")
+        >>> v = Version("1.2dev.3_alpha4.5+6.8")
         >>> v.segments()
         [[1], [2, 'dev'], [3], [0, 'alpha', 4], [5]]
         >>>
@@ -247,7 +269,7 @@ class Version:
         Examples
         --------
         ```python
-        >>> v = Version("1.2dev.3-alpha4.5+6.8")
+        >>> v = Version("1.2dev.3_alpha4.5+6.8")
         >>> v.local_segments()
         [[6], [8]]
         >>>
@@ -406,7 +428,7 @@ class Version:
         Examples
         --------
         ```python
-        >>> v = Version('1.2.3+4.alpha-5')
+        >>> v = Version('1.2.3+4.alpha_5')
         >>> v.strip_local()
         Version("1.2.3")
         >>>
@@ -460,7 +482,7 @@ class Version:
         """
         return self._version.__hash__()
 
-    def __eq__(self, other: Version) -> bool:  # type: ignore[override]
+    def __eq__(self, other: Version) -> bool:  # ty: ignore[incompatible-method-override]
         """
         Returns True if this instance represents the same version as `other`.
 
@@ -478,7 +500,7 @@ class Version:
         """
         return self._version == other._version
 
-    def __ne__(self, other: Version) -> bool:  # type: ignore[override]
+    def __ne__(self, other: Version) -> bool:  # ty: ignore[incompatible-method-override]
         """
         Returns False if this instance represents the same version as `other`.
 

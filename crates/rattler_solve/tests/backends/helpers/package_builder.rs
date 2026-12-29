@@ -3,8 +3,10 @@ use std::str::FromStr;
 
 use jiff::Timestamp;
 use rattler_conda_types::{
-    Flag, NoArchType, PackageRecord, RepoDataRecord, Version,
-    package::{ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType},
+    Flag, NoArchType, PackageRecord, ParseStrictness, RepoDataRecord, Version,
+    package::{
+        ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
+    },
 };
 use url::Url;
 
@@ -34,8 +36,10 @@ impl PackageBuilder {
                 package_record: PackageRecord {
                     attestations_sha256: None,
                     name: name.parse().unwrap(),
-                    version: Version::from_str("0.0.0").unwrap().into(),
-                    build: "h123456_0".to_string(),
+                    version: Version::from_str("0.0.0", ParseStrictness::Strict)
+                        .unwrap()
+                        .into(),
+                    build: "h123456_0".parse::<BuildString>().unwrap(),
                     build_number: 0,
                     subdir: "linux-64".to_string(),
                     md5: Some(dummy_md5_hash()),
@@ -71,7 +75,7 @@ impl PackageBuilder {
             identifier: ArchiveIdentifier {
                 name: self.record.package_record.name.as_normalized().to_string(),
                 version: self.record.package_record.version.as_str().to_string(),
-                build_string: self.record.package_record.build.clone(),
+                build_string: self.record.package_record.build.to_string(),
             },
             archive_type: DistArchiveType::Conda(self.archive_type),
         };
@@ -93,13 +97,15 @@ impl PackageBuilder {
     }
 
     pub fn version(mut self, version: &str) -> Self {
-        self.record.package_record.version = Version::from_str(version).unwrap().into();
+        self.record.package_record.version = Version::from_str(version, ParseStrictness::Strict)
+            .unwrap()
+            .into();
         self.update_filename();
         self
     }
 
     pub fn build_string(mut self, build: &str) -> Self {
-        self.record.package_record.build = build.to_string();
+        self.record.package_record.build = BuildString::new_unchecked(build);
         self.update_filename();
         self
     }

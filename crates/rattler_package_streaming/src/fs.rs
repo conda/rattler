@@ -7,6 +7,7 @@ use rattler_conda_types::{
 };
 use rattler_digest::Sha256;
 use std::fs::File;
+use std::io::{self, Seek};
 use std::path::Path;
 
 /// Extracts the contents a `.tar.bz2` package archive at the specified path to a directory.
@@ -37,6 +38,22 @@ pub fn extract_tar_bz2(archive: &Path, destination: &Path) -> Result<ExtractResu
 pub fn extract_conda(archive: &Path, destination: &Path) -> Result<ExtractResult, ExtractError> {
     let file = File::open(archive)?;
     crate::read::extract_conda_via_streaming(file, destination)
+}
+
+/// Extracts a wheel into the [`crate::wheel`] conda layout using `record` metadata.
+pub fn extract_wheel(
+    archive: &Path,
+    destination: &Path,
+    record: &PackageRecord,
+) -> Result<ExtractResult, ExtractError> {
+    let mut file = File::open(archive)?;
+    let result = crate::read::process_with_hashing::<ExtractError, _, _>(&mut file, |reader| {
+        io::copy(reader, &mut io::sink())?;
+        Ok(())
+    })?;
+    file.rewind()?;
+    crate::wheel::extract_wheel_from_seek(file, destination, record)?;
+    Ok(result)
 }
 
 /// Extracts the contents a package archive at the specified path to a directory. The type of
@@ -129,7 +146,7 @@ pub async fn repodata_record_from_package_archive(
             ArchiveIdentifier {
                 name: index_json.name.as_source().to_string(),
                 version: index_json.version.to_string(),
-                build_string: index_json.build.clone(),
+                build_string: index_json.build.to_string(),
             },
             archive_type,
         );
@@ -217,6 +234,11 @@ mod test {
             .await
             .unwrap();
 
+        assert_eq!(
+            record.identifier.to_string(),
+            "clobber-fd-1-0.1.0-h4616a5c_0.conda"
+        );
+        assert_eq!(record.package_record.build, "h4616a5c_0");
         assert_eq!(record.package_record.name.as_normalized(), "clobber-fd-1");
         assert_eq!(record.channel, None);
     }

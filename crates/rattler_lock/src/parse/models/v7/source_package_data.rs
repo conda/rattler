@@ -5,7 +5,7 @@ use std::{
 
 use rattler_conda_types::{
     BuildNumber, Flag, NoArchType, PackageRecord, PackageUrl, VersionWithSource,
-    package::RunExportsJson,
+    package::{BuildString, RunExportsJson},
 };
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -48,8 +48,8 @@ pub(crate) struct SourcePackageDataModel<'a> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<Cow<'a, VersionWithSource>>,
 
-    #[serde(default, skip_serializing_if = "str::is_empty")]
-    pub build: Cow<'a, str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<Cow<'a, BuildString>>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub build_number: BuildNumber,
 
@@ -135,7 +135,9 @@ impl<'a> SourcePackageDataModel<'a> {
         // Only build a PackageRecord when version (and subdir) are present.
         let metadata = if let (Some(version), Some(subdir)) = (self.version, self.subdir) {
             let subdir = subdir.into_owned();
-            let build = self.build.into_owned();
+            let build = self
+                .build
+                .map_or_else(|| BuildString::new_unchecked(""), Cow::into_owned);
             let (arch, platform) = derived_fields::derive_arch_and_platform(&subdir);
             SourceMetadata::Full(Box::new(PackageRecord {
                 name: name.clone(),
@@ -181,7 +183,7 @@ impl<'a> SourcePackageDataModel<'a> {
 
         let source_data = CondaSourceData {
             location,
-            variants: self.variants.map(Cow::into_owned).unwrap_or_default(),
+            variants: self.variants.map_or_default(Cow::into_owned),
             package_build_source: self.source,
             identifier_hash: Some(hash),
             sources: self.source_depends,
@@ -212,16 +214,13 @@ impl<'a> From<&'a CondaSourceData> for SourcePackageDataModel<'a> {
                 conda_source: identifier,
                 version: Some(Cow::Borrowed(&full.version)),
                 subdir: Some(Cow::Borrowed(&full.subdir)),
-                build: Cow::Borrowed(&full.build),
+                // Preserve legacy empty builds; an explicit "0" is not an empty build.
+                build: (!full.build.is_empty()).then_some(Cow::Borrowed(&full.build)),
                 build_number: full.build_number,
                 noarch: full.noarch,
                 variants,
                 purls: Cow::Borrowed(&full.purls),
-                run_exports: full
-                    .run_exports
-                    .as_ref()
-                    .map(Cow::Borrowed)
-                    .unwrap_or_default(),
+                run_exports: full.run_exports.as_ref().map_or_default(Cow::Borrowed),
                 depends: Cow::Borrowed(&full.depends),
                 constrains: Cow::Borrowed(&full.constrains),
                 extra_depends: Cow::Borrowed(&full.extra_depends),
@@ -241,16 +240,12 @@ impl<'a> From<&'a CondaSourceData> for SourcePackageDataModel<'a> {
                 conda_source: identifier,
                 version: None,
                 subdir: None,
-                build: Cow::Borrowed(""),
+                build: None,
                 build_number: 0,
                 noarch: NoArchType::default(),
                 variants,
                 purls: Cow::Borrowed(&partial.purls),
-                run_exports: partial
-                    .run_exports
-                    .as_ref()
-                    .map(Cow::Borrowed)
-                    .unwrap_or_default(),
+                run_exports: partial.run_exports.as_ref().map_or_default(Cow::Borrowed),
                 depends: Cow::Borrowed(&partial.depends),
                 constrains: Cow::Borrowed(&partial.constrains),
                 extra_depends: Cow::Borrowed(&partial.extra_depends),
@@ -266,6 +261,34 @@ impl<'a> From<&'a CondaSourceData> for SourcePackageDataModel<'a> {
                 build_packages: Vec::new(),
                 host_packages: Vec::new(),
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_builds_roundtrip() {
+        for build in [None, Some(""), Some("0"), Some("py_0")] {
+            let mut input = String::from(
+                "conda_source: 'demo[abcd1234] @ .'\nversion: '1.0'\nsubdir: noarch\n",
+            );
+            if let Some(build) = build {
+                input.push_str(&format!("build: {build:?}\n"));
+            }
+            let model: SourcePackageDataModel<'_> = yaml_serde::from_str(&input).unwrap();
+            let (_, source) = model.into_parts().unwrap();
+            assert_eq!(source.record().unwrap().build, build.unwrap_or(""));
+            let yaml = yaml_serde::to_string(&SourcePackageDataModel::from(&source)).unwrap();
+            let model: SourcePackageDataModel<'_> = yaml_serde::from_str(&yaml).unwrap();
+            let (_, decoded) = model.into_parts().unwrap();
+            assert_eq!(
+                decoded.record().unwrap().build,
+                source.record().unwrap().build
+            );
+            assert_eq!(decoded.identifier_hash, source.identifier_hash);
         }
     }
 }

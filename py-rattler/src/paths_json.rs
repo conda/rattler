@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 
 use pyo3::{
-    Bound, Py, PyAny, PyErr, PyResult, Python, exceptions::PyValueError, pyclass, pymethods,
-    types::PyBytes,
+    Bound, Py, PyAny, PyErr, PyResult, Python,
+    exceptions::PyValueError,
+    pyclass, pymethods,
+    types::{PyBytes, PyDict, PyDictMethods, PyList, PyListMethods},
 };
 use pyo3_async_runtimes::tokio::future_into_py;
 use rattler_conda_types::package::{
-    FileMode, PackageFile, PathType, PathsEntry, PathsJson, PrefixPlaceholder,
+    FileMode, OffsetRanges, PackageFile, PackageRelativePath, PathType, PathsEntry, PathsJson,
+    PrefixPlaceholder,
 };
 use rattler_package_streaming::seek::read_package_file;
 use url::Url;
@@ -175,6 +178,20 @@ impl PyPathsJson {
     pub fn set_paths_version(&mut self, version: u64) {
         self.inner.paths_version = version;
     }
+
+    /// Returns a JSON string representation of the object.
+    pub fn to_json(&self) -> PyResult<String> {
+        serde_json::to_string_pretty(&self.inner).map_err(|e| {
+            PyValueError::new_err(format!("Failed to serialize PathsJson to JSON: {e}"))
+        })
+    }
+
+    /// Sorts the entries in `paths` by their `relative_path` (`_path`).
+    pub fn sort(&mut self) {
+        self.inner
+            .paths
+            .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    }
 }
 
 /// A single entry in the `paths.json` file.
@@ -213,7 +230,8 @@ impl PyPathsEntry {
         let sha256 = sha256.map(sha256_from_pybytes).transpose()?;
         Ok(Self {
             inner: PathsEntry {
-                relative_path,
+                relative_path: PackageRelativePath::try_from(relative_path)
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?,
                 no_link,
                 path_type: path_type.into(),
                 prefix_placeholder: prefix_placeholder.map(Into::into),
@@ -226,13 +244,15 @@ impl PyPathsEntry {
     /// The relative path from the root of the package
     #[getter]
     pub fn relative_path(&self) -> PathBuf {
-        self.inner.relative_path.clone()
+        self.inner.relative_path.as_str().into()
     }
 
     /// Set the relative path from the root of the package
     #[setter]
-    pub fn set_relative_path(&mut self, path: PathBuf) {
-        self.inner.relative_path = path;
+    pub fn set_relative_path(&mut self, path: PathBuf) -> PyResult<()> {
+        self.inner.relative_path = PackageRelativePath::try_from(path)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(())
     }
 
     /// Whether or not this file should be linked or not when installing the package.
@@ -395,6 +415,7 @@ impl PyPrefixPlaceholder {
             inner: PrefixPlaceholder {
                 file_mode: file_mode.into(),
                 placeholder: placeholder.to_string(),
+                experimental_offsets: None,
             },
         })
     }
@@ -406,10 +427,11 @@ impl PyPrefixPlaceholder {
         self.inner.file_mode.into()
     }
 
-    /// Set the file mode
+    /// Set the file mode. The recorded offsets no longer describe the file and are removed.
     #[setter]
     pub fn set_file_mode(&mut self, mode: PyFileMode) {
         self.inner.file_mode = mode.into();
+        self.inner.experimental_offsets = None;
     }
 
     /// The placeholder prefix used in the file. This is the path of the prefix when the package
@@ -419,10 +441,49 @@ impl PyPrefixPlaceholder {
         self.inner.placeholder.clone()
     }
 
-    /// Set the placeholder prefix
+    /// Set the placeholder prefix. The recorded offsets no longer describe the file and are
+    /// removed.
     #[setter]
     pub fn set_placeholder(&mut self, placeholder: String) {
         self.inner.placeholder = placeholder;
+        self.inner.experimental_offsets = None;
+    }
+
+    /// The placeholder's occurrences in the file, recorded per encoding.
+    ///
+    /// Returns `None` when the field is absent or invalid, or a list of offset groups mirroring
+    /// the JSON: `[{"encoding": str, "ranges": list[int] | list[list[int]]}]`. `ranges` is a
+    /// `list[int]` for text-mode files and a `list[list[int]]` for binary-mode files (grouped by
+    /// c-string). Occurrences inside the shebang region (see `shebang_length`) are excluded.
+    #[getter]
+    pub fn experimental_offsets<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let Some(Ok(offsets)) = &self.inner.experimental_offsets else {
+            return Ok(None);
+        };
+        let list = PyList::empty(py);
+        for group in offsets.groups() {
+            let entry = PyDict::new(py);
+            entry.set_item("encoding", group.encoding().as_str())?;
+            match group.ranges() {
+                OffsetRanges::Text(positions) => entry.set_item("ranges", positions.clone())?,
+                OffsetRanges::Binary(cstrings) => entry.set_item("ranges", cstrings.clone())?,
+            }
+            list.append(entry)?;
+        }
+        Ok(Some(list.into_any()))
+    }
+
+    /// The length in bytes of the file's shebang region (first line including its newline), or
+    /// `None` when the file has no recorded shebang region or the recorded offsets are invalid.
+    #[getter]
+    pub fn experimental_shebang_length(&self) -> Option<usize> {
+        match &self.inner.experimental_offsets {
+            Some(Ok(offsets)) => offsets.shebang_length(),
+            Some(Err(_)) | None => None,
+        }
     }
 }
 

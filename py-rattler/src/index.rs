@@ -1,6 +1,6 @@
 use pyo3::{Bound, PyAny, PyResult, Python, pyfunction};
 use pyo3_async_runtimes::tokio::future_into_py;
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 use rattler_config::config::concurrency::default_max_concurrent_solves;
 use rattler_index::{
     ChannelMetadata, IndexFsConfig, IndexS3Config, PackageRevisionAssignment,
@@ -10,12 +10,12 @@ use url::Url;
 
 use crate::{
     config::PyConfig, error::PyRattlerError,
-    networking::client::authentication_storage_from_config, platform::PyPlatform,
+    networking::client::authentication_storage_from_config, subdir::PySubdir,
 };
 use pyo3::exceptions::PyValueError;
 use pythonize::depythonize;
 use rattler_networking::AuthenticationStorage;
-use rattler_s3::{ResolvedS3Credentials, S3AddressingStyle, S3Credentials};
+use rattler_s3::{S3CredentialSource, S3Credentials};
 use std::path::PathBuf;
 
 fn parse_package_revision_assignment(value: &str) -> PyResult<PackageRevisionAssignment> {
@@ -34,7 +34,7 @@ fn parse_package_revision_assignment(value: &str) -> PyResult<PackageRevisionAss
 pub fn py_index_fs<'py>(
     py: Python<'py>,
     channel_directory: PathBuf,
-    target_platform: Option<PyPlatform>,
+    target_platform: Option<PySubdir>,
     repodata_patch: Option<String>,
     write_zst: Option<bool>,
     write_shards: Option<bool>,
@@ -51,8 +51,7 @@ pub fn py_index_fs<'py>(
         .into_owned();
     let resolved = config
         .as_ref()
-        .map(|config| config.inner.index_config.resolve(&target))
-        .unwrap_or_default();
+        .map_or_default(|config| config.inner.index_config.resolve(&target));
     let package_revision_assignment = match package_revision_assignment {
         Some(value) => parse_package_revision_assignment(&value)?,
         None => resolved.package_revision_assignment.unwrap_or_default(),
@@ -72,7 +71,7 @@ pub fn py_index_fs<'py>(
         .unwrap_or_else(default_max_concurrent_solves);
     let channel_metadata = ChannelMetadata::from_index_config(&resolved);
     future_into_py(py, async move {
-        let target_platform = target_platform.map(Platform::from);
+        let target_platform = target_platform.map(Subdir::from);
         index_fs_with_channel_metadata(
             IndexFsConfig {
                 channel: channel_directory,
@@ -100,7 +99,7 @@ pub fn py_index_s3<'py>(
     py: Python<'py>,
     channel_url: String,
     credentials: Option<Bound<'py, PyAny>>,
-    target_platform: Option<PyPlatform>,
+    target_platform: Option<PySubdir>,
     repodata_patch: Option<String>,
     write_zst: Option<bool>,
     write_shards: Option<bool>,
@@ -114,8 +113,7 @@ pub fn py_index_s3<'py>(
     let channel_url = Url::parse(&channel_url).map_err(PyRattlerError::from)?;
     let resolved = config
         .as_ref()
-        .map(|config| config.inner.index_config.resolve(channel_url.as_str()))
-        .unwrap_or_default();
+        .map_or_default(|config| config.inner.index_config.resolve(channel_url.as_str()));
     let package_revision_assignment = match package_revision_assignment {
         Some(value) => parse_package_revision_assignment(&value)?,
         None => resolved.package_revision_assignment.unwrap_or_default(),
@@ -156,11 +154,7 @@ pub fn py_index_s3<'py>(
                     access_key_id: None,
                     secret_access_key: None,
                     session_token: None,
-                    addressing_style: if options.force_path_style {
-                        S3AddressingStyle::Path
-                    } else {
-                        S3AddressingStyle::VirtualHost
-                    },
+                    addressing_style: options.addressing_style.into(),
                 };
                 let auth_storage = config
                     .as_ref()
@@ -173,18 +167,18 @@ pub fn py_index_s3<'py>(
             })
             .transpose()?,
     };
-    let target_platform = target_platform.map(Platform::from);
+    let target_platform = target_platform.map(Subdir::from);
     future_into_py(py, async move {
         // Resolve the credentials
-        let credentials =
-            match credentials {
-                Some((credentials, auth_storage)) => credentials
-                    .resolve(&channel_url, &auth_storage)
-                    .ok_or_else(|| PyValueError::new_err("could not resolve s3 credentials"))?,
-                None => ResolvedS3Credentials::from_sdk()
-                    .await
-                    .map_err(PyRattlerError::from)?,
-            };
+        let credentials = match credentials {
+            Some((credentials, auth_storage)) => credentials
+                .resolve(&channel_url, &auth_storage)
+                .map(S3CredentialSource::from)
+                .ok_or_else(|| PyValueError::new_err("could not resolve s3 credentials"))?,
+            None => S3CredentialSource::from_sdk()
+                .await
+                .map_err(PyRattlerError::from)?,
+        };
 
         index_s3_with_channel_metadata(
             IndexS3Config {

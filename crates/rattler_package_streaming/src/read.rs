@@ -2,20 +2,18 @@
 //! [`std::io::Read`] trait.
 
 use super::{ExtractError, ExtractResult};
-use std::io::{Seek, SeekFrom, copy};
+use crate::conda::{CondaMemberSelector, CondaZipArchive, CondaZipSection};
+use crate::mtime::{PAX_MTIME_KEY, entry_mtime};
+use std::io::copy;
 use std::mem::ManuallyDrop;
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     io::Read,
     path::{Component, Path, PathBuf},
+    time::SystemTime,
 };
 use tempfile::SpooledTempFile;
-use zip::read::{ZipArchive, ZipFile, read_zipfile_from_stream};
-
-/// The minimum safe timestamp (1980-01-01T00:00:00 UTC) for filesystems like exFAT
-/// that do not support timestamps before 1980.
-const SAFE_MTIME_FLOOR: u64 = 315_532_800;
+use zip::read::{ZipFile, read_zipfile_from_stream};
 
 /// Returns the `.tar.bz2` as a decompressed `tar::Archive`. The `tar::Archive` can be used to
 /// extract the files from it, or perform introspection.
@@ -78,9 +76,11 @@ pub(crate) fn extract_conda_via_streaming_without_hashing(
     destination: &Path,
 ) -> Result<(), ExtractError> {
     std::fs::create_dir_all(destination).map_err(ExtractError::CouldNotCreateDestination)?;
+    let mut selector = CondaMemberSelector::default();
     while let Some(file) = read_zipfile_from_stream(&mut reader)? {
-        extract_zipfile(file, destination)?;
+        extract_zipfile(file, destination, &mut selector)?;
     }
+    selector.finish()?;
     copy(&mut reader, &mut std::io::sink())?;
     Ok(())
 }
@@ -109,43 +109,39 @@ pub(crate) fn extract_conda_via_buffering_without_hashing(
     // Create a SpooledTempFile with a 5MB limit
     let mut temp_file = SpooledTempFile::new(5 * 1024 * 1024);
     copy(&mut reader, &mut temp_file)?;
-    temp_file.seek(SeekFrom::Start(0))?;
-    let mut archive = ZipArchive::new(temp_file)?;
-
-    for index in 0..archive.len() {
-        let file = archive.by_index(index)?;
-        extract_zipfile(file, destination)?;
+    let mut archive = CondaZipArchive::open(temp_file)?;
+    for section in [CondaZipSection::Pkg, CondaZipSection::Info] {
+        extract_section(archive.section(section)?, destination)?;
     }
     Ok(())
 }
 
+/// Unpacks the streamed ZIP member `zip_file` if it is the `info-` or `pkg-`
+/// member, and skips over it otherwise.
 fn extract_zipfile<R: std::io::Read>(
     zip_file: ZipFile<'_, R>,
     destination: &Path,
+    selector: &mut CondaMemberSelector,
 ) -> Result<(), ExtractError> {
-    // If an error occurs while we are reading the contents of the zip we don't want to
-    // seek to the end of the file. Using [`ManuallyDrop`] we prevent `drop` to be called on
-    // the `file` in case the stack unwinds.
+    // Dropping a streamed `ZipFile` reads the rest of the member. Using
+    // [`ManuallyDrop`] prevents that when an error is returned, including the
+    // error for a member the selector rejects.
     let mut file = ManuallyDrop::new(zip_file);
-
-    if file
-        .mangled_name()
-        .file_name()
-        .map(OsStr::to_string_lossy)
-        .is_some_and(|file_name| file_name.ends_with(".tar.zst"))
-    {
-        let mut archive = stream_tar_zst(&mut *file)?;
-        unpack_tar_archive_sync(&mut archive, destination)?;
-        drain_decoder(archive.into_inner())?;
+    if selector.visit(&file.name()?)?.is_some() {
+        extract_section(&mut *file, destination)?;
     } else {
-        // Manually read to the end of the stream if that didn't happen.
         std::io::copy(&mut *file, &mut std::io::sink())?;
     }
-
     // Take the file out of the [`ManuallyDrop`] to properly drop it.
     let _ = ManuallyDrop::into_inner(file);
-
     Ok(())
+}
+
+/// Unpacks the `info-` or `pkg-` member read from `reader` into `destination`.
+fn extract_section(reader: impl Read, destination: &Path) -> Result<(), ExtractError> {
+    let mut archive = stream_tar_zst(reader)?;
+    unpack_tar_archive_sync(&mut archive, destination)?;
+    drain_decoder(archive.into_inner())
 }
 
 /// Unpacks a tar archive into `destination`.
@@ -155,28 +151,31 @@ fn extract_zipfile<R: std::io::Read>(
 /// it is seen. `unpack_in` canonicalizes both the parent and the destination
 /// for every entry, which dominates extraction time on Windows.
 ///
-/// Mtimes are set manually with clamping (to `SAFE_MTIME_FLOOR`) and error
-/// handling, so filesystems like exFAT that cannot represent timestamps
-/// before 1980-01-01 do not fail the extraction.
+/// Mtimes are set manually, see [`entry_mtime`], with error handling, so
+/// filesystems like exFAT that cannot represent timestamps before 1980-01-01
+/// do not fail the extraction.
 fn unpack_tar_archive_sync<R: Read>(
     archive: &mut tar::Archive<R>,
     destination: &Path,
 ) -> Result<(), ExtractError> {
     archive.set_preserve_mtime(false);
 
-    // `dunce` keeps Windows paths in their normal form instead of the `\\?\`
-    // verbatim form that `std::fs::canonicalize` returns.
-    let destination = dunce::canonicalize(destination).map_err(ExtractError::IoError)?;
+    // Canonicalized so the containment checks, which canonicalize each
+    // parent, compare paths of the same form. On Windows this is the `\\?\`
+    // verbatim form, which also lifts the MAX_PATH limit.
+    let destination = std::fs::canonicalize(destination).map_err(ExtractError::IoError)?;
     let mut validated_parents: HashSet<PathBuf> = HashSet::new();
 
     for entry in archive.entries().map_err(ExtractError::IoError)? {
         let mut entry = entry.map_err(ExtractError::IoError)?;
         let entry_type = entry.header().entry_type();
-        let mtime = entry.header().mtime().unwrap_or(0);
+        let mtime = sync_entry_mtime(&mut entry);
         let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
-        let is_regular_file = entry_type.is_file()
-            && !(entry.header().as_ustar().is_none() && entry.path_bytes().ends_with(b"/"));
+        let is_old_dir = entry_type.is_file()
+            && entry.header().as_ustar().is_none()
+            && entry.path_bytes().ends_with(b"/");
+        let is_regular_file = entry_type.is_file() && !is_old_dir;
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
@@ -224,6 +223,24 @@ fn unpack_tar_archive_sync<R: Read>(
     Ok(())
 }
 
+/// The modification time to give the extracted `entry`.
+fn sync_entry_mtime<R: Read>(entry: &mut tar::Entry<'_, R>) -> SystemTime {
+    let pax_mtime = entry
+        .pax_extensions()
+        .ok()
+        .flatten()
+        .and_then(|mut extensions| {
+            extensions
+                .find_map(|extension| {
+                    extension
+                        .ok()
+                        .filter(|extension| extension.key_bytes() == PAX_MTIME_KEY)
+                })
+                .map(|extension| extension.value_bytes().to_vec())
+        });
+    entry_mtime(pax_mtime.as_deref(), entry.header().mtime().ok())
+}
+
 /// Names the archive entry in an error from unpacking it.
 fn unpack_error(entry_path: &Path, err: std::io::Error) -> ExtractError {
     ExtractError::IoError(std::io::Error::new(
@@ -243,7 +260,7 @@ const UNPACK_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 fn unpack_file<R: Read>(
     entry: &mut tar::Entry<'_, R>,
     file_dst: &Path,
-    mtime: u64,
+    mtime: SystemTime,
 ) -> std::io::Result<()> {
     fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
         std::fs::OpenOptions::new()
@@ -280,9 +297,7 @@ fn unpack_file<R: Read>(
         }
     }
 
-    let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = filetime::FileTime::from_unix_time(clamped as i64, 0);
-    if let Err(e) = filetime::set_file_handle_times(&file, None, Some(file_time)) {
+    if let Err(e) = file.set_times(std::fs::FileTimes::new().set_modified(mtime)) {
         tracing::warn!(
             "Failed to set mtime for '{}': {}. \
              The target filesystem may not support this timestamp. \
@@ -321,9 +336,10 @@ fn ensure_dir_inside(destination: &Path, dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Errors when the canonical form of `path` is not inside `destination`.
+/// Errors when the canonical form of `path` is not inside `destination`,
+/// which must come from [`std::fs::canonicalize`].
 fn validate_inside(destination: &Path, path: &Path) -> std::io::Result<()> {
-    let canonical = dunce::canonicalize(path)?;
+    let canonical = std::fs::canonicalize(path)?;
     if canonical.starts_with(destination) {
         Ok(())
     } else {
@@ -396,14 +412,14 @@ fn unpacked_destination_path(destination: &Path, entry_path: &Path) -> Option<Pa
 }
 
 /// Sets the modification time of `path` itself, without following a symlink,
-/// clamping to a safe minimum and logging a warning on failure instead of
-/// propagating the error. Never following keeps a symlink entry from
+/// logging a warning on failure instead of propagating the error. Never following keeps a symlink entry from
 /// redirecting the write to a location outside the destination.
-fn set_mtime_safe(path: &Path, mtime: u64) {
-    let clamped = std::cmp::max(mtime, SAFE_MTIME_FLOOR);
-    let file_time = filetime::FileTime::from_unix_time(clamped as i64, 0);
+fn set_mtime_safe(path: &Path, mtime: SystemTime) {
+    let times = std::fs::FileTimes::new()
+        .set_accessed(mtime)
+        .set_modified(mtime);
 
-    if let Err(e) = filetime::set_symlink_file_times(path, file_time, file_time) {
+    if let Err(e) = std::fs::set_times_nofollow(path, times) {
         tracing::warn!(
             "Failed to set mtime for '{}': {}. \
              The target filesystem may not support this timestamp. \
@@ -463,7 +479,7 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for SizeCountingReade
 }
 
 /// Helper function to compute hashes and size while processing a tar archive
-fn process_with_hashing<E, R, F>(reader: R, processor: F) -> Result<ExtractResult, E>
+pub(crate) fn process_with_hashing<E, R, F>(reader: R, processor: F) -> Result<ExtractResult, E>
 where
     R: Read,
     E: From<std::io::Error>,

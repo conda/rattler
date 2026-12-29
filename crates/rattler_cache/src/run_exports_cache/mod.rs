@@ -259,7 +259,7 @@ impl RunExportsCache {
                     // Extract any potential error
                     let err = match temp_file {
                         Ok(result) => {
-                            let output_temp_file = NamedTempFile::new()?;
+                            let output_temp_file = rattler_conda_types::utils::shared_tempfile_builder().tempfile()?;
                             // Clone the file handler to be able to pass it to the blocking task
                             let mut file_handler = output_temp_file.as_file().try_clone()?;
                             // now extract run_exports.json from the archive without unpacking
@@ -399,7 +399,9 @@ mod test {
         routing::get,
     };
 
-    use rattler_conda_types::{PackageName, PackageRecord, Version};
+    use rattler_conda_types::{
+        PackageName, PackageRecord, ParseStrictness, Version, package::BuildString,
+    };
     use rattler_digest::{Sha256, parse_digest_from_hex};
     use rattler_networking::retry_policies::{DoNotRetryPolicy, ExponentialBackoffBuilder};
     use reqwest::Client;
@@ -426,8 +428,8 @@ mod test {
 
         let mut pkg_record = PackageRecord::new(
             PackageName::from_str("ros-noetic-rosbridge-suite").unwrap(),
-            Version::from_str("0.11.14").unwrap(),
-            "py39h6fdeb60_14".to_string(),
+            Version::from_str("0.11.14", ParseStrictness::Strict).unwrap(),
+            "py39h6fdeb60_14".parse::<BuildString>().unwrap(),
         );
         pkg_record.sha256 = Some(
             parse_digest_from_hex::<Sha256>(
@@ -470,8 +472,8 @@ mod test {
 
         let pkg_record = PackageRecord::new(
             PackageName::from_str("zlib").unwrap(),
-            Version::from_str("1.3.1").unwrap(),
-            "hb9d3cd8_2".to_string(),
+            Version::from_str("1.3.1", ParseStrictness::Strict).unwrap(),
+            "hb9d3cd8_2".parse::<BuildString>().unwrap(),
         );
 
         let cache_key = CacheKey::create(&pkg_record, "zlib-1.3.1-hb9d3cd8_2.conda").unwrap();
@@ -612,14 +614,14 @@ mod test {
 
         let tar_record = PackageRecord::new(
             PackageName::from_str("conda").unwrap(),
-            Version::from_str("22.9.0").unwrap(),
-            "py310h5588dad_2".to_string(),
+            Version::from_str("22.9.0", ParseStrictness::Strict).unwrap(),
+            "py310h5588dad_2".parse::<BuildString>().unwrap(),
         );
 
         let conda_record = PackageRecord::new(
             PackageName::from_str("conda").unwrap(),
-            Version::from_str("22.11.1").unwrap(),
-            "py38haa244fe_1".to_string(),
+            Version::from_str("22.11.1", ParseStrictness::Strict).unwrap(),
+            "py38haa244fe_1".parse::<BuildString>().unwrap(),
         );
 
         test_flaky_package_cache(tar_bz2, &tar_record, Middleware::FailTheFirstTwoRequests).await;
@@ -634,8 +636,8 @@ mod test {
 
         let mut pkg_record = PackageRecord::new(
             PackageName::from_str("ros-noetic-rosbridge-suite").unwrap(),
-            Version::from_str("0.11.14").unwrap(),
-            "py39h6fdeb60_14".to_string(),
+            Version::from_str("0.11.14", ParseStrictness::Strict).unwrap(),
+            "py39h6fdeb60_14".parse::<BuildString>().unwrap(),
         );
         pkg_record.sha256 = Some(
             parse_digest_from_hex::<Sha256>(
@@ -712,8 +714,8 @@ mod test {
 
         let pkg_record = PackageRecord::new(
             PackageName::from_str("zlib").unwrap(),
-            Version::from_str("1.3.1").unwrap(),
-            "hb9d3cd8_2".to_string(),
+            Version::from_str("1.3.1", ParseStrictness::Strict).unwrap(),
+            "hb9d3cd8_2".parse::<BuildString>().unwrap(),
         );
 
         let cache_key = CacheKey::create(&pkg_record, "zlib-1.3.1-hb9d3cd8_2.conda").unwrap();

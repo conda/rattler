@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fmt::Write,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use std::{
 use enum_dispatch::enum_dispatch;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use rattler_conda_types::Platform;
+use rattler_conda_types::Subdir;
 use thiserror::Error;
 
 use crate::activation::PathModificationBehavior;
@@ -86,7 +86,7 @@ pub trait Shell {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         let mut paths_vec = paths
             .iter()
@@ -116,14 +116,14 @@ pub trait Shell {
     fn create_run_script_command(&self, path: &Path) -> Command;
 
     /// Path separator
-    fn path_separator(&self, platform: &Platform) -> &str {
+    fn path_separator(&self, platform: &Subdir) -> &str {
         if platform.is_unix() { ":" } else { ";" }
     }
 
     /// Returns the name of the PATH variable for the given platform. On
     /// Windows, path variables are case-insensitive but not all shells treat
     /// them case-insensitive.
-    fn path_var(&self, platform: &Platform) -> &str {
+    fn path_var(&self, platform: &Subdir) -> &str {
         if platform.is_windows() {
             "Path"
         } else {
@@ -143,11 +143,12 @@ pub trait Shell {
 
     /// Emits writing all current environment variables to stdout.
     ///
-    /// Records are NUL-separated (`env -0`) rather than newline-separated
-    /// so that values which themselves contain newlines survive the
-    /// round-trip through [`Shell::parse_env`].
+    /// Records are NUL-separated so that values which themselves contain
+    /// newlines survive the round-trip through [`Shell::parse_env`]. Older
+    /// macOS versions fall back to newline-separated records because their
+    /// `/usr/bin/env` does not support `-0`.
     fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
-        writeln!(f, "/usr/bin/env -0")
+        default_print_env(f)
     }
 
     /// Write the script to the writer and do some post-processing for
@@ -158,11 +159,12 @@ pub trait Shell {
 
     /// Parses environment variables emitted by [`Shell::print_env`].
     ///
-    /// The default implementation expects NUL-separated `KEY=VALUE`
-    /// records (see [`Shell::print_env`]), so a value containing a
-    /// newline is kept intact instead of being cut at the newline.
+    /// NUL-separated records preserve values containing newlines. The
+    /// newline separator supports older macOS versions where `env -0` is
+    /// unavailable.
     fn parse_env<'i>(&self, env: &'i str) -> HashMap<&'i str, &'i str> {
-        env.split('\0')
+        let separator = if env.contains('\0') { '\0' } else { '\n' };
+        env.split(separator)
             .filter_map(|record| record.split_once('='))
             // A record can carry a leading newline echoed just before the
             // environment dump; variable names never do, so trimming the
@@ -199,6 +201,20 @@ pub trait Shell {
         // Default implementation that just unsets both variables
         self.unset_env_var(f, backup_key)?;
         self.unset_env_var(f, key)
+    }
+}
+
+fn default_print_env(f: &mut impl Write) -> std::fmt::Result {
+    #[cfg(target_os = "macos")]
+    {
+        writeln!(
+            f,
+            r#"/bin/sh -c '/usr/bin/env -0 2>/dev/null || /usr/bin/env'"#
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        writeln!(f, "/usr/bin/env -0")
     }
 }
 
@@ -304,6 +320,29 @@ pub struct Bash {
 }
 
 impl Shell for Bash {
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        match self.flavor {
+            // Use shell builtins rather than `/usr/bin/env`: on macOS, SIP
+            // strips `DYLD_*` variables from the environment of protected
+            // binaries such as `/usr/bin/env`. Reading names line by line
+            // keeps the dump independent of an `IFS` left changed by an
+            // activation script, and `builtin` bypasses functions that shadow
+            // `compgen` or `printf`.
+            BashFlavor::Bash => writeln!(
+                f,
+                r#"builtin compgen -e | while IFS= read -r __rattler_v; do builtin printf '%s=%s\0' "$__rattler_v" "${{!__rattler_v}}"; done"#
+            ),
+            // Brush aborts the builtin dump on inherited variable names that
+            // are not shell identifiers, and the other sh-family shells have
+            // no portable builtin to list exported variables.
+            BashFlavor::Brush
+            | BashFlavor::Sh
+            | BashFlavor::Dash
+            | BashFlavor::Ksh
+            | BashFlavor::BusyBox => default_print_env(f),
+        }
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
 
@@ -337,7 +376,7 @@ impl Shell for Bash {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         // Put paths in a vector of the correct format.
         let paths_vec = paths
@@ -364,7 +403,7 @@ impl Shell for Bash {
         let combined_paths_string: String = match modification_behavior {
             PathModificationBehavior::Replace => paths_string,
             PathModificationBehavior::Prepend => {
-                format!("{paths_string}:{}", &self.format_env_var(path_var))
+                format!("{paths_string}:{}", self.format_env_var(path_var))
             }
             PathModificationBehavior::Append => {
                 format!("{}:{paths_string}", self.format_env_var(path_var))
@@ -379,7 +418,7 @@ impl Shell for Bash {
     }
 
     /// For Bash, the path variable is always all capital PATH, even on Windows.
-    fn path_var(&self, _platform: &Platform) -> &str {
+    fn path_var(&self, _platform: &Subdir) -> &str {
         "PATH"
     }
 
@@ -418,10 +457,28 @@ impl Shell for Bash {
             } else {
                 completions_dir.to_string_lossy().to_string()
             };
-            writeln!(f, "for _pixi_f in {completions_dir_str}/*; do")?;
-            writeln!(f, "    [ -r \"$_pixi_f\" ] && . \"$_pixi_f\"")?;
-            writeln!(f, "done")?;
-            writeln!(f, "unset _pixi_f")?;
+            let scripts = unique_completion_scripts(completions_dir);
+            if scripts.is_empty() {
+                return Ok(());
+            }
+            let quoted_scripts = scripts
+                .iter()
+                .map(|name| {
+                    let path = format!("{completions_dir_str}/{name}");
+                    shlex::try_quote(&path).map(Cow::into_owned).unwrap_or(path)
+                })
+                .join(" ");
+
+            // bash-completion >= 2.12 (which defines `_comp_load`) lazily loads
+            // completions from `<prefix>/share/bash-completion/completions` for
+            // every `<prefix>/bin` on `PATH`, so sourcing them eagerly only slows
+            // down shell startup.
+            writeln!(f, "if ! declare -F _comp_load >/dev/null 2>&1; then")?;
+            writeln!(f, "    for _pixi_f in {quoted_scripts}; do")?;
+            writeln!(f, "        [ -r \"$_pixi_f\" ] && . \"$_pixi_f\"")?;
+            writeln!(f, "    done")?;
+            writeln!(f, "    unset _pixi_f")?;
+            writeln!(f, "fi")?;
         }
         Ok(())
     }
@@ -470,6 +527,14 @@ impl Shell for Bash {
 pub struct Zsh;
 
 impl Shell for Zsh {
+    // See `Bash::print_env`.
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        writeln!(
+            f,
+            r#"for __rattler_v in ${{(k)parameters[(R)*export*]}}; do builtin printf '%s=%s\0' "$__rattler_v" "${{(P)__rattler_v}}"; done"#
+        )
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
         let value = escape_double_quoted(value);
@@ -583,11 +648,11 @@ impl Shell for Xonsh {
         validate_env_var_name(backup_key)?;
         Ok(writeln!(
             f,
-            r#"if {backup_key} in $env:
-                $env[{key}] = $env[{backup_key}]
-                del $env[{backup_key}]
-            else:
-                del $env[{key}]"#
+            r#"if "{backup_key}" in ${{...}}:
+    ${{...}}["{key}"] = ${{...}}["{backup_key}"]
+    del ${{...}}["{backup_key}"]
+elif "{key}" in ${{...}}:
+    del ${{...}}["{key}"]"#
         )?)
     }
 }
@@ -792,6 +857,15 @@ impl Shell for PowerShell {
 pub struct Fish;
 
 impl Shell for Fish {
+    // See `Bash::print_env`. Quoted expansion joins list variables the way
+    // fish exports them: with `:` for path variables, with spaces otherwise.
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        writeln!(
+            f,
+            r#"for __rattler_v in (set -nx); builtin printf '%s=%s\0' $__rattler_v "$$__rattler_v"; end"#
+        )
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
         let value = escape_double_quoted(value);
@@ -856,6 +930,33 @@ impl Shell for Fish {
     }
 }
 
+/// Returns the names of the completion scripts in `completions_dir`, sorted,
+/// keeping only the first name for each distinct file.
+///
+/// Symlinks in a bash-completion directory let the lazy loader find one
+/// script under each command name it covers (GDAL installs over 50). Such a
+/// script registers completions for all of those commands when sourced, so
+/// sourcing it once is enough. This assumes the script does not derive the
+/// command name from its own path (`BASH_SOURCE`); such a script would lose
+/// completions for its other names.
+fn unique_completion_scripts(completions_dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs_err::read_dir(completions_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+
+    let mut seen = HashSet::new();
+    names.retain(|name| match completions_dir.join(name).canonicalize() {
+        Ok(target) => target.is_file() && seen.insert(target),
+        Err(_) => false,
+    });
+    names
+}
+
 fn escape_backslashes(s: &str) -> String {
     s.replace('\\', "\\\\")
 }
@@ -880,7 +981,7 @@ fn quote_if_required(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// A [`Shell`] implementation for the Bash shell.
+/// A [`Shell`] implementation for the `NuShell` shell.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NuShell;
 
@@ -910,7 +1011,7 @@ impl Shell for NuShell {
         f: &mut impl Write,
         paths: &[PathBuf],
         modification_behavior: PathModificationBehavior,
-        platform: &Platform,
+        platform: &Subdir,
     ) -> ShellResult {
         let path = paths
             .iter()
@@ -953,14 +1054,16 @@ impl Shell for NuShell {
     fn restore_env_var(&self, f: &mut impl Write, key: &str, backup_key: &str) -> ShellResult {
         validate_env_var_name(key)?;
         validate_env_var_name(backup_key)?;
+        let key_quoted = quote_if_required(key);
+        let backup_key_quoted = quote_if_required(backup_key);
         Ok(writeln!(
             f,
-            r#"if ($env | get {backup_key}?) {{
-                $env.{key} = $env.{backup_key}
-                $env = $env | reject {backup_key}
-            }} else {{
-                $env = $env | reject {key}
-            }}"#
+            r#"if "{backup_key}" in $env {{
+    $env.{key_quoted} = $env.{backup_key_quoted}
+    hide-env {backup_key_quoted}
+}} else if "{key}" in $env {{
+    hide-env {key_quoted}
+}}"#
         )?)
     }
 }
@@ -1018,7 +1121,7 @@ impl ShellEnum {
     pub fn from_parent_process() -> Option<Self> {
         use sysinfo::get_current_pid;
 
-        let mut system_info = sysinfo::System::new();
+        let mut system_info = sysinfo::System::new().ok()?;
 
         // Get current process information
         let mut current_pid = get_current_pid().ok()?;
@@ -1185,12 +1288,12 @@ pub struct ShellScript<T: Shell> {
     /// The contents of the script.
     contents: String,
     /// The platform for which the script will be generated
-    platform: Platform,
+    platform: Subdir,
 }
 
 impl<T: Shell + 'static> ShellScript<T> {
     /// Create a new [`ShellScript`] for the given shell.
-    pub fn new(shell: T, platform: Platform) -> Self {
+    pub fn new(shell: T, platform: Subdir) -> Self {
         Self {
             shell,
             contents: String::new(),
@@ -1332,7 +1435,7 @@ mod tests {
 
     #[test]
     fn test_bash() {
-        let mut script = ShellScript::new(Bash::default(), Platform::Linux64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
 
         let paths = vec![PathBuf::from("bar"), PathBuf::from("a/b")];
 
@@ -1363,7 +1466,7 @@ mod tests {
 
     #[test]
     fn test_fish() {
-        let mut script = ShellScript::new(Fish, Platform::Linux64);
+        let mut script = ShellScript::new(Fish, Subdir::Linux64);
 
         script
             .set_env_var("FOO", "bar")
@@ -1378,7 +1481,7 @@ mod tests {
 
     #[test]
     fn test_xonsh_bash() {
-        let mut script = ShellScript::new(Xonsh, Platform::Linux64);
+        let mut script = ShellScript::new(Xonsh, Subdir::Linux64);
 
         script
             .run_script(&PathBuf::from_str("foo.sh").unwrap())
@@ -1389,7 +1492,7 @@ mod tests {
 
     #[test]
     fn test_xonsh_xsh() {
-        let mut script = ShellScript::new(Xonsh, Platform::Linux64);
+        let mut script = ShellScript::new(Xonsh, Subdir::Linux64);
         script
             .set_env_var("FOO", "bar")
             .unwrap()
@@ -1416,7 +1519,7 @@ mod tests {
 
     #[test]
     fn test_path_separator() {
-        let mut script = ShellScript::new(Bash::default(), Platform::Linux64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
         script
             .set_path(
                 &[PathBuf::from("/foo"), PathBuf::from("/bar")],
@@ -1425,7 +1528,7 @@ mod tests {
             .unwrap();
         assert!(script.contents.contains("/foo:/bar"));
 
-        let mut script = ShellScript::new(Bash::default(), Platform::Win64);
+        let mut script = ShellScript::new(Bash::default(), Subdir::Win64);
         script
             .set_path(
                 &[PathBuf::from("/foo"), PathBuf::from("/bar")],
@@ -1476,7 +1579,7 @@ mod tests {
                 Bash {
                     flavor: BashFlavor::Bash,
                 },
-                Platform::Linux64,
+                Subdir::Linux64,
             );
             s.set_env_var("FOO", "bar").unwrap();
             s.set_path(&paths, PathModificationBehavior::Prepend)
@@ -1484,7 +1587,7 @@ mod tests {
             s.contents
         };
         for flavor in flavors {
-            let mut s = ShellScript::new(Bash { flavor }, Platform::Linux64);
+            let mut s = ShellScript::new(Bash { flavor }, Subdir::Linux64);
             s.set_env_var("FOO", "bar").unwrap();
             s.set_path(&paths, PathModificationBehavior::Prepend)
                 .unwrap();
@@ -1542,6 +1645,35 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_bash_source_completions_skips_duplicate_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let completions = dir.path().join("completions");
+        fs_err::create_dir(&completions).unwrap();
+        fs_err::write(completions.join("gdalinfo"), "").unwrap();
+        fs_err::write(completions.join("git"), "").unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("gdal")).unwrap();
+        std::os::unix::fs::symlink("gdalinfo", completions.join("ogr2ogr")).unwrap();
+        std::os::unix::fs::symlink("missing", completions.join("dangling")).unwrap();
+        fs_err::create_dir(completions.join("subdir")).unwrap();
+
+        let mut script = ShellScript::new(Bash::default(), Subdir::Linux64);
+        script.source_completions(&completions).unwrap();
+        let contents = script
+            .contents
+            .replace(&completions.to_string_lossy().into_owned(), "$DIR");
+
+        insta::assert_snapshot!(contents, @r#"
+        if ! declare -F _comp_load >/dev/null 2>&1; then
+            for _pixi_f in $DIR/gdal $DIR/git; do
+                [ -r "$_pixi_f" ] && . "$_pixi_f"
+            done
+            unset _pixi_f
+        fi
+        "#);
+    }
+
     #[test]
     fn test_env_var_name_validation() {
         // Valid cases
@@ -1560,7 +1692,7 @@ mod tests {
 
     #[test]
     fn test_parse_env() {
-        let script = ShellScript::new(CmdExe, Platform::Win64);
+        let script = ShellScript::new(CmdExe, Subdir::Win64);
         let input = "VAR1=\"value1\"\nNUM=1\nNUM2=\"2\"";
         let parsed_env = script.shell.parse_env(input);
 
@@ -1570,5 +1702,64 @@ mod tests {
                 .collect();
 
         assert_eq!(parsed_env, expected_env);
+    }
+
+    #[test]
+    fn test_parse_env_with_newline_separator() {
+        let input = "\nVAR1=value1\nVAR2=value2\n";
+        let parsed_env = Bash::default().parse_env(input);
+
+        assert_eq!(
+            parsed_env,
+            HashMap::from([("VAR1", "value1"), ("VAR2", "value2")])
+        );
+    }
+
+    #[test]
+    fn test_restore_env_var() {
+        let mut out = String::new();
+        Xonsh
+            .restore_env_var(&mut out, "CONDA_PREFIX", "CONDA_ENV_SHLVL_1_CONDA_PREFIX")
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in ${...}:
+    ${...}["CONDA_PREFIX"] = ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+    del ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+elif "CONDA_PREFIX" in ${...}:
+    del ${...}["CONDA_PREFIX"]"#
+        );
+
+        let mut out = String::new();
+        NuShell
+            .restore_env_var(&mut out, "CONDA_PREFIX", "CONDA_ENV_SHLVL_1_CONDA_PREFIX")
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in $env {
+    $env.CONDA_PREFIX = $env.CONDA_ENV_SHLVL_1_CONDA_PREFIX
+    hide-env CONDA_ENV_SHLVL_1_CONDA_PREFIX
+} else if "CONDA_PREFIX" in $env {
+    hide-env CONDA_PREFIX
+}"#
+        );
+
+        let mut out = String::new();
+        NuShell
+            .restore_env_var(
+                &mut out,
+                "ProgramFiles(x86)",
+                "CONDA_ENV_SHLVL_1_ProgramFiles(x86)",
+            )
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_ProgramFiles(x86)" in $env {
+    $env."ProgramFiles(x86)" = $env."CONDA_ENV_SHLVL_1_ProgramFiles(x86)"
+    hide-env "CONDA_ENV_SHLVL_1_ProgramFiles(x86)"
+} else if "ProgramFiles(x86)" in $env {
+    hide-env "ProgramFiles(x86)"
+}"#
+        );
     }
 }

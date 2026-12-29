@@ -54,7 +54,8 @@ use archspec::cpu::Microarchitecture;
 use libc::DetectLibCError;
 use linux::ParseLinuxVersionError;
 use rattler_conda_types::{
-    GenericVirtualPackage, PackageName, ParseVersionError, Platform, Version,
+    GenericVirtualPackage, PackageName, ParseStrictness, ParseVersionError, Subdir, Version,
+    package::BuildString,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -366,7 +367,7 @@ impl VirtualPackages {
 
         Ok(Self {
             win: Windows::detect(overrides.win.as_ref())?,
-            unix: Platform::current().is_some_and(Platform::is_unix),
+            unix: Subdir::current().is_some_and(Subdir::is_unix),
             linux: Linux::detect(overrides.linux.as_ref())?,
             osx: Osx::detect(overrides.osx.as_ref())?,
             ios: Ios::detect(overrides.ios.as_ref())?,
@@ -402,14 +403,14 @@ impl VirtualPackages {
     ///   platforms)
     /// - **CUDA** (`__cuda`, `__cuda_arch`): Not included (None)
     /// - **AMD GPU** (`__amdgpu`, `__amdgpu_arch`): Not included (None)
-    /// - **Archspec**: Platform-specific minimal architecture (e.g., `x86_64` for `osx-64`)
+    /// - **Archspec**: Subdir-specific minimal architecture (e.g., `x86_64` for `osx-64`)
     pub fn detect_for_platform(
-        platform: Platform,
+        platform: Subdir,
         overrides: &VirtualPackageOverrides,
         cache_dir: Option<&Path>,
     ) -> Result<Self, DetectVirtualPackageError> {
         let virtual_packages = Self::detect(overrides, cache_dir)?;
-        if Some(platform) == Platform::current() {
+        if Some(platform) == Subdir::current() {
             // If we're targeting the current platform, just return the detected packages
             return Ok(virtual_packages);
         }
@@ -548,7 +549,7 @@ impl VirtualPackages {
     /// supposed to look like.
     ///
     /// See the [`defaults`] module for the individual versions.
-    pub fn baseline_for_platform(platform: Platform) -> Self {
+    pub fn baseline_for_platform(platform: Subdir) -> Self {
         Self {
             win: platform.is_windows().then(|| Windows {
                 version: Some(defaults::default_windows_version()),
@@ -584,7 +585,7 @@ impl VirtualPackages {
 /// target platform and that a default version is assumed instead.
 fn log_default_virtual_package(
     name: &str,
-    platform: Platform,
+    platform: Subdir,
     version: &Version,
     env_var_name: &str,
 ) {
@@ -599,7 +600,7 @@ impl From<VirtualPackage> for GenericVirtualPackage {
             VirtualPackage::Unix => GenericVirtualPackage {
                 name: PackageName::new_unchecked("__unix"),
                 version: Version::major(0),
-                build_string: "0".into(),
+                build_string: BuildString::new_unchecked("0"),
             },
             VirtualPackage::Win(windows) => windows.into(),
             VirtualPackage::Linux(linux) => linux.into(),
@@ -748,7 +749,7 @@ impl From<Linux> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__linux"),
             version: linux.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -769,7 +770,10 @@ impl EnvOverride for Linux {
     const DEFAULT_ENV_NAME: &'static str = "CONDA_OVERRIDE_LINUX";
 
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
-        Ok(Self::from(Version::from_str(env_var_value)?))
+        Ok(Self::from(Version::from_str(
+            env_var_value,
+            ParseStrictness::Strict,
+        )?))
     }
 
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -812,7 +816,7 @@ impl From<LibC> for GenericVirtualPackage {
             .try_into()
             .unwrap(),
             version: libc.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -829,7 +833,7 @@ impl EnvOverride for LibC {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
             family: "glibc".into(),
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
 
@@ -878,7 +882,7 @@ impl From<Version> for Cuda {
 impl EnvOverride for Cuda {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -897,7 +901,7 @@ impl From<Cuda> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__cuda"),
             version: cuda.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -943,8 +947,11 @@ impl CudaArch {
     /// See [`cuda::cuda_info`] for the `cache_dir` semantics.
     pub fn current(cache_dir: Option<&Path>) -> Option<Self> {
         cuda::cuda_arch(cache_dir).map(|arch_info| Self {
-            version: Version::from_str(&format!("{}.{}", arch_info.major, arch_info.minor))
-                .unwrap_or_else(|_| Version::major(u64::from(arch_info.major))),
+            version: Version::from_str(
+                &format!("{}.{}", arch_info.major, arch_info.minor),
+                ParseStrictness::Strict,
+            )
+            .unwrap_or_else(|_| Version::major(u64::from(arch_info.major))),
         })
     }
 
@@ -967,7 +974,7 @@ impl EnvOverride for CudaArch {
             )));
         }
 
-        let version = Version::from_str(env_var_value)?;
+        let version = Version::from_str(env_var_value, ParseStrictness::Strict)?;
         Ok(Self { version })
     }
 
@@ -990,7 +997,7 @@ impl From<CudaArch> for GenericVirtualPackage {
             name: PackageName::new_unchecked("__cuda_arch"),
             version: cuda_arch.version,
             // Build string is always "0" per CEP specification
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1043,7 +1050,7 @@ impl From<AmdGpu> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__amdgpu"),
             version: Version::major(0),
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1111,7 +1118,7 @@ impl From<AmdGpuArch> for GenericVirtualPackage {
             name: PackageName::new_unchecked("__amdgpu_arch"),
             version: amdgpu_arch.version,
             // Build string is always "0" per CEP specification
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1196,46 +1203,44 @@ impl Archspec {
         archspec::cpu::host()
             .ok()
             .map(Into::into)
-            .or_else(|| Platform::current().and_then(Self::from_platform))
+            .or_else(|| Subdir::current().and_then(Self::from_platform))
             .unwrap_or(Archspec::Unknown)
     }
 
     /// Returns the minimal supported archspec architecture for the given
     /// platform.
     #[allow(clippy::match_same_arms)]
-    pub fn from_platform(platform: Platform) -> Option<Self> {
+    pub fn from_platform(platform: Subdir) -> Option<Self> {
         // The values are taken from the archspec-json library.
         // See: https://github.com/archspec/archspec-json/blob/master/cpu/microarchitectures.json
         let archspec_name = match platform {
-            Platform::NoArch => return None,
-            Platform::EmscriptenWasm32 | Platform::WasiWasm32 => return None,
-            Platform::Win32 | Platform::Linux32 => "x86",
-            Platform::Win64 | Platform::Osx64 | Platform::Linux64 => "x86_64",
-            Platform::LinuxAarch64 | Platform::LinuxArmV6l | Platform::LinuxArmV7l => "aarch64",
-            Platform::LinuxLoongArch64 => "loongarch64",
-            Platform::LinuxPpc64le => "ppc64le",
-            Platform::LinuxPpc64 => "ppc64",
-            Platform::LinuxPpc => "ppc",
-            Platform::LinuxS390X => "s390x",
-            Platform::LinuxRiscv32 => "riscv32",
-            Platform::LinuxRiscv64 => "riscv64",
+            Subdir::NoArch => return None,
+            Subdir::EmscriptenWasm32 | Subdir::WasiWasm32 => return None,
+            Subdir::Win32 | Subdir::Linux32 => "x86",
+            Subdir::Win64 | Subdir::Osx64 | Subdir::Linux64 => "x86_64",
+            Subdir::LinuxAarch64 | Subdir::LinuxArmV6l | Subdir::LinuxArmV7l => "aarch64",
+            Subdir::LinuxLoongArch64 => "loongarch64",
+            Subdir::LinuxPpc64le => "ppc64le",
+            Subdir::LinuxPpc64 => "ppc64",
+            Subdir::LinuxPpc => "ppc",
+            Subdir::LinuxS390X => "s390x",
+            Subdir::LinuxRiscv32 => "riscv32",
+            Subdir::LinuxRiscv64 => "riscv64",
             // IBM Zos is a special case. It is not supported by archspec as far as I can see.
-            Platform::ZosZ => return None,
+            Subdir::ZosZ => return None,
 
             // TODO: There must be a minimal aarch64 version that windows supports.
-            Platform::WinArm64 => "aarch64",
+            Subdir::WinArm64 => "aarch64",
 
             // The first every Apple Silicon Macs are based on m1.
-            Platform::OsxArm64 => "m1",
+            Subdir::OsxArm64 => "m1",
 
             // iOS and Android arm64/aarch64 devices are all 64-bit ARM.
-            Platform::IosArm64 | Platform::IosSimulatorArm64 | Platform::AndroidAarch64 => {
-                "aarch64"
-            }
-            Platform::IosSimulator64 | Platform::Android64 => "x86_64",
-            Platform::Android32 => "x86",
+            Subdir::IosArm64 | Subdir::IosSimulatorArm64 | Subdir::AndroidAarch64 => "aarch64",
+            Subdir::IosSimulator64 | Subdir::Android64 => "x86_64",
+            Subdir::Android32 => "x86",
             // 32-bit ARM (armeabi-v7a) is not modelled by archspec.
-            Platform::AndroidArmV7a => return None,
+            Subdir::AndroidArmV7a => return None,
 
             // Otherwise, we assume that the architecture is unknown.
             _ => return None,
@@ -1284,7 +1289,7 @@ impl From<Archspec> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__archspec"),
             version: Version::major(1),
-            build_string: archspec.to_string(),
+            build_string: BuildString::new_unchecked(archspec.to_string()),
         }
     }
 }
@@ -1347,7 +1352,7 @@ impl From<Osx> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__osx"),
             version: osx.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1367,7 +1372,7 @@ impl From<Version> for Osx {
 impl EnvOverride for Osx {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1407,7 +1412,7 @@ impl From<Ios> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__ios"),
             version: ios.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1427,7 +1432,7 @@ impl From<Version> for Ios {
 impl EnvOverride for Ios {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1467,7 +1472,7 @@ impl From<Android> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__android"),
             version: android.version,
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1487,7 +1492,7 @@ impl From<Version> for Android {
 impl EnvOverride for Android {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Version::from_str(env_var_value)?,
+            version: Version::from_str(env_var_value, ParseStrictness::Strict)?,
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1523,7 +1528,7 @@ impl From<Windows> for GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::new_unchecked("__win"),
             version: windows.version.unwrap_or_else(|| Version::major(0)),
-            build_string: "0".into(),
+            build_string: BuildString::new_unchecked("0"),
         }
     }
 }
@@ -1545,7 +1550,7 @@ impl From<Version> for Windows {
 impl EnvOverride for Windows {
     fn parse_version(env_var_value: &str) -> Result<Self, ParseVirtualPackageOverrideError> {
         Ok(Self {
-            version: Some(Version::from_str(env_var_value)?),
+            version: Some(Version::from_str(env_var_value, ParseStrictness::Strict)?),
         })
     }
     fn detect_from_host() -> Result<Option<Self>, DetectVirtualPackageError> {
@@ -1556,7 +1561,7 @@ impl EnvOverride for Windows {
 
 #[cfg(test)]
 mod test {
-    use std::{env, str::FromStr};
+    use std::env;
 
     use rattler_conda_types::Version;
 
@@ -1634,7 +1639,7 @@ mod test {
     fn parse_libc() {
         let v = "1.23";
         let res = LibC {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
             family: "glibc".into(),
         };
         let env_var_name = format!("{}_{}", LibC::DEFAULT_ENV_NAME, "12345511231");
@@ -1675,7 +1680,7 @@ mod test {
     fn parse_libc_invalid_family_chars() {
         let libc = LibC {
             family: "glibc 2.34 (Ubuntu)".into(),
-            version: Version::from_str("2.34").unwrap(),
+            version: Version::from_str("2.34", ParseStrictness::Strict).unwrap(),
         };
         let pkg: GenericVirtualPackage = libc.into();
         assert_eq!(pkg.name.as_normalized(), "__glibc_2_34__ubuntu_");
@@ -1685,7 +1690,7 @@ mod test {
     fn parse_cuda() {
         let v = "1.234";
         let res = Cuda {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
         };
         let env_var_name = format!("{}_{}", Cuda::DEFAULT_ENV_NAME, "12345511231");
         unsafe {
@@ -1716,7 +1721,7 @@ mod test {
     fn parse_osx() {
         let v = "2.345";
         let res = Osx {
-            version: Version::from_str(v).unwrap(),
+            version: Version::from_str(v, ParseStrictness::Strict).unwrap(),
         };
         let env_var_name = format!("{}_{}", Osx::DEFAULT_ENV_NAME, "12345511231");
         unsafe {
@@ -1737,7 +1742,7 @@ mod test {
 
         // Test Linux 64-bit
         let linux_packages =
-            VirtualPackages::detect_for_platform(Platform::Linux64, &overrides, None).unwrap();
+            VirtualPackages::detect_for_platform(Subdir::Linux64, &overrides, None).unwrap();
         let linux_names: Vec<String> = linux_packages
             .into_generic_virtual_packages()
             .map(|pkg| pkg.name.as_normalized().to_string())
@@ -1749,7 +1754,7 @@ mod test {
 
         // Test macOS ARM64
         let osx_packages =
-            VirtualPackages::detect_for_platform(Platform::OsxArm64, &overrides, None).unwrap();
+            VirtualPackages::detect_for_platform(Subdir::OsxArm64, &overrides, None).unwrap();
         let osx_names: Vec<String> = osx_packages
             .into_generic_virtual_packages()
             .map(|pkg| pkg.name.as_normalized().to_string())
@@ -1760,7 +1765,7 @@ mod test {
 
         // Test Windows 64-bit
         let win_packages =
-            VirtualPackages::detect_for_platform(Platform::Win64, &overrides, None).unwrap();
+            VirtualPackages::detect_for_platform(Subdir::Win64, &overrides, None).unwrap();
         let win_names: Vec<String> = win_packages
             .into_generic_virtual_packages()
             .map(|pkg| pkg.name.as_normalized().to_string())
@@ -1772,21 +1777,21 @@ mod test {
 
     #[test]
     fn baseline_only_fills_slots_the_platform_carries() {
-        let linux = VirtualPackages::baseline_for_platform(Platform::Linux64);
+        let linux = VirtualPackages::baseline_for_platform(Subdir::Linux64);
         assert!(linux.linux.is_some());
         assert!(linux.libc.is_some());
         assert!(linux.unix);
         assert!(linux.win.is_none());
         assert!(linux.osx.is_none());
 
-        let win = VirtualPackages::baseline_for_platform(Platform::Win64);
+        let win = VirtualPackages::baseline_for_platform(Subdir::Win64);
         assert!(win.win.is_some());
         assert!(!win.unix);
         assert!(win.linux.is_none());
         assert!(win.libc.is_none());
         assert!(win.osx.is_none());
 
-        let osx = VirtualPackages::baseline_for_platform(Platform::OsxArm64);
+        let osx = VirtualPackages::baseline_for_platform(Subdir::OsxArm64);
         assert!(osx.osx.is_some());
         assert!(osx.unix);
         assert!(osx.linux.is_none());
@@ -1798,7 +1803,7 @@ mod test {
     fn baseline_assumes_no_gpu() {
         // The GPU slots are valid on any platform, but nothing is assumed to
         // have a GPU -- they only appear once something detects or declares them.
-        for platform in [Platform::Linux64, Platform::Win64, Platform::OsxArm64] {
+        for platform in [Subdir::Linux64, Subdir::Win64, Subdir::OsxArm64] {
             let baseline = VirtualPackages::baseline_for_platform(platform);
             assert!(baseline.cuda.is_none(), "{platform}");
             assert!(baseline.cuda_arch.is_none(), "{platform}");
@@ -1809,7 +1814,7 @@ mod test {
 
     #[test]
     fn baseline_uses_the_documented_default_versions() {
-        let linux = VirtualPackages::baseline_for_platform(Platform::Linux64);
+        let linux = VirtualPackages::baseline_for_platform(Subdir::Linux64);
         assert_eq!(
             linux.linux.unwrap().version,
             defaults::default_linux_version()
@@ -1818,24 +1823,24 @@ mod test {
         assert_eq!(libc.family, "glibc");
         assert_eq!(
             libc.version,
-            defaults::default_glibc_version(Platform::Linux64)
+            defaults::default_glibc_version(Subdir::Linux64)
         );
 
-        let osx = VirtualPackages::baseline_for_platform(Platform::OsxArm64);
+        let osx = VirtualPackages::baseline_for_platform(Subdir::OsxArm64);
         assert_eq!(
             osx.osx.unwrap().version,
-            defaults::default_mac_os_version(Platform::OsxArm64).unwrap()
+            defaults::default_mac_os_version(Subdir::OsxArm64).unwrap()
         );
 
-        let win = VirtualPackages::baseline_for_platform(Platform::Win64);
+        let win = VirtualPackages::baseline_for_platform(Subdir::Win64);
         assert_eq!(
             win.win.unwrap().version.unwrap(),
             defaults::default_windows_version()
         );
 
         assert_eq!(
-            VirtualPackages::baseline_for_platform(Platform::Linux64).archspec,
-            Archspec::from_platform(Platform::Linux64)
+            VirtualPackages::baseline_for_platform(Subdir::Linux64).archspec,
+            Archspec::from_platform(Subdir::Linux64)
         );
     }
 
@@ -1844,18 +1849,21 @@ mod test {
     /// would make every package look uninstallable.
     #[test]
     fn baseline_assumes_a_newer_glibc_on_riscv64() {
-        let riscv = VirtualPackages::baseline_for_platform(Platform::LinuxRiscv64);
+        let riscv = VirtualPackages::baseline_for_platform(Subdir::LinuxRiscv64);
         let libc = riscv.libc.expect("__glibc should be present");
         assert_eq!(libc.family, "glibc");
-        assert_eq!(libc.version, Version::from_str("2.39").unwrap());
+        assert_eq!(
+            libc.version,
+            Version::from_str("2.39", ParseStrictness::Strict).unwrap()
+        );
 
         // Other Linux platforms keep the RHEL 8 baseline.
         assert_eq!(
-            VirtualPackages::baseline_for_platform(Platform::Linux64)
+            VirtualPackages::baseline_for_platform(Subdir::Linux64)
                 .libc
                 .expect("__glibc should be present")
                 .version,
-            Version::from_str("2.28").unwrap()
+            Version::from_str("2.28", ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -1864,11 +1872,11 @@ mod test {
     /// host has nothing to say about.
     #[test]
     fn baseline_matches_cross_compiled_detection() {
-        let current = Platform::current().expect("host platform");
+        let current = Subdir::current().expect("host platform");
         let target = if current.is_linux() {
-            Platform::Win64
+            Subdir::Win64
         } else {
-            Platform::Linux64
+            Subdir::Linux64
         };
 
         let baseline = VirtualPackages::baseline_for_platform(target);
@@ -1890,11 +1898,11 @@ mod test {
         // host's own platform family is skipped because there the detected
         // (host) versions take precedence over the defaults.
         let overrides = VirtualPackageOverrides::default();
-        let current = Platform::current().expect("host platform");
+        let current = Subdir::current().expect("host platform");
 
         if !current.is_linux() {
             let packages =
-                VirtualPackages::detect_for_platform(Platform::Linux64, &overrides, None).unwrap();
+                VirtualPackages::detect_for_platform(Subdir::Linux64, &overrides, None).unwrap();
             assert_eq!(
                 packages.linux.expect("__linux should be present").version,
                 defaults::default_linux_version()
@@ -1903,22 +1911,22 @@ mod test {
             assert_eq!(libc.family, "glibc");
             assert_eq!(
                 libc.version,
-                defaults::default_glibc_version(Platform::Linux64)
+                defaults::default_glibc_version(Subdir::Linux64)
             );
         }
 
         if !current.is_osx() {
             let packages =
-                VirtualPackages::detect_for_platform(Platform::OsxArm64, &overrides, None).unwrap();
+                VirtualPackages::detect_for_platform(Subdir::OsxArm64, &overrides, None).unwrap();
             assert_eq!(
                 packages.osx.expect("__osx should be present").version,
-                defaults::default_mac_os_version(Platform::OsxArm64).unwrap()
+                defaults::default_mac_os_version(Subdir::OsxArm64).unwrap()
             );
         }
 
         if !current.is_windows() {
             let packages =
-                VirtualPackages::detect_for_platform(Platform::Win64, &overrides, None).unwrap();
+                VirtualPackages::detect_for_platform(Subdir::Win64, &overrides, None).unwrap();
             assert_eq!(
                 packages.win.expect("__win should be present").version,
                 Some(defaults::default_windows_version())
@@ -1931,7 +1939,7 @@ mod test {
         // Cross-compiling to an ios-* subdir yields __ios (falling back to
         // version 0) plus __unix, but not __osx.
         let ios_packages = VirtualPackages::detect_for_platform(
-            Platform::IosArm64,
+            Subdir::IosArm64,
             &VirtualPackageOverrides::default(),
             None,
         )
@@ -1950,18 +1958,21 @@ mod test {
             ..Default::default()
         };
         let ios_packages =
-            VirtualPackages::detect_for_platform(Platform::IosSimulatorArm64, &overrides, None)
+            VirtualPackages::detect_for_platform(Subdir::IosSimulatorArm64, &overrides, None)
                 .unwrap();
         let ios = ios_packages
             .into_generic_virtual_packages()
             .find(|pkg| pkg.name.as_normalized() == "__ios")
             .expect("__ios should be present");
-        assert_eq!(ios.version, Version::from_str("15.0").unwrap());
+        assert_eq!(
+            ios.version,
+            Version::from_str("15.0", ParseStrictness::Strict).unwrap()
+        );
 
         // Cross-compiling to an android-* subdir yields __android plus __unix,
         // but not __linux.
         let android_packages = VirtualPackages::detect_for_platform(
-            Platform::AndroidAarch64,
+            Subdir::AndroidAarch64,
             &VirtualPackageOverrides::default(),
             None,
         )
@@ -1980,13 +1991,15 @@ mod test {
             ..Default::default()
         };
         let android_packages =
-            VirtualPackages::detect_for_platform(Platform::AndroidArmV7a, &overrides, None)
-                .unwrap();
+            VirtualPackages::detect_for_platform(Subdir::AndroidArmV7a, &overrides, None).unwrap();
         let android = android_packages
             .into_generic_virtual_packages()
             .find(|pkg| pkg.name.as_normalized() == "__android")
             .expect("__android should be present");
-        assert_eq!(android.version, Version::from_str("21").unwrap());
+        assert_eq!(
+            android.version,
+            Version::from_str("21", ParseStrictness::Strict).unwrap()
+        );
     }
 
     #[test]
@@ -2020,13 +2033,22 @@ mod test {
     fn test_parse_cuda_arch() {
         // Test parsing valid version format
         let cuda_arch = CudaArch::parse_version("8.6").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("8.6").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("8.6", ParseStrictness::Strict).unwrap()
+        );
 
         let cuda_arch = CudaArch::parse_version("7.5").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("7.5").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("7.5", ParseStrictness::Strict).unwrap()
+        );
 
         let cuda_arch = CudaArch::parse_version("9.0").unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("9.0").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("9.0", ParseStrictness::Strict).unwrap()
+        );
 
         // Test invalid version format (should return error)
         assert!(CudaArch::parse_version("invalid").is_err());
@@ -2039,7 +2061,10 @@ mod test {
             let result = CudaArch::detect(Some(&Override::EnvVar(env_var_name.clone()))).unwrap();
             assert!(result.is_some());
             let cuda_arch = result.unwrap();
-            assert_eq!(cuda_arch.version, Version::from_str("7.5").unwrap());
+            assert_eq!(
+                cuda_arch.version,
+                Version::from_str("7.5", ParseStrictness::Strict).unwrap()
+            );
         });
     }
 
@@ -2092,7 +2117,10 @@ mod test {
             "cuda_arch should be present when cuda is present"
         );
         let cuda_arch = packages.cuda_arch.unwrap();
-        assert_eq!(cuda_arch.version, Version::from_str("8.6").unwrap());
+        assert_eq!(
+            cuda_arch.version,
+            Version::from_str("8.6", ParseStrictness::Strict).unwrap()
+        );
 
         // Case 4: Empty string cuda override (disables cuda) - cuda_arch should be None
         let cuda_override = Override::String("".to_string());
@@ -2137,11 +2165,14 @@ mod test {
     #[test]
     fn amdgpu_arch_override_requires_isa_version() {
         let arch = AmdGpuArch::parse_version("9.0.10").unwrap();
-        assert_eq!(arch.version, Version::from_str("9.0.10").unwrap());
+        assert_eq!(
+            arch.version,
+            Version::from_str("9.0.10", ParseStrictness::Strict).unwrap()
+        );
         // Components are decimal integers; leading zeros normalize away.
         assert_eq!(
             AmdGpuArch::parse_version("11.05.1").unwrap().version,
-            Version::from_str("11.5.1").unwrap()
+            Version::from_str("11.5.1", ParseStrictness::Strict).unwrap()
         );
 
         for invalid in ["gfx90a", "9.0", "9", "9.0.10.0", "9.0.a"] {
@@ -2153,7 +2184,10 @@ mod test {
             let arch = AmdGpuArch::detect(Some(&Override::EnvVar(env_var_name.clone())))
                 .unwrap()
                 .expect("override should apply");
-            assert_eq!(arch.version, Version::from_str("11.0.0").unwrap());
+            assert_eq!(
+                arch.version,
+                Version::from_str("11.0.0", ParseStrictness::Strict).unwrap()
+            );
         });
 
         let generic: GenericVirtualPackage = arch.into();
@@ -2184,7 +2218,7 @@ mod test {
         assert_eq!(packages.amdgpu, Some(AmdGpu));
         assert_eq!(
             packages.amdgpu_arch.map(|arch| arch.version),
-            Some(Version::from_str("11.0.0").unwrap())
+            Some(Version::from_str("11.0.0", ParseStrictness::Strict).unwrap())
         );
 
         // Presence forced on while the arch is forced off: __amdgpu without

@@ -15,7 +15,7 @@ use std::{
 };
 use tokio_util::io::ReaderStream;
 
-use miette::{Context, IntoDiagnostic};
+use miette::IntoDiagnostic;
 use rattler_networking::{Authentication, AuthenticationStorage};
 use rattler_redaction::Redact;
 use reqwest::{Method, StatusCode};
@@ -38,7 +38,9 @@ mod prefix;
 #[cfg(feature = "s3")]
 mod s3;
 #[cfg(feature = "s3")]
-pub use s3::{upload_package_to_s3, upload_package_to_s3_with_attestation};
+pub use opt::S3Data;
+#[cfg(feature = "s3")]
+pub use s3::upload_package_to_s3;
 
 pub use anaconda::AnacondaError;
 pub use cloudsmith::CloudsmithError;
@@ -135,7 +137,23 @@ pub async fn upload_package_to_quetz(
             .query(&[("force", force), ("sha256", &hash)])
             .header("X-API-Key", token.clone());
 
-        send_request_with_retry(prepared_request, package_file).await?;
+        let response = send_request_with_retry(prepared_request, package_file).await?;
+        if response.status() == StatusCode::CONFLICT {
+            if quetz_data.skip_existing.is_enabled() {
+                info!(
+                    "Skip existing package: {}",
+                    package_file.file_name().unwrap().to_string_lossy()
+                );
+            } else {
+                let body = response.text().await.into_diagnostic()?;
+                miette::bail!(
+                    "Resource conflict: Failed to upload package file: {}\nStatus: {}\nBody: {}\nHelp: use --force to overwrite or --skip-existing to skip",
+                    package_file.display(),
+                    StatusCode::CONFLICT,
+                    body
+                );
+            }
+        }
     }
 
     info!("Packages successfully uploaded to Quetz server");
@@ -205,6 +223,31 @@ pub async fn upload_package_to_artifactory(
             ))
             .into_diagnostic()?;
 
+        if artifactory_data.skip_existing.is_enabled() {
+            let head_request = client.request(Method::HEAD, upload_url.clone());
+            let head_request = match &authentication {
+                Authentication::BearerToken(token) => head_request.bearer_auth(token),
+                Authentication::BasicHTTP { username, password } => {
+                    head_request.basic_auth(username, Some(password))
+                }
+                _ => unreachable!("Artifactory authentication was validated above"),
+            };
+
+            match head_request.send().await {
+                Ok(head_response) if head_response.status() == StatusCode::OK => {
+                    info!("Skip existing package: {package_name}");
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let err = Redact::redact(e);
+                    warn!(
+                        "HEAD request to check existing package failed for {package_name}: {err}. Proceeding with upload."
+                    );
+                }
+            }
+        }
+
         let prepared_request = client.request(Method::PUT, upload_url);
         let prepared_request = match &authentication {
             Authentication::BearerToken(token) => prepared_request.bearer_auth(token),
@@ -214,7 +257,16 @@ pub async fn upload_package_to_artifactory(
             _ => unreachable!("Artifactory authentication was validated above"),
         };
 
-        send_request_with_retry(prepared_request, package_file).await?;
+        let response = send_request_with_retry(prepared_request, package_file).await?;
+        if response.status() == StatusCode::CONFLICT {
+            if artifactory_data.skip_existing.is_enabled() {
+                info!("Skip existing package: {package_name}");
+            } else {
+                return Err(miette::miette!(
+                    "Package {package_name} already exists. Use --skip-existing to skip existing packages."
+                ));
+            }
+        }
     }
 
     info!("Packages successfully uploaded to Artifactory server");
@@ -265,6 +317,7 @@ pub async fn upload_package_to_anaconda(
                     &anaconda_data.owner,
                     &anaconda_data.channels,
                     anaconda_data.force,
+                    anaconda_data.skip_existing,
                     &package,
                 )
                 .await?;
@@ -320,6 +373,21 @@ pub async fn upload_package_to_cloudsmith(
             miette::miette!("Package file {} has no filename", package_file.display())
         })?;
 
+        if cloudsmith_data.skip_existing.is_enabled() {
+            match client.package_exists(filename).await {
+                Ok(true) => {
+                    info!("Skip existing package: {filename}");
+                    continue;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    warn!(
+                        "Failed to check if package exists on Cloudsmith ({filename}): {e}. Proceeding with upload."
+                    );
+                }
+            }
+        }
+
         let md5 = package.md5_hex().into_diagnostic()?;
         let file_size = package.file_size().into_diagnostic()?;
         let is_multipart = file_size >= cloudsmith::CHUNK_SIZE as u64;
@@ -335,20 +403,29 @@ pub async fn upload_package_to_cloudsmith(
                 )
                 .await?;
         } else {
+            let upload_fields = upload_response.upload_fields.as_ref().ok_or_else(|| {
+                miette::miette!("Cloudsmith single-part upload response missing upload_fields")
+            })?;
             client
-                .upload_file_single(
-                    &upload_response.upload_url,
-                    &upload_response.upload_fields,
-                    package_file,
-                )
+                .upload_file_single(&upload_response.upload_url, upload_fields, package_file)
                 .await?;
         }
 
-        let pkg_response = client.create_package(&upload_response.identifier).await?;
-        info!(
-            "Package created: slug_perm={}, slug={}",
-            pkg_response.slug_perm, pkg_response.slug
-        );
+        let pkg_response = client
+            .create_package(
+                &upload_response.identifier,
+                cloudsmith_data.force.is_enabled(),
+                cloudsmith_data.skip_existing,
+            )
+            .await?;
+        if let Some(pkg_response) = pkg_response {
+            info!(
+                "Package created: slug_perm={}, slug={}",
+                pkg_response.slug_perm, pkg_response.slug
+            );
+        } else {
+            info!("Skip existing package: {filename}");
+        }
     }
 
     info!("Packages successfully uploaded to Cloudsmith");
@@ -370,7 +447,7 @@ async fn send_request_with_retry(
             .expect("Could not clone request. Does it have a streaming body?");
         let response = send_request(request, package_file).await?;
 
-        if response.status().is_success() {
+        if response.status().is_success() || response.status() == StatusCode::CONFLICT {
             return Ok(response);
         }
 
@@ -390,7 +467,7 @@ async fn send_request_with_retry(
                 return Err(miette::miette!("Authentication error: {}", err));
             }
             // Resource conflicts
-            StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY => {
+            StatusCode::UNPROCESSABLE_ENTITY => {
                 return Err(miette::miette!("Resource conflict: {}", err));
             }
             // Client errors
@@ -461,20 +538,16 @@ async fn send_request(
         .map_err(Redact::redact)
         .into_diagnostic()?;
 
-    response
-        .error_for_status_ref()
-        .map_err(Redact::redact)
-        .into_diagnostic()
-        .wrap_err("Server responded with error")?;
-
     progress_bar.finish();
-    info!(
-        "\nUpload complete for package file: {}",
-        package_file
-            .file_name()
-            .expect("no filename found")
-            .to_string_lossy()
-    );
+    if response.status().is_success() {
+        info!(
+            "\nUpload complete for package file: {}",
+            package_file
+                .file_name()
+                .expect("no filename found")
+                .to_string_lossy()
+        );
+    }
 
     Ok(response)
 }
@@ -489,7 +562,7 @@ mod test {
         authentication_storage::backends::memory::MemoryStorage,
     };
 
-    use crate::upload::opt::{ArtifactoryData, QuetzData};
+    use crate::upload::opt::{ArtifactoryData, QuetzData, SkipExisting};
     use crate::upload::test_utils::{start_test_server, test_package_path};
 
     async fn ok_with_api_key(
@@ -594,6 +667,118 @@ mod test {
         let result =
             super::upload_package_to_quetz(&storage, &vec![test_package_path()], quetz_data).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_quetz_upload_conflict_skip_existing() {
+        let router = Router::new().fallback(conflict);
+        let url = start_test_server(router).await;
+        let storage = AuthenticationStorage::empty();
+        let quetz_data = QuetzData::new(
+            url,
+            "test-channel".to_string(),
+            Some("test-key".to_string()),
+            false.into(),
+        )
+        .with_skip_existing(SkipExisting(true));
+        let result =
+            super::upload_package_to_quetz(&storage, &vec![test_package_path()], quetz_data).await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+    }
+
+    #[test]
+    fn test_quetz_opts_skip_existing() {
+        use crate::upload::opt::QuetzOpts;
+        use clap::Parser;
+
+        let opts_default = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+        ])
+        .unwrap();
+        assert!(!opts_default.skip_existing);
+
+        let opts_skip = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "--skip-existing",
+        ])
+        .unwrap();
+        assert!(opts_skip.skip_existing);
+
+        let opts_alias = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "--skip-if-exists",
+        ])
+        .unwrap();
+        assert!(opts_alias.skip_existing);
+
+        let opts_short = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "-s",
+        ])
+        .unwrap();
+        assert!(opts_short.skip_existing);
+
+        // Verify conflict with --force
+        let err_force_skip = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "--force",
+            "--skip-existing",
+        ])
+        .unwrap_err();
+        assert_eq!(
+            err_force_skip.kind(),
+            clap::error::ErrorKind::ArgumentConflict
+        );
+
+        let err_force_alias = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "--force",
+            "--skip-if-exists",
+        ])
+        .unwrap_err();
+        assert_eq!(
+            err_force_alias.kind(),
+            clap::error::ErrorKind::ArgumentConflict
+        );
+
+        let err_force_short = QuetzOpts::try_parse_from([
+            "quetz",
+            "--url",
+            "https://quetz.example.com",
+            "--channel",
+            "test-channel",
+            "--force",
+            "-s",
+        ])
+        .unwrap_err();
+        assert_eq!(
+            err_force_short.kind(),
+            clap::error::ErrorKind::ArgumentConflict
+        );
     }
 
     #[tokio::test]
@@ -708,7 +893,10 @@ mod test {
             .route("/s3-upload", post(|| async { StatusCode::OK }))
             .route(
                 "/packages/{owner}/{repo}/upload/conda/",
-                post(|| async {
+                post(|body: String| async move {
+                    let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(payload.get("package_file").unwrap(), "test-file-id");
+                    assert_eq!(payload.get("republish").unwrap(), &false);
                     (
                         StatusCode::OK,
                         [("content-type", "application/json")],
@@ -742,6 +930,94 @@ mod test {
     }
 
     #[tokio::test]
+    async fn test_cloudsmith_upload_republish() {
+        use axum::routing::post;
+        use std::net::SocketAddr;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url: url::Url = format!("http://{}:{}", addr.ip(), addr.port())
+            .parse()
+            .unwrap();
+
+        let upload_handler = {
+            let base_url = base_url.clone();
+            move |headers: axum::http::HeaderMap| {
+                let base_url = base_url.clone();
+                async move {
+                    assert!(headers.get("X-Api-Key").is_some());
+                    let upload_url = base_url.join("s3-upload").unwrap();
+                    (
+                        axum::http::StatusCode::OK,
+                        [("content-type", "application/json")],
+                        serde_json::json!({
+                            "identifier": "test-file-id",
+                            "upload_url": upload_url.to_string(),
+                            "upload_fields": {"key": "value"}
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+        };
+
+        let republish_seen = Arc::new(AtomicBool::new(false));
+        let republish_seen_clone = republish_seen.clone();
+
+        let router = Router::new()
+            .route("/files/{owner}/{repo}/", post(upload_handler))
+            .route("/s3-upload", post(|| async { StatusCode::OK }))
+            .route(
+                "/packages/{owner}/{repo}/upload/conda/",
+                post(move |body: String| {
+                    let republish_seen = republish_seen_clone.clone();
+                    async move {
+                        let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+                        assert_eq!(payload.get("package_file").unwrap(), "test-file-id");
+                        republish_seen.store(
+                            payload.get("republish").unwrap().as_bool().unwrap(),
+                            Ordering::SeqCst,
+                        );
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!({
+                                "slug_perm": "test-slug-perm",
+                                "slug": "test-slug"
+                            })
+                            .to_string(),
+                        )
+                    }
+                }),
+            );
+
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let storage = AuthenticationStorage::empty();
+        let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+            Some("test-api-key".to_string()),
+            Some(base_url),
+        )
+        .with_force(true.into());
+
+        let result = super::upload_package_to_cloudsmith(
+            &storage,
+            &vec![test_package_path()],
+            cloudsmith_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert!(republish_seen.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
     async fn test_cloudsmith_upload_missing_api_key() {
         let storage = AuthenticationStorage::empty();
         let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
@@ -761,5 +1037,550 @@ mod test {
             result.unwrap_err(),
             super::cloudsmith::CloudsmithError::MissingApiKey
         ),);
+    }
+    #[test]
+    fn test_cloudsmith_opts_force() {
+        use crate::upload::opt::CloudsmithOpts;
+        use clap::Parser;
+
+        let opts_force = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+            "--force",
+        ])
+        .unwrap();
+        assert!(opts_force.force);
+
+        let opts_default = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+        ])
+        .unwrap();
+        assert!(!opts_default.force);
+    }
+
+    #[test]
+    fn test_cloudsmith_opts_skip_existing() {
+        use crate::upload::opt::{CloudsmithData, CloudsmithOpts};
+        use clap::Parser;
+
+        let opts_default = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+        ])
+        .unwrap();
+        assert!(!opts_default.skip_existing);
+        let data_default: CloudsmithData = opts_default.into();
+        assert!(!data_default.skip_existing.is_enabled());
+
+        let opts_skip = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+            "--skip-existing",
+        ])
+        .unwrap();
+        assert!(opts_skip.skip_existing);
+        let data_skip: CloudsmithData = opts_skip.into();
+        assert!(data_skip.skip_existing.is_enabled());
+
+        let opts_skip_alias = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+            "--skip-if-exists",
+        ])
+        .unwrap();
+        assert!(opts_skip_alias.skip_existing);
+
+        let opts_skip_short = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+            "-s",
+        ])
+        .unwrap();
+        assert!(opts_skip_short.skip_existing);
+
+        // Verify --force and --skip-existing conflict
+        let opts_conflict = CloudsmithOpts::try_parse_from([
+            "cloudsmith",
+            "--owner",
+            "test-owner",
+            "--repo",
+            "test-repo",
+            "--force",
+            "--skip-existing",
+        ]);
+        assert!(opts_conflict.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_upload_skip_existing() {
+        use crate::upload::opt::SkipExisting;
+        use axum::routing::post;
+        use std::net::SocketAddr;
+
+        let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url: url::Url = format!("http://{}:{}", addr.ip(), addr.port())
+            .parse()
+            .unwrap();
+
+        let upload_handler = {
+            let base_url = base_url.clone();
+            move |headers: axum::http::HeaderMap| {
+                let base_url = base_url.clone();
+                async move {
+                    assert!(headers.get("X-Api-Key").is_some());
+                    let upload_url = base_url.join("s3-upload").unwrap();
+                    (
+                        axum::http::StatusCode::OK,
+                        [("content-type", "application/json")],
+                        serde_json::json!({
+                            "identifier": "test-file-id",
+                            "upload_url": upload_url.to_string(),
+                            "upload_fields": {"key": "value"}
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+        };
+
+        let router = Router::new()
+            .route("/files/{owner}/{repo}/", post(upload_handler))
+            .route("/s3-upload", post(|| async { StatusCode::OK }))
+            .route(
+                "/packages/{owner}/{repo}/upload/conda/",
+                post(|| async {
+                    (
+                        StatusCode::CONFLICT,
+                        [("content-type", "application/json")],
+                        serde_json::json!({
+                            "error": "Package already exists"
+                        })
+                        .to_string(),
+                    )
+                }),
+            );
+
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let storage = AuthenticationStorage::empty();
+
+        // 1. With skip_existing = false: should fail with PackageCreationFailed 409
+        let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+            Some("test-api-key".to_string()),
+            Some(base_url.clone()),
+        )
+        .with_skip_existing(SkipExisting(false));
+
+        let result = super::upload_package_to_cloudsmith(
+            &storage,
+            &vec![test_package_path()],
+            cloudsmith_data,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err(),
+            super::cloudsmith::CloudsmithError::PackageCreationFailed { status: 409, .. }
+        ));
+
+        // 2. With skip_existing = true: should succeed (skip)
+        let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+            Some("test-api-key".to_string()),
+            Some(base_url),
+        )
+        .with_skip_existing(SkipExisting(true));
+
+        let result = super::upload_package_to_cloudsmith(
+            &storage,
+            &vec![test_package_path()],
+            cloudsmith_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_upload_skip_existing_pre_check() {
+        use crate::upload::opt::SkipExisting;
+        use axum::routing::{get, post};
+        use std::net::SocketAddr;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let upload_called = Arc::new(AtomicBool::new(false));
+        let upload_called_clone = upload_called.clone();
+
+        let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url: url::Url = format!("http://{}:{}", addr.ip(), addr.port())
+            .parse()
+            .unwrap();
+
+        let router = Router::new()
+            .route(
+                "/packages/{owner}/{repo}/",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        [("content-type", "application/json")],
+                        serde_json::json!([
+                            {
+                                "filename": "empty-0.1.0-h4616a5c_0.conda",
+                                "status": 4,
+                                "status_str": "Completed",
+                                "is_sync_completed": true
+                            }
+                        ])
+                        .to_string(),
+                    )
+                }),
+            )
+            .route(
+                "/files/{owner}/{repo}/",
+                post(move || {
+                    let upload_called = upload_called_clone.clone();
+                    async move {
+                        upload_called.store(true, Ordering::SeqCst);
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    }
+                }),
+            );
+
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let storage = AuthenticationStorage::empty();
+        let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+            Some("test-api-key".to_string()),
+            Some(base_url),
+        )
+        .with_skip_existing(SkipExisting(true));
+
+        let result = super::upload_package_to_cloudsmith(
+            &storage,
+            &vec![test_package_path()],
+            cloudsmith_data,
+        )
+        .await;
+
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert!(
+            !upload_called.load(Ordering::SeqCst),
+            "Upload slots and file upload should be skipped when package already exists in pre-check"
+        );
+    }
+
+    #[test]
+    fn test_anaconda_opts_skip_existing() {
+        use crate::upload::opt::{AnacondaData, AnacondaOpts};
+        use clap::Parser;
+
+        let opts_default =
+            AnacondaOpts::try_parse_from(["anaconda", "--owner", "test-owner"]).unwrap();
+        assert!(!opts_default.skip_existing);
+
+        let opts_skip =
+            AnacondaOpts::try_parse_from(["anaconda", "--owner", "test-owner", "--skip-existing"])
+                .unwrap();
+        assert!(opts_skip.skip_existing);
+        let data_skip: AnacondaData = opts_skip.into();
+        assert!(data_skip.skip_existing.is_enabled());
+
+        let opts_skip_alias =
+            AnacondaOpts::try_parse_from(["anaconda", "--owner", "test-owner", "--skip-if-exists"])
+                .unwrap();
+        assert!(opts_skip_alias.skip_existing);
+
+        let opts_skip_short =
+            AnacondaOpts::try_parse_from(["anaconda", "--owner", "test-owner", "-s"]).unwrap();
+        assert!(opts_skip_short.skip_existing);
+    }
+
+    #[tokio::test]
+    async fn test_anaconda_upload_skip_existing() {
+        use super::upload_package_to_anaconda;
+        use crate::upload::opt::{AnacondaData, ForceOverwrite, SkipExisting};
+        use axum::routing::{get, post};
+
+        let router = Router::new()
+            .route(
+                "/package/{owner}/{name}",
+                get(|| async { StatusCode::OK }).patch(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/release/{owner}/{name}/{version}",
+                get(|| async { StatusCode::OK }).patch(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/stage/{owner}/{name}/{version}/{subdir}/{filename}",
+                post(|| async { StatusCode::CONFLICT }),
+            );
+        let url = start_test_server(router).await;
+        let storage = AuthenticationStorage::empty();
+        let anaconda_data = AnacondaData::new(
+            "test-owner".to_string(),
+            Some(vec!["main".to_string()]),
+            Some("test-token".to_string()),
+            Some(url),
+            ForceOverwrite(false),
+        )
+        .with_skip_existing(SkipExisting(true));
+
+        let package_files = vec![test_package_path()];
+        let result = upload_package_to_anaconda(&storage, &package_files, anaconda_data).await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+    }
+
+    #[test]
+    fn test_artifactory_opts_skip_existing() {
+        use crate::upload::opt::{ArtifactoryData, ArtifactoryOpts};
+        use clap::Parser;
+
+        let opts_default = ArtifactoryOpts::try_parse_from([
+            "artifactory",
+            "--url",
+            "https://artifactory.example.com",
+            "--channel",
+            "test-channel",
+        ])
+        .unwrap();
+        assert!(!opts_default.skip_existing);
+        let data_default = ArtifactoryData::try_from(opts_default).unwrap();
+        assert!(!data_default.skip_existing.is_enabled());
+
+        let opts_skip = ArtifactoryOpts::try_parse_from([
+            "artifactory",
+            "--url",
+            "https://artifactory.example.com",
+            "--channel",
+            "test-channel",
+            "--skip-existing",
+        ])
+        .unwrap();
+        assert!(opts_skip.skip_existing);
+        let data_skip = ArtifactoryData::try_from(opts_skip).unwrap();
+        assert!(data_skip.skip_existing.is_enabled());
+
+        let opts_skip_alias = ArtifactoryOpts::try_parse_from([
+            "artifactory",
+            "--url",
+            "https://artifactory.example.com",
+            "--channel",
+            "test-channel",
+            "--skip-if-exists",
+        ])
+        .unwrap();
+        assert!(opts_skip_alias.skip_existing);
+
+        let opts_skip_short = ArtifactoryOpts::try_parse_from([
+            "artifactory",
+            "--url",
+            "https://artifactory.example.com",
+            "--channel",
+            "test-channel",
+            "-s",
+        ])
+        .unwrap();
+        assert!(opts_skip_short.skip_existing);
+
+        let opts_with_token = ArtifactoryOpts::try_parse_from([
+            "artifactory",
+            "--url",
+            "https://artifactory.example.com",
+            "--channel",
+            "test-channel",
+            "--token",
+            "secret-token",
+            "--skip-existing",
+        ])
+        .unwrap();
+        assert!(opts_with_token.skip_existing);
+        let data_with_token = ArtifactoryData::try_from(opts_with_token).unwrap();
+        assert!(data_with_token.skip_existing.is_enabled());
+    }
+
+    #[tokio::test]
+    async fn test_artifactory_upload_skip_existing_head() {
+        use crate::upload::opt::SkipExisting;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let head_called = Arc::new(AtomicBool::new(false));
+        let put_called = Arc::new(AtomicBool::new(false));
+
+        let head_called_clone = head_called.clone();
+        let put_called_clone = put_called.clone();
+
+        let handler = move |req: axum::extract::Request| {
+            let head_called = head_called_clone.clone();
+            let put_called = put_called_clone.clone();
+            async move {
+                if req.method() == axum::http::Method::HEAD {
+                    head_called.store(true, Ordering::SeqCst);
+                    StatusCode::OK
+                } else if req.method() == axum::http::Method::PUT {
+                    put_called.store(true, Ordering::SeqCst);
+                    StatusCode::OK
+                } else {
+                    StatusCode::METHOD_NOT_ALLOWED
+                }
+            }
+        };
+
+        let router = Router::new().fallback(handler);
+        let url = start_test_server(router).await;
+        let storage = AuthenticationStorage::empty();
+        let artifactory_data = ArtifactoryData::new(url, "test-channel".to_string())
+            .with_bearer_auth("test-token".to_string())
+            .with_skip_existing(SkipExisting(true));
+
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert!(
+            head_called.load(Ordering::SeqCst),
+            "HEAD request should have been sent"
+        );
+        assert!(
+            !put_called.load(Ordering::SeqCst),
+            "PUT request should not have been sent"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_artifactory_upload_conflict_skip_existing() {
+        use crate::upload::opt::SkipExisting;
+
+        let handler = move |method: axum::http::Method, _body: axum::body::Bytes| async move {
+            if method == axum::http::Method::HEAD {
+                StatusCode::NOT_FOUND
+            } else if method == axum::http::Method::PUT {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::METHOD_NOT_ALLOWED
+            }
+        };
+
+        let router = Router::new().fallback(handler);
+        let url = start_test_server(router).await;
+        let storage = AuthenticationStorage::empty();
+
+        // 1. With skip_existing = false: should fail with error mentioning --skip-existing
+        let artifactory_data = ArtifactoryData::new(url.clone(), "test-channel".to_string())
+            .with_bearer_auth("test-token".to_string())
+            .with_skip_existing(SkipExisting(false));
+
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(
+            err_msg.contains("--skip-existing"),
+            "Error should mention --skip-existing: {err_msg}"
+        );
+
+        // 2. With skip_existing = true: should succeed (skip)
+        let artifactory_data = ArtifactoryData::new(url, "test-channel".to_string())
+            .with_bearer_auth("test-token".to_string())
+            .with_skip_existing(SkipExisting(true));
+
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+    }
+
+    #[tokio::test]
+    async fn test_artifactory_upload_head_error_fallback_to_put() {
+        use crate::upload::opt::SkipExisting;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let head_called = Arc::new(AtomicBool::new(false));
+        let put_called = Arc::new(AtomicBool::new(false));
+
+        let head_called_clone = head_called.clone();
+        let put_called_clone = put_called.clone();
+
+        let handler = move |method: axum::http::Method, _body: axum::body::Bytes| {
+            let head_called = head_called_clone.clone();
+            let put_called = put_called_clone.clone();
+            async move {
+                if method == axum::http::Method::HEAD {
+                    head_called.store(true, Ordering::SeqCst);
+                    StatusCode::INTERNAL_SERVER_ERROR
+                } else if method == axum::http::Method::PUT {
+                    put_called.store(true, Ordering::SeqCst);
+                    StatusCode::OK
+                } else {
+                    StatusCode::METHOD_NOT_ALLOWED
+                }
+            }
+        };
+
+        let router = Router::new().fallback(handler);
+        let url = start_test_server(router).await;
+        let storage = AuthenticationStorage::empty();
+        let artifactory_data = ArtifactoryData::new(url, "test-channel".to_string())
+            .with_bearer_auth("test-token".to_string())
+            .with_skip_existing(SkipExisting(true));
+
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert!(
+            head_called.load(Ordering::SeqCst),
+            "HEAD request should have been sent"
+        );
+        assert!(
+            put_called.load(Ordering::SeqCst),
+            "PUT request should have been sent as fallback when HEAD fails"
+        );
     }
 }

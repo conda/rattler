@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16](https://github.com/conda/rattler/compare/path_resolver-v0.2.15...path_resolver-v0.2.16) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [0.2.15](https://github.com/conda/rattler/compare/path_resolver-v0.2.14...path_resolver-v0.2.15) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
 ## [0.2.14](https://github.com/conda/rattler/compare/path_resolver-v0.2.13...path_resolver-v0.2.14) - 2026-09-23
 
 ### Added

@@ -60,13 +60,12 @@ pub use with_source::VersionWithSource;
 /// original text must be retained for display or serialization.
 ///
 /// ```
-/// # use rattler_conda_version::Version;
-/// # use std::str::FromStr;
-/// let release = Version::from_str("1.0").unwrap();
-/// let candidate = Version::from_str("1.0rc1").unwrap();
+/// # use rattler_conda_version::{ParseStrictness, Version};
+/// let release = Version::from_str("1.0", ParseStrictness::Strict).unwrap();
+/// let candidate = Version::from_str("1.0rc1", ParseStrictness::Strict).unwrap();
 ///
 /// assert!(candidate < release);
-/// assert_eq!(release, Version::from_str("1.0.0").unwrap());
+/// assert_eq!(release, Version::from_str("1.0.0", ParseStrictness::Strict).unwrap());
 /// ```
 ///
 /// # Optional `SemVer` interoperability
@@ -288,9 +287,8 @@ impl Version {
     /// falls outside the release segments.
     ///
     /// ```
-    /// # use rattler_conda_version::Version;
-    /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.3a.4-alpha3+build").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.3a.4_alpha3+build", ParseStrictness::Strict).unwrap();
     /// let selected = version.with_segments(1..3).unwrap();
     ///
     /// assert_eq!(selected.to_string(), "3a.4+build");
@@ -432,12 +430,11 @@ impl Version {
     /// `length` release segments. The local part is preserved.
     ///
     /// ```
-    /// # use rattler_conda_version::Version;
-    /// # use std::str::FromStr;
-    /// let version = Version::from_str("1.2+build").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.2+build", ParseStrictness::Strict).unwrap();
     /// let extended = version.extend_to_length(3).unwrap().into_owned();
     ///
-    /// assert_eq!(extended, Version::from_str("1.2.0+build").unwrap());
+    /// assert_eq!(extended, Version::from_str("1.2.0+build", ParseStrictness::Strict).unwrap());
     /// ```
     pub fn extend_to_length(&self, length: usize) -> Result<Cow<'_, Version>, VersionExtendError> {
         if self.segment_count() >= length {
@@ -522,17 +519,37 @@ fn segments_starts_with<
             }
         };
         had_extra_left = false;
-        for values in left.components().zip_longest(right.components()) {
+        for (position, values) in left
+            .components()
+            .zip_longest(right.components())
+            .with_position()
+        {
             match values {
                 EitherOrBoth::Both(a, b) => {
-                    if a != b {
-                        return false;
+                    if a == b {
+                        continue;
                     }
+                    // A trailing underscore is part of the preceding identifier, so `1.0a_`
+                    // holds `a_`. Like the extra `_` of `1.0.1_` after `1.0.1`, it counts as an
+                    // extra component after the prefix's last identifier: "1.0a_" starts with
+                    // "1.0a".
+                    if let (Component::Iden(a), Component::Iden(b)) = (a, b)
+                        && a.strip_suffix('_') == Some(&**b)
+                        && position.is_last()
+                    {
+                        had_extra_left = true;
+                        break;
+                    }
+                    return false;
                 }
-                // Extra components in version segment. Only OK if this is the last
-                // prefix segment (checked on next outer iteration).
+                // Extra components in version segment. Zero components are OK (implicit zeros).
+                // E.g., "1.1c0.1" starts with "1.1c.1"
+                // Non-zero extra components are only OK if this is the last prefix segment.
                 // E.g., "1.0.1c" starts with "1.0.1"
-                EitherOrBoth::Left(_) => {
+                EitherOrBoth::Left(component) => {
+                    if component.is_zero() {
+                        continue;
+                    }
                     had_extra_left = true;
                     break;
                 }
@@ -630,16 +647,27 @@ impl Hash for Version {
             segments: I,
         ) {
             let default = Component::default();
+            // The versions `1.0` and `1` are considered equal because a version has an
+            // infinite number of default components in each segment. To get an
+            // equivalent hash we skip trailing default components and trailing
+            // default segments. Non-trailing default segments still hash a single
+            // default component so that e.g. `1.0.1` and `1.1.0` don't collide.
+            let mut pending_default_segments = 0;
             for segment in segments {
-                // The versions `1.0` and `1` are considered equal because a version has an
-                // infinite number of default components in each segment. The
-                // get an equivalent hash we skip trailing default components
-                // when computing the hash
-                segment
+                let mut components = segment
                     .components()
                     .rev()
                     .skip_while(|c| **c == default)
-                    .for_each(|c| c.hash(state));
+                    .peekable();
+                if components.peek().is_none() {
+                    pending_default_segments += 1;
+                    continue;
+                }
+                for _ in 0..pending_default_segments {
+                    default.hash(state);
+                }
+                pending_default_segments = 0;
+                components.for_each(|c| c.hash(state));
             }
         }
 
@@ -1146,7 +1174,7 @@ mod test {
     use rstest::rstest;
 
     use super::{Component, Version};
-    use crate::version::StrictVersion;
+    use crate::{ParseStrictness, version::StrictVersion};
 
     // Tests are inspired by: https://github.com/conda/conda/blob/33a142c16530fcdada6c377486f1c1a385738a96/tests/models/test_version.py
 
@@ -1211,10 +1239,7 @@ mod test {
                     assert!(
                         Some(Ordering::Less) == comparison,
                         "{} is not less than {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );
@@ -1224,10 +1249,7 @@ mod test {
                     assert!(
                         Some(Ordering::Equal) == comparison,
                         "{} is not equal to {}: {:?}",
-                        previous
-                            .as_ref()
-                            .map(ToString::to_string)
-                            .unwrap_or_default(),
+                        previous.as_ref().map_or_default(ToString::to_string),
                         version,
                         comparison
                     );
@@ -1244,9 +1266,12 @@ mod test {
             "1.0.1dev",
             "1.0.1_", // <- this
             "1.0.1a",
+            "1.0.1a_",
             "1.0.1b",
             "1.0.1c",
             "1.0.1d",
+            "1.0.1dev_",
+            "1.0.1post_",
             "1.0.1r",
             "1.0.1rc",
             "1.0.1rc1",
@@ -1270,20 +1295,53 @@ mod test {
     #[test]
     fn dev_is_only_special_for_exact_runs() {
         // Because 1.2.devdev is not considered a dev version, it must sort after 1.2dev
-        assert!(Version::from_str("1.2dev").unwrap() < Version::from_str("1.2.devdev").unwrap());
-        assert!(Version::from_str("1.2dev").unwrap() < Version::from_str("1.2devdev").unwrap());
+        assert!(
+            Version::from_str("1.2dev", ParseStrictness::Strict).unwrap()
+                < Version::from_str("1.2.devdev", ParseStrictness::Strict).unwrap()
+        );
+        assert!(
+            Version::from_str("1.2dev", ParseStrictness::Strict).unwrap()
+                < Version::from_str("1.2devdev", ParseStrictness::Strict).unwrap()
+        );
         // Same with post
-        assert!(Version::from_str("1.2postpost").unwrap() < Version::from_str("1.2post").unwrap());
+        assert!(
+            Version::from_str("1.2postpost", ParseStrictness::Strict).unwrap()
+                < Version::from_str("1.2post", ParseStrictness::Strict).unwrap()
+        );
 
         // 1.2dev is a dev version, but 1.2devdev is not.
-        assert!(Version::from_str("1.2dev").unwrap().is_dev());
-        assert!(!Version::from_str("1.2devdev").unwrap().is_dev());
-        assert!(!Version::from_str("1.2.devdev").unwrap().is_dev());
+        assert!(
+            Version::from_str("1.2dev", ParseStrictness::Strict)
+                .unwrap()
+                .is_dev()
+        );
+        assert!(
+            !Version::from_str("1.2devdev", ParseStrictness::Strict)
+                .unwrap()
+                .is_dev()
+        );
+        assert!(
+            !Version::from_str("1.2.devdev", ParseStrictness::Strict)
+                .unwrap()
+                .is_dev()
+        );
 
         // 1.2post is a post version, but 1.2postpost is not.
-        assert!(Version::from_str("1.2post").unwrap().is_post());
-        assert!(!Version::from_str("1.2postpost").unwrap().is_post());
-        assert!(!Version::from_str("1.2.postpost").unwrap().is_post());
+        assert!(
+            Version::from_str("1.2post", ParseStrictness::Strict)
+                .unwrap()
+                .is_post()
+        );
+        assert!(
+            !Version::from_str("1.2postpost", ParseStrictness::Strict)
+                .unwrap()
+                .is_post()
+        );
+        assert!(
+            !Version::from_str("1.2.postpost", ParseStrictness::Strict)
+                .unwrap()
+                .is_post()
+        );
     }
 
     #[test]
@@ -1356,7 +1414,7 @@ mod test {
 
     #[test]
     fn strict_version_accessors() {
-        let version = Version::from_str("1.0").unwrap();
+        let version = Version::from_str("1.0", ParseStrictness::Strict).unwrap();
         let mut strict = StrictVersion::from(version.clone());
 
         assert_eq!(strict.as_ref(), &version);
@@ -1443,18 +1501,18 @@ mod test {
     #[test]
     fn starts_with() {
         assert!(
-            Version::from_str("1.2.3")
+            Version::from_str("1.2.3", ParseStrictness::Strict)
                 .unwrap()
-                .starts_with(&Version::from_str("1.2").unwrap())
+                .starts_with(&Version::from_str("1.2", ParseStrictness::Strict).unwrap())
         );
     }
 
     #[test]
     fn starts_with_differing_component_sizes() {
         // segments: [2, 0, 1, [version, 2]]
-        let version = Version::from_str("2.0.1.version2").unwrap();
+        let version = Version::from_str("2.0.1.version2", ParseStrictness::Strict).unwrap();
         // segments: [2, 0, 1, version, 3]
-        let other_version = Version::from_str("2.0.1.version.3").unwrap();
+        let other_version = Version::from_str("2.0.1.version.3", ParseStrictness::Strict).unwrap();
 
         assert!(!version.starts_with(&other_version));
         assert!(!other_version.starts_with(&version));
@@ -1464,34 +1522,34 @@ mod test {
     fn starts_with_extra_components() {
         // For glob matching (e.g., "1.0.0_version*"), versions with extra
         // components should match the prefix.
-        let version = Version::from_str("1.0.0_version").unwrap();
+        let version = Version::from_str("1.0.0_version", ParseStrictness::Strict).unwrap();
         // "1.0.0_version1" starts with "1.0.0_version" (extra component "1")
         assert!(
-            Version::from_str("1.0.0_version1")
+            Version::from_str("1.0.0_version1", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
         // "1.0.0_version0" starts with "1.0.0_version" (extra component "0")
         assert!(
-            Version::from_str("1.0.0_version0")
+            Version::from_str("1.0.0_version0", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
         // "1.0.0_version0foo" starts with "1.0.0_version" (extra components "0", "foo")
         assert!(
-            Version::from_str("1.0.0_version0foo")
+            Version::from_str("1.0.0_version0foo", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
 
         // But different base components should NOT match
         assert!(
-            !Version::from_str("1.0.0_other")
+            !Version::from_str("1.0.0_other", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
         assert!(
-            !Version::from_str("1.0.0_ver")
+            !Version::from_str("1.0.0_ver", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
@@ -1500,29 +1558,30 @@ mod test {
         // "1.0.0_version1" has segment [version, 1]
         // "1.0.0_version_2" has segments [version], [2]
         // This ensures "1.0.0_version_2*" does NOT match "1.0.0_version1"
-        let version_with_extra_segment = Version::from_str("1.0.0_version_2").unwrap();
+        let version_with_extra_segment =
+            Version::from_str("1.0.0_version_2", ParseStrictness::Strict).unwrap();
         assert!(
-            !Version::from_str("1.0.0_version1")
+            !Version::from_str("1.0.0_version1", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version_with_extra_segment)
         );
 
         // Different component values should NOT match
-        let version1 = Version::from_str("1.0.0_version1").unwrap();
+        let version1 = Version::from_str("1.0.0_version1", ParseStrictness::Strict).unwrap();
         assert!(
-            !Version::from_str("1.0.0_version0")
+            !Version::from_str("1.0.0_version0", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version1)
         );
 
         // Extra components after matching prefix should match
         assert!(
-            Version::from_str("1.0.0_version1a")
+            Version::from_str("1.0.0_version1a", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version1)
         );
         assert!(
-            Version::from_str("1.0.0_version0a")
+            Version::from_str("1.0.0_version0a", ParseStrictness::Strict)
                 .unwrap()
                 .starts_with(&version)
         );
@@ -1531,22 +1590,37 @@ mod test {
         // "1.1c.1" has segment [1, c] where "1.1.1" has segment [1]
         // This is a structure mismatch, not just extra components at the end
         assert!(
-            !Version::from_str("1.1c.1")
+            !Version::from_str("1.1c.1", ParseStrictness::Strict)
                 .unwrap()
-                .starts_with(&Version::from_str("1.1.1").unwrap())
+                .starts_with(&Version::from_str("1.1.1", ParseStrictness::Strict).unwrap())
         );
         assert!(
-            !Version::from_str("1.1c1.1")
+            !Version::from_str("1.1c1.1", ParseStrictness::Strict)
                 .unwrap()
-                .starts_with(&Version::from_str("1.1c.1").unwrap())
+                .starts_with(&Version::from_str("1.1c.1", ParseStrictness::Strict).unwrap())
         );
 
-        // BUT zero components in prefix are treated as "no component" (implicit zeros)
-        // So "1.1c.1" starts with "1.1c0.1" because c0 == c (trailing zero)
+        // Zero components in prefix or version are treated as "no component" (implicit zeros)
+        // So "1.1c.1" starts with "1.1c0.1" and "1.1c0.1" starts with "1.1c.1" because c0 == c
         assert!(
-            Version::from_str("1.1c.1")
+            Version::from_str("1.1c.1", ParseStrictness::Strict)
                 .unwrap()
-                .starts_with(&Version::from_str("1.1c0.1").unwrap())
+                .starts_with(&Version::from_str("1.1c0.1", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c0.1", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&Version::from_str("1.1c.1", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c00.1", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&Version::from_str("1.1c.1", ParseStrictness::Strict).unwrap())
+        );
+        assert!(
+            Version::from_str("1.1c0.1.2", ParseStrictness::Strict)
+                .unwrap()
+                .compatible_with(&Version::from_str("1.1c.1.1", ParseStrictness::Strict).unwrap())
         );
     }
 
@@ -1556,19 +1630,47 @@ mod test {
     #[test]
     fn starts_with_letter_suffix() {
         // openssl versions like 1.0.1c, 1.0.1g, etc. should start with 1.0.1
-        let prefix = Version::from_str("1.0.1").unwrap();
-        assert!(Version::from_str("1.0.1c").unwrap().starts_with(&prefix));
-        assert!(Version::from_str("1.0.1g").unwrap().starts_with(&prefix));
-        assert!(Version::from_str("1.0.1k").unwrap().starts_with(&prefix));
+        let prefix = Version::from_str("1.0.1", ParseStrictness::Strict).unwrap();
+        assert!(
+            Version::from_str("1.0.1c", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix)
+        );
+        assert!(
+            Version::from_str("1.0.1g", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix)
+        );
+        assert!(
+            Version::from_str("1.0.1k", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix)
+        );
 
         // Also test 1.0.2 series
-        let prefix_2 = Version::from_str("1.0.2").unwrap();
-        assert!(Version::from_str("1.0.2a").unwrap().starts_with(&prefix_2));
-        assert!(Version::from_str("1.0.2l").unwrap().starts_with(&prefix_2));
+        let prefix_2 = Version::from_str("1.0.2", ParseStrictness::Strict).unwrap();
+        assert!(
+            Version::from_str("1.0.2a", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix_2)
+        );
+        assert!(
+            Version::from_str("1.0.2l", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix_2)
+        );
 
         // Negative cases - these should NOT match
-        assert!(!Version::from_str("1.0.2a").unwrap().starts_with(&prefix));
-        assert!(!Version::from_str("1.0.1c").unwrap().starts_with(&prefix_2));
+        assert!(
+            !Version::from_str("1.0.2a", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix)
+        );
+        assert!(
+            !Version::from_str("1.0.1c", ParseStrictness::Strict)
+                .unwrap()
+                .starts_with(&prefix_2)
+        );
     }
 
     fn get_hash(spec: &impl Hash) -> u64 {
@@ -1579,25 +1681,43 @@ mod test {
 
     #[test]
     fn hash() {
-        let v1 = Version::from_str("1.2.0").unwrap();
+        let v1 = Version::from_str("1.2.0", ParseStrictness::Strict).unwrap();
 
         println!("{v1:?}");
 
-        let vx2 = Version::from_str("1.2.0").unwrap();
+        let vx2 = Version::from_str("1.2.0", ParseStrictness::Strict).unwrap();
         assert_eq!(get_hash(&v1), get_hash(&vx2));
-        let vx2 = Version::from_str("1.2.0.0.0").unwrap();
+        let vx2 = Version::from_str("1.2.0.0.0", ParseStrictness::Strict).unwrap();
         assert_eq!(get_hash(&v1), get_hash(&vx2));
-        let vx2 = Version::from_str("1!1.2.0").unwrap();
+        let vx2 = Version::from_str("1!1.2.0", ParseStrictness::Strict).unwrap();
         assert_ne!(get_hash(&v1), get_hash(&vx2));
 
-        let vx2 = Version::from_str("1.2.0+post1").unwrap();
+        let vx2 = Version::from_str("1.2.0+post1", ParseStrictness::Strict).unwrap();
         assert_ne!(get_hash(&v1), get_hash(&vx2));
 
-        let vx1 = Version::from_str("1.2+post1").unwrap();
+        let vx1 = Version::from_str("1.2+post1", ParseStrictness::Strict).unwrap();
         assert_eq!(get_hash(&vx1), get_hash(&vx2));
 
-        let v2 = Version::from_str("1.2.3").unwrap();
+        let v2 = Version::from_str("1.2.3", ParseStrictness::Strict).unwrap();
         assert_ne!(get_hash(&v1), get_hash(&v2));
+
+        // https://github.com/conda/rattler/issues/2899
+        for (a, b, equal) in [
+            ("0.1", "1", false),
+            ("1.0.1", "1.1.0", false),
+            ("1.0.0", "1.0", true),
+            ("1.0.0", "1", true),
+            ("1.0a", "1.0a.0", true),
+        ] {
+            let a = Version::from_str(a, ParseStrictness::Strict).unwrap();
+            let b = Version::from_str(b, ParseStrictness::Strict).unwrap();
+            assert_eq!(a == b, equal, "{a} == {b}");
+            assert_eq!(
+                get_hash(&a) == get_hash(&b),
+                equal,
+                "hash({a}) == hash({b})"
+            );
+        }
     }
 
     #[test]
@@ -1608,97 +1728,134 @@ mod test {
     #[test]
     fn as_major_minor() {
         assert_eq!(
-            Version::from_str("1.2.3").unwrap().as_major_minor(),
+            Version::from_str("1.2.3", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
             Some((1, 2))
         );
         assert_eq!(
-            Version::from_str("5!1.2.3").unwrap().as_major_minor(),
+            Version::from_str("5!1.2.3", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
             Some((1, 2))
         );
         assert_eq!(
-            Version::from_str("1.2.3.5").unwrap().as_major_minor(),
+            Version::from_str("1.2.3.5", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
             Some((1, 2))
         );
         assert_eq!(
-            Version::from_str("1.2").unwrap().as_major_minor(),
+            Version::from_str("1.2", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
             Some((1, 2))
         );
-        assert_eq!(Version::from_str("1").unwrap().as_major_minor(), None);
-        assert_eq!(Version::from_str("1a.2").unwrap().as_major_minor(), None);
-        assert_eq!(Version::from_str("1.2a").unwrap().as_major_minor(), None);
         assert_eq!(
-            Version::from_str("1.2.3a").unwrap().as_major_minor(),
+            Version::from_str("1", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
+            None
+        );
+        assert_eq!(
+            Version::from_str("1a.2", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
+            None
+        );
+        assert_eq!(
+            Version::from_str("1.2a", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
+            None
+        );
+        assert_eq!(
+            Version::from_str("1.2.3a", ParseStrictness::Strict)
+                .unwrap()
+                .as_major_minor(),
             Some((1, 2))
         );
     }
 
     #[test]
     fn canonical() {
-        assert_eq!(Version::from_str("1.2.3").unwrap().to_string(), "1.2.3");
-        assert_eq!(Version::from_str("1!1.2.3").unwrap().to_string(), "1!1.2.3");
         assert_eq!(
-            Version::from_str("1.2.3-alpha.2").unwrap().to_string(),
-            "1.2.3-alpha.2"
-        );
-        assert_eq!(
-            Version::from_str("1!1.2.3-alpha.2+3beta5rc")
+            Version::from_str("1.2.3", ParseStrictness::Strict)
                 .unwrap()
                 .to_string(),
-            "1!1.2.3-alpha.2+3beta5rc"
+            "1.2.3"
+        );
+        assert_eq!(
+            Version::from_str("1!1.2.3", ParseStrictness::Strict)
+                .unwrap()
+                .to_string(),
+            "1!1.2.3"
+        );
+        assert_eq!(
+            Version::from_str("1.2.3_alpha.2", ParseStrictness::Strict)
+                .unwrap()
+                .to_string(),
+            "1.2.3_alpha.2"
+        );
+        assert_eq!(
+            Version::from_str("1!1.2.3_alpha.2+3beta5rc", ParseStrictness::Strict)
+                .unwrap()
+                .to_string(),
+            "1!1.2.3_alpha.2+3beta5rc"
         );
     }
 
     #[test]
     fn with_segments() {
         assert_eq!(
-            Version::from_str("3!4.5a.6b+7.8")
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict)
                 .unwrap()
                 .with_segments(1..3)
                 .unwrap(),
-            Version::from_str("3!5a.6b+7.8").unwrap()
+            Version::from_str("3!5a.6b+7.8", ParseStrictness::Strict).unwrap()
         );
         assert_eq!(
-            Version::from_str("3!4.5a.6b+7.8")
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict)
                 .unwrap()
                 .with_segments(1..)
                 .unwrap(),
-            Version::from_str("3!5a.6b+7.8").unwrap()
+            Version::from_str("3!5a.6b+7.8", ParseStrictness::Strict).unwrap()
         );
         assert_eq!(
-            Version::from_str("3!4.5a.6b+7.8")
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict)
                 .unwrap()
                 .with_segments(..)
                 .unwrap(),
-            Version::from_str("3!4.5a.6b+7.8").unwrap()
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict).unwrap()
         );
         assert_eq!(
-            Version::from_str("0.11.0.post1+g1b5f1f6")
+            Version::from_str("0.11.0.post1+g1b5f1f6", ParseStrictness::Strict)
                 .unwrap()
                 .with_segments(..3)
                 .unwrap(),
-            Version::from_str("0.11.0+g1b5f1f6").unwrap()
+            Version::from_str("0.11.0+g1b5f1f6", ParseStrictness::Strict).unwrap()
         );
     }
 
     #[test]
     fn pop_segments() {
         assert_eq!(
-            Version::from_str("3!4.5a.6b+7.8")
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict)
                 .unwrap()
                 .pop_segments(1)
                 .unwrap(),
-            Version::from_str("3!4.5a+7.8").unwrap()
+            Version::from_str("3!4.5a+7.8", ParseStrictness::Strict).unwrap()
         );
     }
 
     #[test]
     fn strip_local() {
         assert_eq!(
-            Version::from_str("3!4.5a.6b+7.8")
+            Version::from_str("3!4.5a.6b+7.8", ParseStrictness::Strict)
                 .unwrap()
                 .strip_local()
                 .into_owned(),
-            Version::from_str("3!4.5a.6b").unwrap()
+            Version::from_str("3!4.5a.6b", ParseStrictness::Strict).unwrap()
         );
     }
 
@@ -1712,7 +1869,7 @@ mod test {
     #[test]
     fn extend_to_length(#[case] version: &str, #[case] elements: usize, #[case] expected: &str) {
         assert_eq!(
-            Version::from_str(version)
+            Version::from_str(version, ParseStrictness::Strict)
                 .unwrap()
                 .extend_to_length(elements)
                 .unwrap()

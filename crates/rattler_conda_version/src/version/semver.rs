@@ -146,19 +146,15 @@ fn push_identifiers(
     identifiers: &str,
     first_separator: Option<char>,
 ) {
-    let start = segments.len();
+    // Conda versions cannot contain `-`, so `alpha-1` becomes two `.` separated
+    // segments. Empty parts like in `--` have no conda equivalent, skip those.
     let mut separator = first_separator;
-    for identifier in identifiers.split('.') {
-        // Conda splits on `-` too, so `alpha-1` becomes two segments, the same
-        // as what the parser does. Empty parts like in `--` have no conda
-        // equivalent, skip those.
-        for part in identifier.split('-').filter(|part| !part.is_empty()) {
-            push_identifier(components, segments, part, separator);
-            separator = Some('-');
-        }
-        if segments.len() > start {
-            separator = Some('.');
-        }
+    for part in identifiers
+        .split(['.', '-'])
+        .filter(|part| !part.is_empty())
+    {
+        push_identifier(components, segments, part, separator);
+        separator = Some('.');
     }
 }
 
@@ -251,9 +247,8 @@ impl TryFrom<&Version> for SemverVersion {
     /// [`VersionToSemverError`] for what gets rejected.
     ///
     /// ```
-    /// # use std::str::FromStr;
-    /// # use rattler_conda_version::Version;
-    /// let version = Version::from_str("1.2.3rc1").unwrap();
+    /// # use rattler_conda_version::{ParseStrictness, Version};
+    /// let version = Version::from_str("1.2.3rc1", ParseStrictness::Strict).unwrap();
     /// let semver = semver::Version::try_from(&version).unwrap();
     /// assert_eq!(semver.to_string(), "1.2.3-rc.1");
     /// ```
@@ -349,6 +344,10 @@ fn push_semver_identifier(
         Component::Numeral(number) => {
             write!(out, "{number}").expect("writing to a string never fails");
         }
+        // A trailing underscore is part of the preceding identifier, e.g. `rc_` in `1.2.3rc_`.
+        Component::Iden(iden) if iden.ends_with('_') => {
+            return Err(VersionToSemverError::UnderscoreNotSupported);
+        }
         Component::Iden(iden) => out.push_str(iden),
         Component::Dev => out.push_str("dev"),
         Component::Post => return Err(VersionToSemverError::PostReleaseNotSupported),
@@ -362,7 +361,7 @@ fn push_semver_identifier(
 
 #[cfg(test)]
 mod test {
-    use std::str::FromStr;
+    use crate::ParseStrictness;
 
     use assert_matches::assert_matches;
     use rstest::rstest;
@@ -380,10 +379,10 @@ mod test {
     #[case("1.2.3-x.7.z.92", "1.2.3.x.7.z.92")]
     #[case("1.2.3-RC.1", "1.2.3.rc.1")]
     #[case("1.2.3-dev.1", "1.2.3.dev.1")]
-    #[case("1.2.3-alpha-1", "1.2.3.alpha-1")]
+    #[case("1.2.3-alpha-1", "1.2.3.alpha.1")]
     #[case("1.2.3+build.5", "1.2.3+build.5")]
     #[case("1.2.3-rc.1+build.5", "1.2.3.rc.1+build.5")]
-    #[case("1.2.3+21AF26D3----117B344092BD", "1.2.3+21af26d3-117b344092bd")]
+    #[case("1.2.3+21AF26D3----117B344092BD", "1.2.3+21af26d3.117b344092bd")]
     // Numbers that do not fit in a `u64` are kept as text.
     #[case("1.2.3-99999999999999999999", "1.2.3.99999999999999999999")]
     fn test_from_semver(#[case] input: &str, #[case] expected: &str) {
@@ -393,7 +392,7 @@ mod test {
 
         // Building the version directly should give the same result as parsing
         // the semver string, at least when that string is a valid conda version.
-        if let Ok(parsed) = Version::from_str(input) {
+        if let Ok(parsed) = Version::from_str(input, ParseStrictness::Strict) {
             assert_eq!(version, parsed);
         }
     }
@@ -412,9 +411,8 @@ mod test {
     #[case("1.2.3.dev1", "1.2.3-dev.1")]
     #[case("1.2.3+build.5", "1.2.3+build.5")]
     #[case("1.2.3.rc1+build.5", "1.2.3-rc.1+build.5")]
-    #[case("1.0.1-", "1.0.1--")]
     fn test_to_semver(#[case] input: &str, #[case] expected: &str) {
-        let version = Version::from_str(input).unwrap();
+        let version = Version::from_str(input, ParseStrictness::Strict).unwrap();
         let semver = SemverVersion::try_from(&version).unwrap();
         assert_eq!(semver.to_string(), expected);
     }
@@ -425,8 +423,9 @@ mod test {
     #[case("1.2.3.4rc1", VersionToSemverError::TooManyReleaseSegments)]
     #[case("1.2.3.post1", VersionToSemverError::PostReleaseNotSupported)]
     #[case("1.2.3_", VersionToSemverError::UnderscoreNotSupported)]
+    #[case("1.2.3rc_", VersionToSemverError::UnderscoreNotSupported)]
     fn test_to_semver_error(#[case] input: &str, #[case] expected: VersionToSemverError) {
-        let version = Version::from_str(input).unwrap();
+        let version = Version::from_str(input, ParseStrictness::Strict).unwrap();
         let error = SemverVersion::try_from(&version).unwrap_err();
         assert_eq!(
             std::mem::discriminant(&error),
@@ -506,7 +505,7 @@ mod test {
         let semver = SemverVersion::parse("1.2.3-rc.1").unwrap();
         assert_eq!(Version::from(semver.clone()), Version::from(&semver));
 
-        let version = Version::from_str("1.2.3.rc1").unwrap();
+        let version = Version::from_str("1.2.3.rc1", ParseStrictness::Strict).unwrap();
         assert_matches!(SemverVersion::try_from(version), Ok(_));
     }
 }

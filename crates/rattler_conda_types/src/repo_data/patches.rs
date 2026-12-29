@@ -1,14 +1,21 @@
 #![allow(clippy::option_option)]
 
-use std::{collections::BTreeSet, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::Path,
+};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_with::{serde_as, skip_serializing_none};
 
 use crate::{
-    PackageRecord, PackageUrl, RepoData, Shard, V3Extensions,
-    package::{ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType},
+    Flag, PackageRecord, PackageUrl, RepoData, Shard, V3Extensions,
+    package::{
+        ArchiveIdentifier, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
+        WheelArchiveType,
+    },
 };
 
 /// Represents a Conda repodata patch.
@@ -68,6 +75,12 @@ pub struct PackageRecordPatch {
     /// not required to be installed, but if they are installed they must follow
     /// these constraints.
     pub constrains: Option<Vec<String>>,
+
+    /// Optional dependency groups keyed by extra name.
+    pub extra_depends: Option<BTreeMap<String, Vec<String>>>,
+
+    /// Package variant flags.
+    pub flags: Option<Vec<Flag>>,
 
     /// Track features are nowadays only used to downweight packages (ie. give
     /// them less priority). To that effect, the number of track features is
@@ -224,6 +237,12 @@ impl PackageRecord {
         if let Some(constrains) = &patch.constrains {
             self.constrains = constrains.clone();
         }
+        if let Some(extra_depends) = &patch.extra_depends {
+            self.extra_depends = extra_depends.clone();
+        }
+        if let Some(flags) = &patch.flags {
+            self.flags = flags.clone();
+        }
         if let Some(track_features) = &patch.track_features {
             self.track_features = track_features.clone().unwrap_or_default();
         }
@@ -300,27 +319,36 @@ pub fn apply_patches_impl(
         }
     }
 
-    // Mark packages as removed. Note: we only add them to the `removed` set
-    // and do NOT remove them from the package maps. The `removed` key signals
-    // that a package has been yanked, but its metadata should remain available.
-    for identifier in instructions.remove.iter() {
-        match identifier.archive_type {
+    // Remove packages from the package maps and list them under `removed`.
+    // CEP 36 defines `removed` as filenames that are no longer in `packages`
+    // or `packages.conda`; clients such as conda and mamba ignore `removed`
+    // and would still install any entry left in the package maps. A file can
+    // be listed both in a legacy map and in its `v3` bucket, so it is removed
+    // from both.
+    let mut remove_file = |identifier: DistArchiveIdentifier| {
+        let was_listed = match identifier.archive_type {
             DistArchiveType::Conda(CondaArchiveType::TarBz2) => {
-                removed.insert(identifier.clone());
-
-                // also mark equivalent .conda package as removed if it exists
-                let conda_identifier = identifier.with_archive_type(CondaArchiveType::Conda.into());
-                if conda_packages.contains_key(&conda_identifier) {
-                    removed.insert(conda_identifier);
-                }
+                packages.shift_remove(&identifier).is_some()
+                    | v3.tar_bz2.remove(&identifier.identifier).is_some()
             }
             DistArchiveType::Conda(CondaArchiveType::Conda) => {
-                removed.insert(identifier.clone());
+                conda_packages.shift_remove(&identifier).is_some()
+                    | v3.conda.remove(&identifier.identifier).is_some()
             }
-            DistArchiveType::Wheel(_) => {
-                // Wheel packages are stored in v3.whl; removal by
-                // DistArchiveIdentifier is not currently supported for v3.
+            DistArchiveType::Wheel(WheelArchiveType::Whl) => {
+                v3.whl.remove(&identifier.identifier).is_some()
             }
+        };
+        if was_listed {
+            removed.insert(identifier);
+        }
+    };
+    for identifier in instructions.remove.iter() {
+        remove_file(identifier.clone());
+
+        // also remove equivalent .conda package if it exists
+        if identifier.archive_type == DistArchiveType::Conda(CondaArchiveType::TarBz2) {
+            remove_file(identifier.with_archive_type(CondaArchiveType::Conda.into()));
         }
     }
 }
@@ -604,6 +632,48 @@ mod test {
         repodata.apply_patches(&patch_instructions);
 
         // check result
+        insta::assert_yaml_snapshot!(repodata);
+    }
+
+    #[test]
+    fn test_removing_v3() {
+        let record = |name: &str| {
+            serde_json::json!({
+                "build": "0",
+                "build_number": 0,
+                "name": name,
+                "subdir": "noarch",
+                "version": "1.0"
+            })
+        };
+        let mut wheel = record("wheel");
+        wheel["url"] = serde_json::json!("wheel-1.0-0.whl");
+        let mut repodata: RepoData = serde_json::from_value(serde_json::json!({
+            "packages.conda": { "both-1.0-0.conda": record("both") },
+            "v3": {
+                "conda": {
+                    "both-1.0-0": record("both"),
+                    "v3only-1.0-0": record("v3only"),
+                    "kept-1.0-0": record("kept")
+                },
+                "tar.bz2": { "v3only-1.0-0": record("v3only") },
+                "whl": { "wheel-1.0-0": wheel }
+            },
+            "repodata_version": 1
+        }))
+        .unwrap();
+        let instructions: PatchInstructions = serde_json::from_value(serde_json::json!({
+            "remove": [
+                "both-1.0-0.conda",
+                "v3only-1.0-0.tar.bz2",
+                "wheel-1.0-0.whl",
+                "absent-1.0-0.conda"
+            ]
+        }))
+        .unwrap();
+
+        repodata.apply_patches(&instructions);
+
         insta::assert_yaml_snapshot!(repodata);
     }
 

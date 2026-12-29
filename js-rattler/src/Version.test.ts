@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { Version } from "./Version";
+import { Version, VersionWithSource } from "./Version";
 
 describe("Version", () => {
     describe("constructor", () => {
@@ -8,6 +8,18 @@ describe("Version", () => {
             expect(new Version("2!2024.1alpha3+4.5.6").toString()).toBe(
                 "2!2024.1alpha3+4.5.6",
             );
+        });
+        it("should read dashes as underscores unless strict", () => {
+            expect(new Version("1.0-rc1").toString()).toBe("1.0_rc1");
+            expect(new Version("1.0-rc1", "lenient").toString()).toBe(
+                "1.0_rc1",
+            );
+            expect(() => new Version("1.0-rc1", "strict")).toThrow();
+            expect(() => new Version("1-2_3")).toThrow();
+        });
+        it("should store the normalized source when lenient", () => {
+            expect(new VersionWithSource("1.00-rc1").source).toBe("1.00_rc1");
+            expect(() => new VersionWithSource("1.00-rc1", "strict")).toThrow();
         });
     });
     describe("toString", () => {
@@ -19,7 +31,6 @@ describe("Version", () => {
         });
         it("should retain separators", () => {
             expect(new Version("1.2.3").toString()).toBe("1.2.3");
-            expect(new Version("1-2-3").toString()).toBe("1-2-3");
             expect(new Version("1_2_3").toString()).toBe("1_2_3");
         });
     });
@@ -122,7 +133,7 @@ describe("Version", () => {
                 new Version("1.2.3").equals(new Version("1.2.3")),
             ).toBeTruthy();
             expect(new Version("1").equals(new Version("1.0"))).toBeTruthy();
-            expect(new Version("1").equals(new Version("1-0"))).toBeTruthy();
+            expect(new Version("1").equals(new Version("1_0"))).toBeTruthy();
         });
         it("should return false if the versions are not equal", () => {
             expect(
@@ -149,8 +160,8 @@ describe("Version", () => {
                 "1.2.0.0.0",
             );
             expect(new Version("1").extendToLength(3).toString()).toBe("1.0.0");
-            expect(new Version("1-beta").extendToLength(3).toString()).toBe(
-                "1-beta.0",
+            expect(new Version("1_beta").extendToLength(3).toString()).toBe(
+                "1_beta.0",
             );
         });
         it("should return the original version if the version is already at the specified length", () => {

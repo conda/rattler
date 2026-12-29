@@ -13,6 +13,7 @@ expression: "(unused, normalized(config))"
                     ),
                 ],
             ),
+            exclude_newer: None,
             authentication_override_file: None,
             tls_no_verify: Some(
                 true,
@@ -51,25 +52,28 @@ expression: "(unused, normalized(config))"
                     },
                 ],
             },
+            multichannels: {},
             build: BuildConfig {
                 package_format: None,
             },
             channel_config: ChannelConfig {
-                channel_alias: Url {
-                    scheme: "https",
-                    cannot_be_a_base: false,
-                    username: "",
-                    password: None,
-                    host: Some(
-                        Domain(
-                            "conda.anaconda.org",
+                channel_alias: UrlWithTrailingSlash(
+                    Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "conda.anaconda.org",
+                            ),
                         ),
-                    ),
-                    port: None,
-                    path: "/",
-                    query: None,
-                    fragment: None,
-                },
+                        port: None,
+                        path: "/",
+                        query: None,
+                        fragment: None,
+                    },
+                ),
                 root_dir: "<normalized>",
             },
             repodata_config: RepodataConfig {
@@ -132,7 +136,7 @@ expression: "(unused, normalized(config))"
                             fragment: None,
                         },
                         region: "auto",
-                        force_path_style: false,
+                        addressing_style: VirtualHost,
                     },
                 },
             ),
@@ -145,6 +149,7 @@ expression: "(unused, normalized(config))"
                     base_url: None,
                     notices: None,
                     channel_relations: None,
+                    virtual_package_detectors: None,
                 },
                 per_channel: {},
             },
@@ -152,6 +157,14 @@ expression: "(unused, normalized(config))"
             allow_symbolic_links: None,
             allow_hard_links: None,
             allow_ref_links: None,
+            virtual_package_detectors: VirtualPackageDetectorsConfig {
+                timeout_seconds: None,
+                consent: {},
+            },
+            package_cache: PackageCacheConfig {
+                validation: None,
+                layers: None,
+            },
         },
         extensions: NoExtension,
         loaded_from: [],

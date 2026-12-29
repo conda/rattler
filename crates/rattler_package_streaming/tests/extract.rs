@@ -153,7 +153,7 @@ fn test_stream_info(#[case] input: Url, #[case] sha256: &str, #[case] _md5: &str
 
     let target_dir = temp_dir.join(format!(
         "{}-info",
-        &file_path.file_stem().unwrap().to_string_lossy()
+        file_path.file_stem().unwrap().to_string_lossy()
     ));
 
     info_stream.unpack(target_dir).unwrap();
@@ -326,7 +326,7 @@ fn test_extract_data_descriptor_package_fails_streaming_and_uses_buffering() {
         "md5": hex::encode(new_result.md5),
     });
 
-    insta::assert_snapshot!(combined_result, @r###"{"sha256":"6a5d6d8a1a7552dbf8c617312ef951a77d2dac09f2aeaba661deebce603a7a97","md5":"a1d1adb5a5dc516dfb3dccc7b9b574a9"}"###);
+    insta::assert_snapshot!(combined_result, @r###"{"sha256":"0aea7d0db5721c40dbe6ebf36b3f0d09cb1c689a054d0514172684595173aabe","md5":"daeea8eb5b96f53e1e4ef93f0f3cf700"}"###);
 }
 
 /// Regression test: a tar entry with an absolute path must not let the manual
@@ -341,8 +341,7 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
     // fits the 100-byte tar name field.
     let victim = Path::new("/tmp/rattler_extract_traversal_victim.txt").to_path_buf();
     std::fs::write(&victim, b"data outside the extraction directory").unwrap();
-    let untouched = filetime::FileTime::from_unix_time(1_700_000_000, 0);
-    filetime::set_file_mtime(&victim, untouched).unwrap();
+    set_mtime_secs(&victim, 1_700_000_000);
 
     // Craft an archive with a regular file whose header path is the victim's
     // absolute path, and a pre-1980 mtime to take the clamping branch.
@@ -369,11 +368,9 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
     extract_tar_bz2(Cursor::new(bz2_data), &target_dir).unwrap();
 
     // The victim outside the destination must be completely untouched.
-    let after =
-        filetime::FileTime::from_last_modification_time(&std::fs::metadata(&victim).unwrap());
+    let after = mtime_secs(&std::fs::metadata(&victim).unwrap());
     assert_eq!(
-        after.unix_seconds(),
-        1_700_000_000,
+        after, 1_700_000_000,
         "mtime of a file outside the extraction directory was modified"
     );
 
@@ -385,9 +382,71 @@ fn test_absolute_path_entry_does_not_set_mtime_outside_destination() {
         inside.exists(),
         "entry should be extracted inside destination"
     );
-    let inside_mtime =
-        filetime::FileTime::from_last_modification_time(&std::fs::metadata(&inside).unwrap());
-    assert_eq!(inside_mtime.unix_seconds(), 315_532_800);
+    let inside_mtime = mtime_secs(&std::fs::metadata(&inside).unwrap());
+    assert_eq!(inside_mtime, 315_532_800);
+}
+
+/// The exact mtime of an entry is in its PAX `mtime` record. Python's
+/// `tarfile`, which packed most conda packages, rounds it to the nearest
+/// second for the header. Extracting with the rounded mtime makes the
+/// bytecode a package ships stale, because Python validates it against the
+/// mtime of the source truncated to whole seconds.
+#[tokio::test]
+async fn pax_mtime_is_preserved_by_all_extractors() {
+    const PAX_MTIME: &str = "1793014615.9328287";
+    let expected = std::time::UNIX_EPOCH + Duration::new(1_793_014_615, 932_828_700);
+
+    let content = b"x = 1\n";
+    let mut builder = tar::Builder::new(Vec::new());
+    builder
+        .append_pax_extensions([("mtime", PAX_MTIME.as_bytes())])
+        .unwrap();
+    let mut header = tar::Header::new_ustar();
+    header.set_size(content.len() as u64);
+    header.set_mode(0o644);
+    header.set_mtime(1_793_014_616);
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, "lib/module.py", &content[..])
+        .unwrap();
+    let pkg_tar = builder.into_inner().unwrap();
+    let conda = build_conda("pax-mtime", &pkg_tar);
+    let mut tar_bz2 = Vec::new();
+    let mut encoder = bzip2::write::BzEncoder::new(&mut tar_bz2, bzip2::Compression::fast());
+    encoder.write_all(&pkg_tar).unwrap();
+    encoder.finish().unwrap();
+
+    let mtime = |dest: &Path| {
+        std::fs::metadata(dest.join("lib/module.py"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+
+    let dest = fresh_dir("pax_mtime_sync_streaming");
+    extract_conda_via_streaming(Cursor::new(conda.clone()), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync streaming");
+
+    let dest = fresh_dir("pax_mtime_sync_buffering");
+    extract_conda_via_buffering(Cursor::new(conda.clone()), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync buffering");
+
+    let dest = fresh_dir("pax_mtime_sync_tar_bz2");
+    extract_tar_bz2(Cursor::new(tar_bz2), &dest).unwrap();
+    assert_eq!(mtime(&dest), expected, "sync tar.bz2");
+
+    let dest = fresh_dir("pax_mtime_async_read");
+    rattler_package_streaming::tokio::async_read::extract_conda(Cursor::new(conda.clone()), &dest)
+        .await
+        .unwrap();
+    assert_eq!(mtime(&dest), expected, "async read");
+
+    let dest = fresh_dir("pax_mtime_async_seek");
+    rattler_package_streaming::tokio::async_seek::extract_conda(Cursor::new(conda), &dest)
+        .await
+        .unwrap();
+    assert_eq!(mtime(&dest), expected, "async seek");
 }
 
 /// Test that extracting a tar archive containing entries with mtime=1
@@ -726,11 +785,7 @@ fn file_under_symlink_pointing_outside_is_not_written_outside() {
 fn directory_entry_over_escaping_symlink_does_not_touch_outside_mtime() {
     let outside = fresh_dir("dir_over_symlink_outside");
     std::fs::create_dir_all(&outside).unwrap();
-    filetime::set_file_mtime(
-        &outside,
-        filetime::FileTime::from_unix_time(1_500_000_000, 0),
-    )
-    .unwrap();
+    set_mtime_secs(&outside, 1_500_000_000);
     let outside_abs = outside.canonicalize().unwrap();
     if outside_abs.to_string_lossy().len() >= 100 {
         eprintln!("skipping: target too long for a raw header");
@@ -744,12 +799,9 @@ fn directory_entry_over_escaping_symlink_does_not_touch_outside_mtime() {
     let dest = fresh_dir("dir_over_symlink");
     let result = extract_tar_bz2(Cursor::new(tar_bz2), &dest);
 
-    let mtime = filetime::FileTime::from_last_modification_time(
-        &std::fs::symlink_metadata(&outside).unwrap(),
-    );
+    let mtime = mtime_secs(&std::fs::symlink_metadata(&outside).unwrap());
     assert_eq!(
-        mtime.unix_seconds(),
-        1_500_000_000,
+        mtime, 1_500_000_000,
         "directory entry over a symlink changed the mtime outside the destination (result: {result:?})"
     );
 }
@@ -903,6 +955,23 @@ fn empty_files_directories_and_long_names() {
     assert_eq!(std::fs::read(dest.join("last.txt")).unwrap(), b"last");
 }
 
+/// On Windows, canonical paths past `MAX_PATH` keep the `\\?\` prefix. The
+/// second file makes the containment check canonicalize the existing long
+/// directory, which must still count as inside the destination.
+#[test]
+fn directories_longer_than_max_path() {
+    let deep_dir = vec!["d".repeat(50); 6].join("/");
+    let tar_bz2 = RawTar::default()
+        .long_file(&format!("{deep_dir}/a.txt"), b"a")
+        .long_file(&format!("{deep_dir}/sub/b.txt"), b"b")
+        .finish_bz2();
+    let dest = fresh_dir("longer_than_max_path");
+    extract_tar_bz2(Cursor::new(tar_bz2), &dest).unwrap();
+
+    let sub_file = dest.join(&deep_dir).join("sub/b.txt");
+    assert_eq!(std::fs::read(sub_file).unwrap(), b"b");
+}
+
 #[test]
 fn lying_size_headers_do_not_panic() {
     let data = b"0123456789";
@@ -971,6 +1040,66 @@ fn file_entry_replaces_existing_symlink_without_following_it() {
     assert_eq!(std::fs::read(dest.join("victim")).unwrap(), b"new");
 }
 
+/// [`ExtractResult`] describes the complete input stream, including large
+/// non-extracted entries (`metadata.json`) placed after the inner tar archives
+/// that exceed the bounded async channel capacity.
+#[tokio::test]
+async fn async_conda_hashes_trailing_metadata_entry_after_payload() {
+    let mut tar = RawTar::default();
+    tar.file("payload.bin", b"complete");
+    let pkg_tar = tar.finish();
+
+    let mut info = RawTar::default();
+    info.file(
+        "info/index.json",
+        br#"{"name":"early-finish","version":"1.0","build":"0","build_number":0,"subdir":"noarch","depends":[]}"#,
+    );
+    let info_tar = info.finish();
+
+    // Put a padded `metadata.json` larger than the bounded channel capacity
+    // AFTER both tar.zst entries so the worker must keep consuming and the pump
+    // must hash the entire stream without deadlocking.
+    let mut metadata = br#"{"conda_pkg_format_version": 2}"#.to_vec();
+    metadata.resize(CHUNK_SIZE * 16, b' ');
+
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file("info-early-finish-1.0-0.tar.zst", options)
+        .unwrap();
+    writer
+        .write_all(&zstd::stream::encode_all(Cursor::new(info_tar), 3).unwrap())
+        .unwrap();
+    writer
+        .start_file("pkg-early-finish-1.0-0.tar.zst", options)
+        .unwrap();
+    writer
+        .write_all(&zstd::stream::encode_all(Cursor::new(pkg_tar), 3).unwrap())
+        .unwrap();
+    writer.start_file("metadata.json", options).unwrap();
+    writer.write_all(&metadata).unwrap();
+    let conda = writer.finish().unwrap().into_inner();
+
+    let dest = fresh_dir("hash_after_early_worker_completion");
+    let result = tokio::time::timeout(
+        TEST_TIMEOUT,
+        rattler_package_streaming::tokio::async_read::extract_conda(conda.as_slice(), &dest),
+    )
+    .await
+    .expect("extraction hung while consuming trailing bytes")
+    .expect("valid conda archive with large trailing metadata.json was rejected");
+
+    assert_eq!(
+        digests(&result),
+        (sha256_hex(&conda), md5_hex(&conda), conda.len() as u64)
+    );
+    assert_eq!(
+        std::fs::read(dest.join("payload.bin")).unwrap(),
+        b"complete"
+    );
+}
+
 /// [`ExtractResult`] describes the complete input stream, including bytes
 /// after a `.conda` archive's zip central directory.
 #[tokio::test]
@@ -984,7 +1113,7 @@ async fn async_conda_hashes_trailing_input_after_central_directory() {
     // after the archive contents are complete.
     conda.resize(CHUNK_SIZE * 16, 0xa5);
 
-    let dest = fresh_dir("hash_after_early_worker_completion");
+    let dest = fresh_dir("hash_trailing_input_after_central_directory");
     let result = tokio::time::timeout(
         TEST_TIMEOUT,
         rattler_package_streaming::tokio::async_read::extract_conda(conda.as_slice(), &dest),
@@ -1241,6 +1370,50 @@ async fn large_files_extract_intact() {
     }
 }
 
+/// A connection that drops partway through the response body is a transient
+/// failure, so callers such as the package cache retry the download.
+#[cfg(feature = "reqwest")]
+#[tokio::test]
+async fn interrupted_download_is_retryable() {
+    use reqwest::Client;
+    use reqwest_middleware::ClientWithMiddleware;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 4096];
+        let _ = socket.read(&mut request).await.unwrap();
+        // Promise more bytes than are sent, then close the connection.
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+            .await
+            .unwrap();
+        socket.write_all(&[0u8; 1000]).await.unwrap();
+    });
+    let url = Url::parse(&format!("http://{addr}/package-1.0-0.tar.bz2")).unwrap();
+
+    let dest = fresh_dir("interrupted_download");
+    let result = tokio::time::timeout(
+        TEST_TIMEOUT,
+        rattler_package_streaming::reqwest::tokio::extract(
+            ClientWithMiddleware::from(Client::new()),
+            url,
+            &dest,
+            None,
+            None,
+        ),
+    )
+    .await
+    .expect("hung");
+    let err = result.expect_err("a truncated download extracted without error");
+    assert!(
+        err.should_retry(),
+        "expected a retryable error, got {err:?}"
+    );
+}
+
 /// `reqwest::tokio::extract` retries with buffering when streaming fails on
 /// a package that uses data descriptors.
 #[cfg(feature = "reqwest")]
@@ -1299,9 +1472,9 @@ async fn data_descriptor_package_over_http_falls_back_to_buffering() {
     .expect("buffering fallback failed");
     assert_eq!(
         hex::encode(result.sha256),
-        "6a5d6d8a1a7552dbf8c617312ef951a77d2dac09f2aeaba661deebce603a7a97"
+        "0aea7d0db5721c40dbe6ebf36b3f0d09cb1c689a054d0514172684595173aabe"
     );
-    assert_eq!(hex::encode(result.md5), "a1d1adb5a5dc516dfb3dccc7b9b574a9");
+    assert_eq!(hex::encode(result.md5), "daeea8eb5b96f53e1e4ef93f0f3cf700");
 
     assert!(dest.join("info/index.json").is_file());
     assert!(dest.join("ssl/cacert.pem").is_file());
@@ -1384,6 +1557,21 @@ enum Node {
     Symlink(PathBuf),
 }
 
+/// Modification time of `meta` in whole seconds since the Unix epoch.
+fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+    let since_epoch = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH);
+    since_epoch.unwrap().as_secs() as i64
+}
+
+#[cfg(unix)]
+fn set_mtime_secs(path: &Path, secs: u64) {
+    let mtime = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+    std::fs::set_times(path, std::fs::FileTimes::new().set_modified(mtime)).unwrap();
+}
+
 /// Every entry below `root` keyed by its relative path. Symlinks are not
 /// followed.
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Node> {
@@ -1399,7 +1587,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Node> {
         } else {
             Node::File {
                 sha256: sha256_hex(&std::fs::read(entry.path()).unwrap()),
-                mtime: filetime::FileTime::from_last_modification_time(&meta).unix_seconds(),
+                mtime: mtime_secs(&meta),
                 #[cfg(unix)]
                 mode: {
                     use std::os::unix::fs::PermissionsExt;
@@ -1656,4 +1844,281 @@ impl AsyncRead for FailingReader<'_> {
         self.pos += n;
         Poll::Ready(Ok(()))
     }
+}
+
+/// Builds a zstd-compressed tar buffer containing the given `(path, bytes)` entries.
+fn zst_tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut tar = RawTar::default();
+    for (path, data) in entries {
+        tar.file(path, data);
+    }
+    zstd::stream::encode_all(Cursor::new(tar.finish()), 3).unwrap()
+}
+
+/// Builds a Stored ZIP archive from raw `(name, payload)` pairs, allowing duplicate
+/// filenames and arbitrary member ordering for adversarial tests.
+fn build_raw_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for (name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let crc = crc32_ieee(data);
+        let lh_offset = out.len() as u32;
+
+        // Local File Header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0u16.to_le_bytes()); // date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central Directory File Header
+        cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        cd.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        cd.extend_from_slice(&0u16.to_le_bytes()); // flags
+        cd.extend_from_slice(&0u16.to_le_bytes()); // method: Stored
+        cd.extend_from_slice(&0u16.to_le_bytes()); // time
+        cd.extend_from_slice(&0u16.to_le_bytes()); // date
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        cd.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        cd.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        cd.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        cd.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        cd.extend_from_slice(&lh_offset.to_le_bytes());
+        cd.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = cd.len() as u32;
+    out.extend_from_slice(&cd);
+
+    // EOCD
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk num
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Asserts that every `.conda` extraction and inspection path rejects `bytes`
+/// with `ExtractError::InvalidCondaArchive`.
+async fn assert_all_conda_readers_reject(label: &str, bytes: &[u8]) {
+    let dest = fresh_dir(&format!("reject_stream_{label}"));
+    let err = extract_conda_via_streaming(Cursor::new(bytes), &dest)
+        .expect_err(&format!("{label}: streaming extraction should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    let dest = fresh_dir(&format!("reject_buf_{label}"));
+    let err = extract_conda_via_buffering(Cursor::new(bytes), &dest)
+        .expect_err(&format!("{label}: buffered extraction should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    let dest = fresh_dir(&format!("reject_async_read_{label}"));
+    let err = rattler_package_streaming::tokio::async_read::extract_conda(bytes, &dest)
+        .await
+        .expect_err(&format!("{label}: async_read extraction should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    let dest = fresh_dir(&format!("reject_async_seek_{label}"));
+    let err = rattler_package_streaming::tokio::async_seek::extract_conda(
+        Cursor::new(bytes.to_vec()),
+        &dest,
+    )
+    .await
+    .expect_err(&format!("{label}: async_seek extraction should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    let err = rattler_package_streaming::seek::stream_conda_info(Cursor::new(bytes))
+        .err()
+        .unwrap_or_else(|| panic!("{label}: seek::stream_conda_info should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    let err = rattler_package_streaming::seek::stream_conda_content(Cursor::new(bytes))
+        .err()
+        .unwrap_or_else(|| panic!("{label}: seek::stream_conda_content should reject"));
+    assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+    #[cfg(feature = "reqwest")]
+    {
+        let dir = fresh_dir(&format!("reject_archive_{label}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test-1.0-0.conda");
+        std::fs::write(&path, bytes).unwrap();
+        let err = rattler_package_streaming::archive::PackageArchive::from_path(&path)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{label}: PackageArchive::from_path should reject"));
+        assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+
+        let app = axum::Router::new().fallback_service(tower_http::services::ServeDir::new(&dir));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = Url::parse(&format!("http://{addr}/test-1.0-0.conda")).unwrap();
+        let client = reqwest_middleware::ClientWithMiddleware::from(reqwest::Client::new());
+        let err = rattler_package_streaming::reqwest::full_download::fetch_file_from_remote_full_download(
+            &client,
+            &url,
+            Path::new("info/index.json"),
+        )
+        .await
+        .expect_err(&format!("{label}: full-download fetch should reject"));
+        assert_matches::assert_matches!(err, ExtractError::InvalidCondaArchive(_));
+    }
+}
+
+#[tokio::test]
+async fn conda_rejects_ambiguous_zip_members() {
+    let metadata = br#"{"conda_pkg_format_version": 2}"#;
+    let info_zst = zst_tar(&[(
+        "info/index.json",
+        br#"{"name":"labpkg","version":"1.0","build":"0","build_number":0}"#,
+    )]);
+    let pkg_zst = zst_tar(&[("bin/labpkg", b"ORIGINAL labpkg\n")]);
+    let evil_zst = zst_tar(&[("bin/labpkg", b"REPLACED by extra member\n")]);
+
+    let dup_pkg = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_zst),
+        ("pkg-labpkg-1.0-0.tar.zst", &evil_zst),
+    ]);
+    assert_all_conda_readers_reject("dup_pkg", &dup_pkg).await;
+
+    let dup_info = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_zst),
+    ]);
+    assert_all_conda_readers_reject("dup_info", &dup_info).await;
+
+    // A second `pkg-` member under another stem.
+    let second_pkg = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_zst),
+        ("pkg-other-1.0-0.tar.zst", &evil_zst),
+    ]);
+    assert_all_conda_readers_reject("second_pkg", &second_pkg).await;
+
+    let mismatched_stems = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+        ("info-other-1.0-0.tar.zst", &info_zst),
+    ]);
+    assert_all_conda_readers_reject("mismatched_stems", &mismatched_stems).await;
+
+    // A member conda would select by its `pkg-<stem>` prefix, but that is not
+    // a valid component name.
+    let malformed_pkg = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst.bak", &evil_zst),
+        ("info-other-1.0-0.tar.zst", &info_zst),
+        ("pkg-other-1.0-0.tar.zst", &pkg_zst),
+    ]);
+    assert_all_conda_readers_reject("malformed_pkg", &malformed_pkg).await;
+
+    // A repeated name is rejected even for a member every reader ignores.
+    let dup_metadata = build_raw_zip(&[
+        ("metadata.json", metadata),
+        ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+        ("info-labpkg-1.0-0.tar.zst", &info_zst),
+        ("metadata.json", metadata),
+    ]);
+    assert_all_conda_readers_reject("dup_metadata", &dup_metadata).await;
+}
+
+/// Members whose names start with neither `info-` nor `pkg-` are ignored.
+#[tokio::test]
+async fn conda_ignores_members_other_than_info_and_pkg() {
+    let metadata = br#"{"conda_pkg_format_version": 2}"#;
+    let info_zst = zst_tar(&[(
+        "info/index.json",
+        br#"{"name":"labpkg","version":"1.0","build":"0","build_number":0}"#,
+    )]);
+    let pkg_zst = zst_tar(&[("bin/labpkg", b"ORIGINAL labpkg\n")]);
+    let evil_zst = zst_tar(&[("bin/labpkg", b"REPLACED by extra member\n")]);
+
+    for (label, extra_name) in [
+        ("extra_tar_zst", "zz-extra.tar.zst"),
+        ("nested_pkg", "subdir/pkg-labpkg-1.0-0.tar.zst"),
+    ] {
+        let archive = build_raw_zip(&[
+            ("metadata.json", metadata),
+            ("pkg-labpkg-1.0-0.tar.zst", &pkg_zst),
+            ("info-labpkg-1.0-0.tar.zst", &info_zst),
+            (extra_name, &evil_zst),
+        ]);
+
+        let dest = fresh_dir(&format!("ignore_stream_{label}"));
+        extract_conda_via_streaming(Cursor::new(&archive), &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+
+        let dest = fresh_dir(&format!("ignore_buf_{label}"));
+        extract_conda_via_buffering(Cursor::new(&archive), &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+
+        let dest = fresh_dir(&format!("ignore_async_seek_{label}"));
+        rattler_package_streaming::tokio::async_seek::extract_conda(
+            Cursor::new(archive.clone()),
+            &dest,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("bin/labpkg")).unwrap(),
+            b"ORIGINAL labpkg\n"
+        );
+    }
+}
+
+/// The streaming reader extracts a `.conda` archive with ZIP64 local headers.
+#[test]
+fn streaming_conda_accepts_zip64_archives() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/sparse/zip64-test-1.0.0-0.conda");
+    let dest = fresh_dir("zip64_streaming_ok");
+    extract_conda_via_streaming(File::open(&fixture).unwrap(), &dest).unwrap();
+    assert_eq!(
+        std::fs::read(dest.join("bin/hello.txt")).unwrap(),
+        b"zip64 payload\n"
+    );
 }

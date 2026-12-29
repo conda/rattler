@@ -307,13 +307,14 @@ mod tests {
     use std::{
         ffi::OsStr,
         path::{Path, PathBuf},
-        str::FromStr,
     };
 
     use fs_err as fs;
     use insta::assert_yaml_snapshot;
     use itertools::Itertools;
-    use rattler_conda_types::{Platform, PrefixRecord, RepoDataRecord, Version, prefix::Prefix};
+    use rattler_conda_types::{
+        ParseStrictness, PrefixRecord, RepoDataRecord, Subdir, Version, prefix::Prefix,
+    };
     use rattler_networking::LazyClient;
     use transaction::TransactionOperation;
 
@@ -447,7 +448,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -502,7 +503,7 @@ mod tests {
             )],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -571,7 +572,7 @@ mod tests {
                 operations,
                 python_info: None,
                 current_python_info: None,
-                platform: Platform::current().expect("host platform"),
+                platform: Subdir::current().expect("host platform"),
                 unchanged: vec![],
             };
 
@@ -656,7 +657,7 @@ mod tests {
                 operations,
                 python_info: None,
                 current_python_info: None,
-                platform: Platform::current().expect("host platform"),
+                platform: Subdir::current().expect("host platform"),
                 unchanged: vec![],
             };
 
@@ -713,7 +714,7 @@ mod tests {
                 )],
                 python_info: None,
                 current_python_info: None,
-                platform: Platform::current().expect("host platform"),
+                platform: Subdir::current().expect("host platform"),
                 unchanged: vec![],
             };
 
@@ -765,7 +766,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -821,7 +822,7 @@ mod tests {
             }],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -874,7 +875,7 @@ mod tests {
             operations: vec![TransactionOperation::Install(repodata_record_1.clone())],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -919,7 +920,7 @@ mod tests {
             }],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -960,7 +961,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1018,7 +1019,7 @@ mod tests {
             ],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1052,7 +1053,7 @@ mod tests {
             operations: vec![TransactionOperation::Install(update_ops[0].clone())],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1089,16 +1090,16 @@ mod tests {
         let operations = test_python_noarch_operations();
 
         let python_info = PythonInfo::from_version(
-            &Version::from_str("3.11.0").unwrap(),
+            &Version::from_str("3.11.0", ParseStrictness::Strict).unwrap(),
             None,
-            Platform::current().expect("host platform"),
+            Subdir::current().expect("host platform"),
         )
         .unwrap();
         let transaction = transaction::Transaction::<PrefixRecord, RepoDataRecord> {
             operations,
             python_info: Some(python_info.clone()),
             current_python_info: Some(python_info.clone()),
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1153,7 +1154,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1185,7 +1186,7 @@ mod tests {
                 .collect(),
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1224,7 +1225,7 @@ mod tests {
             operations: vec![TransactionOperation::Install(repodata_record_1)],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1259,7 +1260,7 @@ mod tests {
             ],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1312,7 +1313,7 @@ mod tests {
             operations: vec![TransactionOperation::Install(repodata_record_1)],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1345,7 +1346,7 @@ mod tests {
             }],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1392,7 +1393,7 @@ mod tests {
             ],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1443,7 +1444,7 @@ mod tests {
             ],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1491,7 +1492,7 @@ mod tests {
             ],
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1523,7 +1524,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 
@@ -1580,7 +1581,7 @@ mod tests {
             operations,
             python_info: None,
             current_python_info: None,
-            platform: Platform::current().expect("host platform"),
+            platform: Subdir::current().expect("host platform"),
             unchanged: vec![],
         };
 

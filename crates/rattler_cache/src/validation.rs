@@ -12,17 +12,18 @@
 //! [`PathsJson::from_deprecated_package_directory`] for more information.
 
 use std::{
-    io::{BufReader, ErrorKind},
+    io::{self, BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
 use rattler_conda_types::package::{IndexJson, PackageFile, PathType, PathsEntry, PathsJson};
 use rattler_digest::{HashingWriter, Sha256};
+use rattler_package_streaming::wheel::{CONVERSION_VERSION, WheelJson};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rayon::prelude::IndexedParallelIterator;
 
 /// The mode in which the validation should be performed.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Default, Hash)]
 pub enum ValidationMode {
     /// Only check if the package directory exists and contains a valid index.json.
     /// Does not validate individual files or paths.json. This is the fastest validation
@@ -60,6 +61,21 @@ pub enum PackageValidationError {
     /// An error occurred while reading the `index.json` file.
     #[error("failed to read 'index.json'")]
     ReadIndexJsonError(#[source] std::io::Error),
+
+    /// The `wheel.json` file could not be read.
+    #[error("failed to read 'wheel.json'")]
+    ReadWheelJsonError(#[source] std::io::Error),
+
+    /// The cached wheel layout was produced by a different converter version.
+    #[error(
+        "the package was converted from a wheel with conversion version {found}, expected {expected}"
+    )]
+    OutdatedWheelConversion {
+        /// The version recorded in `wheel.json`.
+        found: u64,
+        /// The version this build of rattler writes.
+        expected: u64,
+    },
 }
 
 /// An error that indicates that a specific file in a package archive directory
@@ -129,6 +145,8 @@ pub fn validate_package_directory(
         Ok(paths) => paths,
     };
 
+    check_wheel_conversion(package_dir)?;
+
     // In Skip mode, only validate that index.json and paths.json exist and are readable.
     // Skip all file validation checks.
     if mode == ValidationMode::Skip {
@@ -140,6 +158,50 @@ pub fn validate_package_directory(
         .map_err(|(path, err)| PackageValidationError::CorruptedEntry(path, err))?;
 
     Ok((index_json, paths))
+}
+
+/// Archive hashes cannot detect changes to the wheel conversion layout, so a
+/// package converted from a wheel by an older layout is invalid.
+fn check_wheel_conversion(package_dir: &Path) -> Result<(), PackageValidationError> {
+    match WheelJson::from_package_directory(package_dir) {
+        Ok(wheel) if wheel.conversion_version != CONVERSION_VERSION => {
+            Err(PackageValidationError::OutdatedWheelConversion {
+                found: wheel.conversion_version,
+                expected: CONVERSION_VERSION,
+            })
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(PackageValidationError::ReadWheelJsonError(e)),
+    }
+}
+
+/// Like [`validate_package_directory`], but in [`ValidationMode::Skip`] only
+/// checks that the package's file list exists instead of parsing it, and
+/// returns no [`PathsJson`].
+///
+/// Parsing `paths.json` is a large part of validating a cached package (it
+/// lists, and hex-decodes a hash for, every file), and in skip mode nothing
+/// uses the result unless the caller needs the file list, which it can read
+/// itself. The package cache uses this so that consumers that don't need the
+/// file list (or read it elsewhere) don't pay for parsing it.
+pub(crate) fn validate_package_directory_lazily(
+    package_dir: &Path,
+    mode: ValidationMode,
+) -> Result<(IndexJson, Option<PathsJson>), PackageValidationError> {
+    if mode != ValidationMode::Skip {
+        let (index_json, paths_json) = validate_package_directory(package_dir, mode)?;
+        return Ok((index_json, Some(paths_json)));
+    }
+
+    let index_json = IndexJson::from_package_directory(package_dir)
+        .map_err(PackageValidationError::ReadIndexJsonError)?;
+    let info = package_dir.join("info");
+    if !info.join("paths.json").is_file() && !info.join("files").is_file() {
+        return Err(PackageValidationError::MetadataMissing);
+    }
+    check_wheel_conversion(package_dir)?;
+    Ok((index_json, None))
 }
 
 /// Determine whether the files in the specified directory match wat is expected
@@ -156,7 +218,7 @@ pub fn validate_package_directory_from_paths(
         .with_min_len(1000)
         .try_for_each(|entry| {
             validate_package_entry(package_dir, entry, mode)
-                .map_err(|e| (entry.relative_path.clone(), e))
+                .map_err(|e| (entry.relative_path.as_str().into(), e))
         })
 }
 
@@ -167,7 +229,12 @@ fn validate_package_entry(
     entry: &PathsEntry,
     mode: ValidationMode,
 ) -> Result<(), PackageEntryValidationError> {
-    let path = package_dir.join(&entry.relative_path);
+    let path = package_dir.join(
+        entry
+            .relative_path
+            .as_native_path()
+            .map_err(io::Error::from)?,
+    );
 
     // Validate based on the type of path
     match entry.path_type {
@@ -285,6 +352,7 @@ fn validate_package_directory_entry(
 #[cfg(test)]
 mod test {
     use std::io::Write;
+    use std::path::Path;
 
     use assert_matches::assert_matches;
     use rattler_conda_types::package::{PackageFile, PathType, PathsJson};
@@ -294,6 +362,7 @@ mod test {
     use super::{
         PackageEntryValidationError, PackageValidationError, ValidationMode,
         validate_package_directory, validate_package_directory_from_paths,
+        validate_package_directory_lazily,
     };
 
     #[rstest]
@@ -340,7 +409,7 @@ mod test {
         // Change the file by writing a single character to the start of the file
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .open(temp_dir.path().join(&entry.relative_path))
+            .open(temp_dir.path().join(entry.relative_path.as_str()))
             .unwrap();
         file.write_all(&[255]).unwrap();
         drop(file);
@@ -352,7 +421,7 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::HashMismatch(_, _)
-            )) if path == entry.relative_path
+            )) if path == Path::new(entry.relative_path.as_str())
         );
     }
 
@@ -392,7 +461,7 @@ mod test {
             .expect("package does not contain a file");
 
         // Replace the symlink with its content
-        let entry_path = temp_dir.path().join(&entry.relative_path);
+        let entry_path = temp_dir.path().join(entry.relative_path.as_str());
         let contents = std::fs::read(&entry_path).unwrap();
         std::fs::remove_file(&entry_path).unwrap();
         std::fs::write(entry_path, contents).unwrap();
@@ -403,8 +472,41 @@ mod test {
             Err((
                 path,
                 PackageEntryValidationError::ExpectedSymlink
-            )) if path == entry.relative_path
+            )) if path == Path::new(entry.relative_path.as_str())
         );
+    }
+
+    /// In skip mode the file list is only checked for existence, not parsed;
+    /// other modes still return it.
+    #[test]
+    fn test_lazy_validation() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let info = temp_dir.path().join("info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(
+            info.join("index.json"),
+            r#"{"name": "foo", "version": "1.0", "build": "0", "build_number": 0}"#,
+        )
+        .unwrap();
+
+        // No file list at all.
+        assert_matches!(
+            validate_package_directory_lazily(temp_dir.path(), ValidationMode::Skip),
+            Err(PackageValidationError::MetadataMissing)
+        );
+
+        std::fs::write(
+            info.join("paths.json"),
+            r#"{"paths": [], "paths_version": 1}"#,
+        )
+        .unwrap();
+        let (index, paths) =
+            validate_package_directory_lazily(temp_dir.path(), ValidationMode::Skip).unwrap();
+        assert_eq!(index.name.as_normalized(), "foo");
+        assert!(paths.is_none());
+        let (_, paths) =
+            validate_package_directory_lazily(temp_dir.path(), ValidationMode::Fast).unwrap();
+        assert!(paths.unwrap().paths.is_empty());
     }
 
     #[test]

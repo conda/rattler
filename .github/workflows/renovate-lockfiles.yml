@@ -1,0 +1,65 @@
+name: Renovate lockfiles
+
+# Renovate updates only the root Cargo.lock. py-rattler and js-rattler are
+# separate Cargo workspaces with their own lockfiles, which CI builds with
+# `--locked`, so bring them in line with the root after every push to a
+# Renovate branch. The push below runs this again, which finds nothing to do.
+on:
+  push:
+    branches:
+      - "renovate/**"
+
+permissions: {}
+
+concurrency:
+  group: renovate-lockfiles-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: github.repository == 'conda/rattler'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Octo STS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show
+      # `cargo metadata` resolves the workspace and writes its lockfile, changing
+      # only what no longer matches the manifests. It does not run build scripts.
+      - name: Update lockfiles
+        id: update
+        run: |
+          for manifest in py-rattler/Cargo.toml js-rattler/Cargo.toml; do
+            cargo metadata --manifest-path "$manifest" --format-version 1 > /dev/null
+          done
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff --stat
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Obtain GitHub app token
+        if: steps.update.outputs.changed == 'true'
+        id: octo-sts
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          scope: ${{ github.repository }}
+          identity: renovate-lockfiles
+      # Renovate ignores commits by this author (see `gitIgnoredAuthors` in
+      # renovate.json5), so it keeps rebasing and updating the branch.
+      - name: Push lockfiles
+        if: steps.update.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ steps.octo-sts.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "octo-sts[bot]"
+          git config user.email "157150467+octo-sts[bot]@users.noreply.github.com"
+          git commit -am "chore(ci): update py-rattler and js-rattler lockfiles"
+          git push "https://x-access-token:${TOKEN}@github.com/${REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"

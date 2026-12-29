@@ -1,10 +1,9 @@
 //! Storage and access of authentication information
 
-use anyhow::{Result, anyhow};
 use reqwest::IntoUrl;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use futures::lock::Mutex as AsyncMutex;
@@ -24,6 +23,7 @@ use crate::authentication_storage::backends::keyring::KeyringAuthenticationStora
 use super::backends::keyring::KeyringAuthenticationStorage;
 
 type OAuthRefreshLocks = Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>;
+type LookupLocks = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
 
 /// A single entry returned by [`AuthenticationStorage::list_keys_with_sources`].
 /// Carries host metadata without the stored credential, so callers can build
@@ -69,6 +69,9 @@ pub struct AuthenticationStorage {
     /// Authentication backends
     pub backends: Vec<Arc<dyn StorageBackend + Send + Sync>>,
     cache: Arc<Mutex<HashMap<String, Option<Authentication>>>>,
+    /// One gate per host, held while [`Self::get`] reads the backends, so
+    /// concurrent lookups of a host read them once instead of once each.
+    lookup_locks: LookupLocks,
     oauth_refresh_locks: OAuthRefreshLocks,
 }
 
@@ -78,6 +81,7 @@ impl AuthenticationStorage {
         Self {
             backends: vec![],
             cache: Arc::new(Mutex::new(HashMap::new())),
+            lookup_locks: Arc::new(Mutex::new(HashMap::new())),
             oauth_refresh_locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -137,7 +141,11 @@ impl AuthenticationStorage {
     }
 
     /// Store the given authentication information for the given host
-    pub fn store(&self, host: &str, authentication: &Authentication) -> Result<()> {
+    pub fn store(
+        &self,
+        host: &str,
+        authentication: &Authentication,
+    ) -> Result<(), AuthenticationStorageError> {
         {
             let mut cache = self.cache.lock().unwrap();
             cache.insert(host.to_string(), Some(authentication.clone()));
@@ -163,19 +171,40 @@ impl AuthenticationStorage {
             }
         }
 
-        Err(anyhow!(
-            "All backends failed to store credentials. Checked the following backends: {:?}",
-            self.backends
-        ))
+        Err(AuthenticationStorageError::StoreFailed {
+            host: host.to_string(),
+            backends: self
+                .backends
+                .iter()
+                .map(|backend| backend.name())
+                .collect::<Vec<_>>()
+                .join(", "),
+        })
     }
 
     /// Retrieve the authentication information for the given host
-    pub fn get(&self, host: &str) -> Result<Option<Authentication>> {
-        {
-            let cache = self.cache.lock().unwrap();
-            if let Some(auth) = cache.get(host) {
-                return Ok(auth.clone());
-            }
+    ///
+    /// The backends are read at most once per host: a lookup that starts
+    /// while another one is reading the backends for the same host waits for
+    /// its answer. A keyring read can show the user a prompt, so reading it
+    /// once per concurrent request would prompt them once per request.
+    pub fn get(&self, host: &str) -> Result<Option<Authentication>, AuthenticationStorageError> {
+        if let Some(auth) = self.cache.lock().unwrap().get(host) {
+            return Ok(auth.clone());
+        }
+
+        let gate = self
+            .lookup_locks
+            .lock()
+            .unwrap()
+            .entry(host.to_string())
+            .or_default()
+            .clone();
+        let _reading = gate.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // Another lookup may have read the backends while this one waited.
+        if let Some(auth) = self.cache.lock().unwrap().get(host) {
+            return Ok(auth.clone());
         }
 
         for backend in &self.backends {
@@ -215,7 +244,7 @@ impl AuthenticationStorage {
     ///
     /// Entries are deduplicated by host using backend priority, matching the
     /// lookup behavior of [`get`](Self::get).
-    pub fn list(&self) -> Result<Vec<(String, Authentication)>> {
+    pub fn list(&self) -> Result<Vec<(String, Authentication)>, AuthenticationStorageError> {
         let mut entries: BTreeMap<String, Authentication> = BTreeMap::new();
 
         for backend in &self.backends {
@@ -239,7 +268,7 @@ impl AuthenticationStorage {
     /// [`StorageBackend::name`]) and whether it's the entry that `get()` would
     /// return for that host. Used by `auth status` so users can see what's
     /// stored where, including shadowed entries.
-    pub fn list_with_sources(&self) -> Result<Vec<ListedEntry>> {
+    pub fn list_with_sources(&self) -> Result<Vec<ListedEntry>, AuthenticationStorageError> {
         let mut entries: Vec<ListedEntry> = Vec::new();
         let mut seen_hosts: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -394,7 +423,9 @@ impl AuthenticationStorage {
     /// the per-entry keychain ACL prompts that `list_with_sources` would
     /// trigger on macOS. Callers that need the actual credential should call
     /// [`get_entry`](Self::get_entry) on the chosen `(host, source)` pair.
-    pub fn list_keys_with_sources(&self) -> Result<Vec<LazyListedEntry>> {
+    pub fn list_keys_with_sources(
+        &self,
+    ) -> Result<Vec<LazyListedEntry>, AuthenticationStorageError> {
         let mut entries: Vec<LazyListedEntry> = Vec::new();
         let mut seen_hosts: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -426,17 +457,19 @@ impl AuthenticationStorage {
     ///
     /// Used together with [`list_keys_with_sources`](Self::list_keys_with_sources)
     /// to defer secret reads until needed.
-    pub fn get_entry(&self, host: &str, source: &str) -> Result<Option<Authentication>> {
+    pub fn get_entry(
+        &self,
+        host: &str,
+        source: &str,
+    ) -> Result<Option<Authentication>, AuthenticationStorageError> {
         let backend = self
             .backends
             .iter()
             .find(|b| b.name() == source)
-            .ok_or_else(|| {
-                anyhow!(
-                    "No configured backend named '{source}' is available to read the entry from"
-                )
+            .ok_or_else(|| AuthenticationStorageError::UnknownBackend {
+                backend: source.to_string(),
             })?;
-        backend.get(host).map_err(Into::into)
+        backend.get(host)
     }
 
     /// Delete the entry stored under `host` in the backend identified by
@@ -445,7 +478,7 @@ impl AuthenticationStorage {
     /// Use this when callers want to surgically remove one backend's copy of a
     /// host without touching shadowed copies in other backends. For deleting
     /// every backend's copy of a host, see [`delete`](Self::delete).
-    pub fn delete_entry(&self, host: &str, source: &str) -> Result<()> {
+    pub fn delete_entry(&self, host: &str, source: &str) -> Result<(), AuthenticationStorageError> {
         // Drop the host from the cache entirely. Inserting `None` instead
         // would be read back by `get()` as a definitive "no credentials"
         // answer, hiding a shadowed copy in another backend; removing the
@@ -459,18 +492,16 @@ impl AuthenticationStorage {
             .backends
             .iter()
             .find(|b| b.name() == source)
-            .ok_or_else(|| {
-                anyhow!(
-                    "No configured backend named '{source}' is available to delete the entry from"
-                )
+            .ok_or_else(|| AuthenticationStorageError::UnknownBackend {
+                backend: source.to_string(),
             })?;
 
-        backend.delete(host).map_err(Into::into)
+        backend.delete(host)
     }
 
     /// Delete the authentication information for the given host from every
     /// backend that holds it.
-    pub fn delete(&self, host: &str) -> Result<()> {
+    pub fn delete(&self, host: &str) -> Result<(), AuthenticationStorageError> {
         {
             let mut cache = self.cache.lock().unwrap();
             cache.insert(host.to_string(), None);
@@ -491,7 +522,9 @@ impl AuthenticationStorage {
         }
 
         if all_failed {
-            Err(anyhow!("All backends failed to delete credentials"))
+            Err(AuthenticationStorageError::DeleteFailed {
+                host: host.to_string(),
+            })
         } else {
             Ok(())
         }
@@ -623,14 +656,118 @@ mod tests {
         );
     }
 
+    /// A backend that counts its reads. The first read signals `entered` and
+    /// then waits on `gate`, like a keyring prompt the user has not answered.
+    #[derive(Debug)]
+    struct PromptingBackend {
+        reads: Mutex<usize>,
+        entered: Mutex<std::sync::mpsc::Sender<()>>,
+        gate: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl StorageBackend for PromptingBackend {
+        fn name(&self) -> String {
+            "prompting".to_string()
+        }
+
+        fn store(&self, _: &str, _: &Authentication) -> Result<(), AuthenticationStorageError> {
+            Ok(())
+        }
+
+        fn get(&self, _: &str) -> Result<Option<Authentication>, AuthenticationStorageError> {
+            let first = {
+                let mut reads = self.reads.lock().unwrap();
+                *reads += 1;
+                *reads == 1
+            };
+            if first {
+                self.entered.lock().unwrap().send(()).unwrap();
+                self.gate.lock().unwrap().recv().unwrap();
+            }
+            Ok(Some(Authentication::BearerToken("token".into())))
+        }
+
+        fn delete(&self, _: &str) -> Result<(), AuthenticationStorageError> {
+            Ok(())
+        }
+    }
+
+    /// A lookup that starts while another one is reading the backends for
+    /// the same host gets that answer instead of reading them again.
+    #[test]
+    fn concurrent_lookups_of_a_host_read_the_backends_once() {
+        let (entered, first_entered) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let backend = Arc::new(PromptingBackend {
+            reads: Mutex::new(0),
+            entered: Mutex::new(entered),
+            gate: Mutex::new(gate),
+        });
+        let mut storage = AuthenticationStorage::empty();
+        storage.add_backend(backend.clone());
+
+        let first = std::thread::spawn({
+            let storage = storage.clone();
+            move || storage.get("prefix.dev").unwrap()
+        });
+        first_entered.recv().unwrap();
+        let (asking, second_asking) = std::sync::mpsc::channel();
+        let second = std::thread::spawn({
+            let storage = storage.clone();
+            move || {
+                asking.send(()).unwrap();
+                storage.get("prefix.dev").unwrap()
+            }
+        });
+        second_asking.recv().unwrap();
+        release.send(()).unwrap();
+
+        for lookup in [first, second] {
+            assert_eq!(
+                lookup.join().unwrap(),
+                Some(Authentication::BearerToken("token".into()))
+            );
+        }
+        assert_eq!(*backend.reads.lock().unwrap(), 1);
+    }
+
     #[test]
     fn entry_operations_reject_unknown_source() {
         let storage = storage_with("example.com", Authentication::BearerToken("t".into()));
-        assert!(storage.get_entry("example.com", "no-such-backend").is_err());
-        assert!(
+
+        for result in [
             storage
-                .delete_entry("example.com", "no-such-backend")
-                .is_err()
+                .get_entry("example.com", "no-such-backend")
+                .map(|_| ()),
+            storage.delete_entry("example.com", "no-such-backend"),
+        ] {
+            // The name the caller asked for has to survive into the error, so
+            // that a CLI can tell the user which `--source` it did not know.
+            assert!(
+                matches!(
+                    result,
+                    Err(AuthenticationStorageError::UnknownBackend { ref backend })
+                        if backend == "no-such-backend"
+                ),
+                "expected an UnknownBackend error, got {result:?}"
+            );
+        }
+    }
+
+    /// A store with no backends at all cannot store anything, and says so
+    /// rather than silently succeeding.
+    #[test]
+    fn store_without_backends_reports_the_host_it_failed_for() {
+        let storage = AuthenticationStorage::empty();
+        let result = storage.store("example.com", &Authentication::BearerToken("t".into()));
+
+        assert!(
+            matches!(
+                result,
+                Err(AuthenticationStorageError::StoreFailed { ref host, .. })
+                    if host == "example.com"
+            ),
+            "expected a StoreFailed error, got {result:?}"
         );
     }
 }

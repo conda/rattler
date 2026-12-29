@@ -13,6 +13,7 @@ expression: "(unused, normalized(config))"
                     ),
                 ],
             ),
+            exclude_newer: None,
             authentication_override_file: Some(
                 "/path/to/auth.json",
             ),
@@ -23,25 +24,28 @@ expression: "(unused, normalized(config))"
                 System,
             ),
             mirrors: {},
+            multichannels: {},
             build: BuildConfig {
                 package_format: None,
             },
             channel_config: ChannelConfig {
-                channel_alias: Url {
-                    scheme: "https",
-                    cannot_be_a_base: false,
-                    username: "",
-                    password: None,
-                    host: Some(
-                        Domain(
-                            "conda.anaconda.org",
+                channel_alias: UrlWithTrailingSlash(
+                    Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "conda.anaconda.org",
+                            ),
                         ),
-                    ),
-                    port: None,
-                    path: "/",
-                    query: None,
-                    fragment: None,
-                },
+                        port: None,
+                        path: "/",
+                        query: None,
+                        fragment: None,
+                    },
+                ),
                 root_dir: "<normalized>",
             },
             repodata_config: RepodataConfig {
@@ -77,6 +81,7 @@ expression: "(unused, normalized(config))"
                     base_url: None,
                     notices: None,
                     channel_relations: None,
+                    virtual_package_detectors: None,
                 },
                 per_channel: {},
             },
@@ -90,6 +95,14 @@ expression: "(unused, normalized(config))"
             allow_ref_links: Some(
                 false,
             ),
+            virtual_package_detectors: VirtualPackageDetectorsConfig {
+                timeout_seconds: None,
+                consent: {},
+            },
+            package_cache: PackageCacheConfig {
+                validation: None,
+                layers: None,
+            },
         },
         extensions: NoExtension,
         loaded_from: [],

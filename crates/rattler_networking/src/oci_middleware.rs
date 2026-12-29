@@ -103,21 +103,21 @@ impl OciMiddleware {
         }
     }
 
-    /// How `host` wants to be authenticated, probing it at most once per
+    /// How `host_port` wants to be authenticated, probing it at most once per
     /// process instead of once per artifact.
-    async fn registry_auth(&self, host: &str) -> RegistryAuth {
+    async fn registry_auth(&self, host_port: &str) -> RegistryAuth {
         let cached = self
             .registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .get(host)
+            .get(host_port)
             .cloned();
         if let Some(cached) = cached {
             return cached;
         }
 
         // Don't cache a failed probe in case it's a temporary error.
-        let Some(auth) = self.probe_registry_auth(host).await else {
+        let Some(auth) = self.probe_registry_auth(host_port).await else {
             return RegistryAuth::Direct;
         };
 
@@ -127,7 +127,7 @@ impl OciMiddleware {
         self.registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .insert(host.to_string(), auth.clone());
+            .insert(host_port.to_string(), auth.clone());
 
         auth
     }
@@ -137,8 +137,8 @@ impl OciMiddleware {
     ///
     /// `None` when the registry did not answer, which is not the same as it
     /// answering that it wants no negotiation.
-    async fn probe_registry_auth(&self, host: &str) -> Option<RegistryAuth> {
-        let Ok(url) = format!("https://{host}/v2/").parse::<Url>() else {
+    async fn probe_registry_auth(&self, host_port: &str) -> Option<RegistryAuth> {
+        let Ok(url) = format!("https://{host_port}/v2/").parse::<Url>() else {
             return Some(RegistryAuth::Direct);
         };
 
@@ -183,7 +183,7 @@ impl OciMiddleware {
             return Ok(credentials_header(credentials.as_ref()));
         }
 
-        match self.registry_auth(&oci_url.host).await {
+        match self.registry_auth(&oci_url.host_port).await {
             RegistryAuth::TokenExchange { realm, service } => {
                 let token_url = token_url(&realm, service.as_deref(), &oci_url.path, action);
                 let token = get_token(&self.client, &token_url, credentials.as_ref()).await?;
@@ -207,7 +207,7 @@ impl OciMiddleware {
         self.registry_auth_cache
             .lock()
             .expect("OCI registry auth cache poisoned")
-            .insert(oci_url.host.clone(), auth.clone());
+            .insert(oci_url.host_port.clone(), auth.clone());
 
         let credentials = self.stored_credentials(&oci_url.url).await;
         match auth {
@@ -435,10 +435,41 @@ async fn get_token(
 #[derive(Debug)]
 struct OCIUrl {
     url: Url,
-    host: String,
+    host_port: String,
     path: String,
     tag: String,
     media_type: String,
+    /// The sha256 of the artifact when the URL itself determines it, which is
+    /// the case for content-addressed repodata shards.
+    sha256: Option<String>,
+}
+
+/// Media type of the sharded repodata index layer in `repodata.json:latest`.
+const REPODATA_SHARDS_MEDIA_TYPE: &str = "application/vnd.conda.repodata.shards.v1+msgpack+zst";
+
+/// Media type of a single repodata shard.
+const REPODATA_SHARD_MEDIA_TYPE: &str = "application/vnd.conda.repodata.shard.v1+msgpack+zst";
+
+/// Returns whether a layer's media type matches the one we are looking for.
+///
+/// Mirrors have published zstd layers with both a `+zst` and a `+zstd`
+/// suffix, so the two are treated as equivalent.
+fn media_type_matches(layer: &str, wanted: &str) -> bool {
+    fn normalize(media_type: &str) -> &str {
+        media_type
+            .strip_suffix('d')
+            .filter(|m| m.ends_with("+zst"))
+            .unwrap_or(media_type)
+    }
+    normalize(layer) == normalize(wanted)
+}
+
+/// The shard hash if the last two path segments of a URL, `parent` and
+/// `filename`, name a repodata shard: `shards/<sha256>.msgpack.zst`.
+fn shard_sha256(parent: Option<&str>, filename: &str) -> Option<String> {
+    let hash = filename.strip_suffix(".msgpack.zst")?;
+    (parent == Some("shards") && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
 }
 
 /// OCI registry tags are not allowed to contain `+`, `!`, or `=`, so we need to
@@ -462,37 +493,60 @@ impl OCIUrl {
     pub fn manifest_url(&self) -> Result<Url, ParseError> {
         format!(
             "https://{}/v2/{}/manifests/{}",
-            self.host, self.path, self.tag
+            self.host_port, self.path, self.tag
         )
         .parse()
     }
 
     pub fn blob_url(&self, sha256: &str) -> Result<Url, ParseError> {
-        format!("https://{}/v2/{}/blobs/{}", self.host, self.path, sha256).parse()
+        format!(
+            "https://{}/v2/{}/blobs/{}",
+            self.host_port, self.path, sha256
+        )
+        .parse()
     }
 
     pub fn new(url: &Url) -> Result<Self, OciMiddlewareError> {
-        // get filename (last segment of path)
-        let filename = url
-            .path_segments()
-            .and_then(|mut s| s.next_back())
-            .ok_or_else(|| {
-                OciMiddlewareError::InvalidUrl(url.clone(), "URL has no path segments")
-            })?;
+        // get filename (last segment of path) and the segment before it
+        let mut segments = url.path_segments().ok_or_else(|| {
+            OciMiddlewareError::InvalidUrl(url.clone(), "URL has no path segments")
+        })?;
+        let filename = segments.next_back().ok_or_else(|| {
+            OciMiddlewareError::InvalidUrl(url.clone(), "URL has no path segments")
+        })?;
+        let parent = segments.next_back();
 
         let mut res = OCIUrl {
             url: url.clone(),
             tag: "latest".to_string(),
             media_type: "".to_string(),
-            host: url.host_str().unwrap_or("").to_string(),
+            host_port: match url.port() {
+                Some(port) => format!("{}:{port}", url.host_str().unwrap_or("")),
+                None => url.host_str().unwrap_or("").to_string(),
+            },
             path: url.path().trim_start_matches('/').to_string(),
+            sha256: None,
         };
 
         let mut computed_filename = filename.to_string();
 
-        // We reimplement some archive name splitting logic from rattler here
-        // because we don't want to introduce cyclic dependencies
-        if let Some(archive_name) = filename.strip_suffix(".conda") {
+        if let Some(sha256) = shard_sha256(parent, filename) {
+            // The shard index points at `<subdir>/shards/<sha256>.msgpack.zst`,
+            // but shards are stored as `<subdir>/repodata.json/shards:<sha256>`
+            // so they cannot collide with a package named `shards`. The blob
+            // digest is the shard hash, so no manifest request is needed.
+            res.tag.clone_from(&sha256);
+            res.media_type = REPODATA_SHARD_MEDIA_TYPE.to_string();
+            res.sha256 = Some(sha256);
+            res.url = url.join("../repodata.json/shards")?;
+            res.path = res.url.path().trim_start_matches('/').to_string();
+            return Ok(res);
+        } else if filename == "repodata_shards.msgpack.zst" {
+            computed_filename = "repodata.json".to_string();
+            res.media_type = REPODATA_SHARDS_MEDIA_TYPE.to_string();
+        } else if let Some(archive_name) = filename.strip_suffix(".conda") {
+            // We reimplement some archive name splitting logic from rattler here
+            // because we don't want to introduce cyclic dependencies
             let parts = archive_name.rsplitn(3, '-').collect::<Vec<&str>>();
             match parts.as_slice() {
                 [build, version, name] => {
@@ -593,7 +647,7 @@ impl OCIUrl {
             let layer = if let Some(layer) = manifest
                 .layers
                 .iter()
-                .find(|l| l.media_type == self.media_type)
+                .find(|l| media_type_matches(&l.media_type, &self.media_type))
             {
                 layer
             } else {
@@ -643,14 +697,15 @@ impl Middleware for OciMiddleware {
 
         let oci_url = match OCIUrl::new(req.url()) {
             Ok(url) => url,
-            Err(e) => return Err(reqwest_middleware::Error::Middleware(e.into())),
+            Err(e) => return lookup_error_to_response(e, req.url()),
         };
 
         let expected_sha256 = req
             .headers()
             .get("X-Expected-Sha256")
             .and_then(|s| s.to_str().ok())
-            .map(ToString::to_string);
+            .map(ToString::to_string)
+            .or_else(|| oci_url.sha256.clone());
 
         if let Err(e) = self
             .rewrite_to_blob_request(&oci_url, &mut req, expected_sha256.as_deref())
@@ -709,9 +764,12 @@ fn lookup_error_to_response(
 mod tests {
     use sha2::{Digest, Sha256};
 
+    use std::collections::HashMap;
+
     use super::{
-        Authentication, OciAction, RegistryAuth, StatusCode, credentials_header, parse_challenges,
-        registry_auth_from_challenges, registry_auth_from_probe, token_url,
+        Authentication, OCIUrl, OciAction, REPODATA_SHARD_MEDIA_TYPE, REPODATA_SHARDS_MEDIA_TYPE,
+        RegistryAuth, StatusCode, credentials_header, media_type_matches, parse_challenges,
+        registry_auth_from_challenges, registry_auth_from_probe, shard_sha256, token_url,
     };
     use crate::{Challenge, OciMiddleware};
 
@@ -857,6 +915,172 @@ mod tests {
             ),
             Some(RegistryAuth::TokenExchange { .. })
         ));
+    }
+
+    /// The shard index is a layer of the `repodata.json` manifest.
+    #[test]
+    fn shard_index_url_maps_to_repodata_manifest() {
+        let url = OCIUrl::new(
+            &"oci://ghcr.io/channel-mirrors/conda-forge/linux-64/repodata_shards.msgpack.zst"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            url.path,
+            "channel-mirrors/conda-forge/linux-64/repodata.json"
+        );
+        assert_eq!(url.tag, "latest");
+        assert_eq!(url.media_type, REPODATA_SHARDS_MEDIA_TYPE);
+        assert_eq!(url.sha256, None);
+    }
+
+    /// Shards resolve to the `repodata.json/shards` repository, addressed by
+    /// their hash.
+    #[test]
+    fn shard_url_maps_to_shards_repository() {
+        let hash = "c4a611ee12e29d3f1be82f764055b832c41392ef44e2f01894d7d352ad698dc3";
+        let url = OCIUrl::new(
+            &format!(
+                "oci://ghcr.io/channel-mirrors/conda-forge/linux-64/shards/{hash}.msgpack.zst"
+            )
+            .parse()
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            url.path,
+            "channel-mirrors/conda-forge/linux-64/repodata.json/shards"
+        );
+        assert_eq!(url.tag, hash);
+        assert_eq!(url.media_type, REPODATA_SHARD_MEDIA_TYPE);
+        assert_eq!(url.sha256.as_deref(), Some(hash));
+    }
+
+    /// A non-default port in the channel URL must survive into every request
+    /// the middleware builds instead of being dropped in favour of 443.
+    #[test]
+    fn explicit_port_is_kept_in_registry_urls() {
+        let url = OCIUrl::new(
+            &"oci://registry.example:5000/team/channel/noarch/repodata.json"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(url.host_port, "registry.example:5000");
+        assert_eq!(
+            url.manifest_url().unwrap().as_str(),
+            "https://registry.example:5000/v2/team/channel/noarch/repodata.json/manifests/latest"
+        );
+        assert_eq!(
+            url.blob_url("sha256:abc").unwrap().as_str(),
+            "https://registry.example:5000/v2/team/channel/noarch/repodata.json/blobs/sha256:abc"
+        );
+    }
+
+    #[test]
+    fn zst_and_zstd_media_types_are_equivalent() {
+        assert!(media_type_matches(
+            "application/vnd.conda.repodata.shard.v1+msgpack+zstd",
+            REPODATA_SHARD_MEDIA_TYPE
+        ));
+        assert!(media_type_matches(
+            "application/vnd.conda.repodata.shards.v1+msgpack+zst",
+            REPODATA_SHARDS_MEDIA_TYPE
+        ));
+        assert!(!media_type_matches(
+            "application/vnd.conda.repodata.shard.v1+msgpack+zst",
+            REPODATA_SHARDS_MEDIA_TYPE
+        ));
+        assert!(!media_type_matches(
+            "application/vnd.conda.repodata.v1+json",
+            "application/vnd.conda.repodata.v1+json+zst"
+        ));
+    }
+
+    /// Only a hash under `shards/` is a shard.
+    #[test]
+    fn non_shard_msgpack_urls_are_not_shards() {
+        let hash = "c4a611ee12e29d3f1be82f764055b832c41392ef44e2f01894d7d352ad698dc3";
+        assert_eq!(
+            shard_sha256(Some("linux-64"), &format!("{hash}.msgpack.zst")),
+            None
+        );
+        assert_eq!(shard_sha256(Some("shards"), "xtensor.msgpack.zst"), None);
+        assert_eq!(
+            shard_sha256(Some("shards"), &format!("{hash}.msgpack")),
+            None
+        );
+
+        // Other `.msgpack.zst` paths may be valid repository names and keep
+        // resolving like any other artifact.
+        for filename in ["metadata.msgpack.zst", "shards/not-a-digest.msgpack.zst"] {
+            let url = OCIUrl::new(
+                &format!("oci://ghcr.io/channel-mirrors/conda-forge/osx-arm64/{filename}")
+                    .parse()
+                    .unwrap(),
+            )
+            .unwrap_or_else(|_| panic!("{filename} may be a valid repository"));
+            assert_eq!(url.sha256, None);
+        }
+
+        // Compressed `repodata.json` stays a layer of the repodata manifest.
+        let url = OCIUrl::new(
+            &"oci://ghcr.io/channel-mirrors/conda-forge/osx-arm64/repodata.json.zst"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            url.path,
+            "channel-mirrors/conda-forge/osx-arm64/repodata.json"
+        );
+        assert_eq!(url.media_type, "application/vnd.conda.repodata.v1+json+zst");
+    }
+
+    /// Fetch the live shard index and one of its shards through the middleware.
+    #[cfg(any(feature = "rustls", feature = "native-tls"))]
+    #[tokio::test]
+    async fn test_oci_middleware_sharded_repodata() {
+        #[derive(serde::Deserialize)]
+        struct ShardIndex {
+            shards: HashMap<String, serde_bytes::ByteBuf>,
+        }
+        let client = reqwest::Client::new();
+        let client_with_middleware = reqwest_middleware::ClientBuilder::new(client.clone())
+            .with(OciMiddleware::new(client))
+            .build();
+
+        let index = client_with_middleware
+            .get("oci://ghcr.io/channel-mirrors/conda-forge/linux-64/repodata_shards.msgpack.zst")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(index.status(), 200);
+        let index: ShardIndex =
+            rmp_serde::from_slice(&zstd::decode_all(&*index.bytes().await.unwrap()).unwrap())
+                .unwrap();
+        let shard_hash = index
+            .shards
+            .into_values()
+            .next()
+            .expect("the index has at least one shard")
+            .into_vec();
+
+        let shard = client_with_middleware
+            .get(format!(
+                "oci://ghcr.io/channel-mirrors/conda-forge/linux-64/shards/{}.msgpack.zst",
+                hex::encode(&shard_hash)
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(shard.status(), 200);
+        assert_eq!(
+            Sha256::digest(shard.bytes().await.unwrap()).as_slice(),
+            shard_hash
+        );
     }
 
     // test pulling an image from OCI registry

@@ -77,11 +77,14 @@ pub mod edit;
 pub mod locations;
 
 pub use config::{CommonConfig, Config, ConfigBase, LoadError, MergeError, NoExtension};
-pub use locations::{ConfigLayer, ConfigLocation};
+pub use locations::{
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath, UntrustedReason,
+};
 
 #[cfg(test)]
 mod tests {
     use crate::config::build::PackageFormatAndCompression;
+    use crate::config::s3::S3AddressingStyle;
     use crate::config::tls::TlsRootCerts;
     use crate::config::{CommonConfig, Config, ConfigBase, MergeError, ValidationError};
     use serde::{Deserialize, Serialize};
@@ -312,7 +315,7 @@ mod tests {
         config
             .set(
                 "s3-options.mybucket",
-                Some(r#"{"endpoint-url": "https://s3.example.com", "region": "us-west-2", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.example.com", "region": "us-west-2", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
@@ -324,7 +327,7 @@ mod tests {
             Url::parse("https://s3.example.com").unwrap()
         );
         assert_eq!(bucket_config.region, "us-west-2");
-        assert!(bucket_config.force_path_style);
+        assert_eq!(bucket_config.addressing_style, S3AddressingStyle::Path);
 
         // Test editing individual bucket properties
         config
@@ -348,11 +351,14 @@ mod tests {
 
         config
             .set(
-                "s3-options.mybucket.force-path-style",
-                Some("false".to_string()),
+                "s3-options.mybucket.addressing-style",
+                Some("virtual-host".to_string()),
             )
             .unwrap();
-        assert!(!config.s3_options.0["mybucket"].force_path_style);
+        assert_eq!(
+            config.s3_options.0["mybucket"].addressing_style,
+            S3AddressingStyle::VirtualHost
+        );
     }
 
     #[test]
@@ -496,7 +502,7 @@ mod tests {
 
     #[test]
     fn test_load_from_locations_layers_shared_and_tool_files() {
-        use crate::locations::{ConfigLayer, ConfigLocation};
+        use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath};
 
         let temp_dir = TempDir::new().unwrap();
         let shared_path = temp_dir.path().join("shared.toml");
@@ -520,11 +526,11 @@ mod tests {
 
         let config = TestConfig::load_from_locations([
             ConfigLocation {
-                path: shared_path.clone(),
+                path: ConfigPath::User(shared_path.clone()),
                 layer: ConfigLayer::Shared,
             },
             ConfigLocation {
-                path: tool_path.clone(),
+                path: ConfigPath::User(tool_path.clone()),
                 layer: ConfigLayer::Tool,
             },
         ])
@@ -564,21 +570,21 @@ mod tests {
         config
             .set(
                 "s3-options.production",
-                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
         config
             .set(
                 "s3-options.development",
-                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "dev-region", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "dev-region", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
         config
             .set(
                 "s3-options.staging",
-                Some(r#"{"endpoint-url": "https://s3.staging.example.com", "region": "us-west-2", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.staging.example.com", "region": "us-west-2", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
@@ -589,7 +595,10 @@ mod tests {
 
         // Verify different configurations
         assert_eq!(config.s3_options.0["production"].region, "us-east-1");
-        assert!(config.s3_options.0["development"].force_path_style);
+        assert_eq!(
+            config.s3_options.0["development"].addressing_style,
+            S3AddressingStyle::Path
+        );
         assert_eq!(
             config.s3_options.0["staging"].endpoint_url,
             Url::parse("https://s3.staging.example.com").unwrap()
@@ -623,6 +632,430 @@ mod tests {
 
         let conda_forge_mirrors = &config.mirrors[&Url::parse("https://conda-forge.org").unwrap()];
         assert_eq!(conda_forge_mirrors.len(), 2);
+    }
+
+    #[test]
+    fn test_multichannels() {
+        let toml = r#"
+            default-channels = ["conda-forge", "defaults"]
+
+            [multichannels]
+            defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+        "#;
+        let (config, unused) = TestConfig::from_toml_str(toml).unwrap();
+        assert!(unused.is_empty());
+        config.validate().unwrap();
+        assert_eq!(config.multichannels["defaults"].len(), 2);
+
+        let resolved: Vec<_> = config
+            .default_channels
+            .clone()
+            .unwrap()
+            .into_iter()
+            .map(|channel| config.resolve_channel(channel).unwrap())
+            .collect();
+        assert_eq!(resolved[0].multi_channel_name(), None);
+        assert_eq!(resolved[1].multi_channel_name(), Some("defaults"));
+        assert_eq!(
+            resolved[1].channels()[1].base_url.as_str(),
+            "https://repo.anaconda.com/pkgs/r/"
+        );
+
+        // Serializing keeps the table.
+        let (roundtrip, _) = TestConfig::from_toml_str(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(roundtrip.multichannels, config.multichannels);
+    }
+
+    #[test]
+    fn test_multichannels_merge_replaces_per_name() {
+        let (base, _) = TestConfig::from_toml_str(
+            r#"
+            [multichannels]
+            defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+            corp = ["https://corp.example.com/main"]
+            "#,
+        )
+        .unwrap();
+        let (other, _) = TestConfig::from_toml_str(
+            r#"
+            [multichannels]
+            defaults = ["https://mirror.example.com/pkgs/main"]
+            "#,
+        )
+        .unwrap();
+        let merged = base.merge_config(&other).unwrap();
+        assert_eq!(
+            merged.multichannels["defaults"],
+            vec!["https://mirror.example.com/pkgs/main".parse().unwrap()]
+        );
+        assert_eq!(merged.multichannels["corp"].len(), 1);
+    }
+
+    #[test]
+    fn test_multichannels_validation() {
+        for toml in [
+            "[multichannels]\nempty = []",
+            "[multichannels]\ndefaults = [\"conda-forge\", \"conda-forge\"]",
+            "[multichannels]\ncorp = [\"defaults\"]\ndefaults = [\"conda-forge\"]",
+            "[multichannels]\n\"a/b\" = [\"conda-forge\"]",
+            "[multichannels]\ndefaults = [\"conda-forge\", \"\"]",
+            "[multichannels]\ndefaults = [\"conda-forge[linux-64]\"]",
+            // The same channel written differently.
+            "[multichannels]\ndefaults = [\"conda-forge\", \"https://conda.anaconda.org/conda-forge\"]",
+        ] {
+            let (config, _) = TestConfig::from_toml_str(toml).unwrap();
+            assert!(
+                matches!(
+                    config.validate(),
+                    Err(ValidationError::InvalidValue(ref key, _)) if key.starts_with("multichannels.")
+                ),
+                "{toml}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_edit_multichannels() {
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "multichannels.defaults",
+                Some(
+                    r#"["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]"#
+                        .to_string(),
+                ),
+            )
+            .unwrap();
+        assert_eq!(config.multichannels["defaults"].len(), 2);
+
+        config.set("multichannels.defaults", None).unwrap();
+        assert!(config.multichannels.is_empty());
+
+        // Invalid definitions are refused and leave the configuration as is.
+        for (key, value) in [
+            ("multichannels.empty", "[]"),
+            ("multichannels.self", r#"["self"]"#),
+            ("multichannels.dup", r#"["conda-forge", "conda-forge"]"#),
+            ("multichannels.\"a/b\"", r#"["conda-forge"]"#),
+        ] {
+            assert!(
+                matches!(
+                    config.set(key, Some(value.to_string())),
+                    Err(crate::edit::ConfigEditError::InvalidValue { .. })
+                ),
+                "{key} = {value}"
+            );
+            assert!(config.multichannels.is_empty(), "{key} = {value}");
+        }
+    }
+
+    #[test]
+    fn test_edit_exclude_newer() {
+        use crate::config::exclude_newer::{ExcludeNewerConfig, ExcludeNewerExemption};
+
+        let mut config = TestConfig::default();
+
+        // A plain value is a cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(ExcludeNewerConfig::from_cutoff("7d".parse().unwrap()))
+        );
+
+        // A table is given as JSON.
+        config
+            .set(
+                "exclude-newer",
+                Some(r#"{"cutoff": "14d", "exemptions": {"ruff": "*"}}"#.to_string()),
+            )
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "14d");
+        assert_eq!(exclude_newer.exemptions.len(), 1);
+
+        // The cutoff of the table can be set on its own.
+        config
+            .set("exclude-newer.cutoff", Some("1d".to_string()))
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "1d");
+        assert_eq!(exclude_newer.exemptions.len(), 1);
+
+        // An exemption that looks like a number is kept as a version.
+        config
+            .set("exclude-newer.exemptions.ruff", Some("1.10".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.exclude_newer.as_ref().unwrap().exemptions
+                [&rattler_conda_types::PackageName::new_unchecked("ruff")],
+            ExcludeNewerExemption::from_version(
+                rattler_conda_types::VersionSpec::from_str(
+                    "1.10",
+                    rattler_conda_types::ParseStrictness::Lenient
+                )
+                .unwrap()
+            )
+        );
+
+        // Exemptions can be added to a bare cutoff key by key, which keeps the
+        // cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        config
+            .set("exclude-newer.exemptions.ruff", Some("*".to_string()))
+            .unwrap();
+        let exclude_newer = config.exclude_newer.as_ref().unwrap();
+        assert_eq!(exclude_newer.cutoff, "7d");
+        assert_eq!(
+            exclude_newer.exemptions[&rattler_conda_types::PackageName::new_unchecked("ruff")],
+            ExcludeNewerExemption::from_version(rattler_conda_types::VersionSpec::Any)
+        );
+
+        // So can the cutoff.
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+        config
+            .set("exclude-newer.cutoff", Some("14d".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(ExcludeNewerConfig::from_cutoff("14d".parse().unwrap()))
+        );
+
+        config.set("exclude-newer", None).unwrap();
+        assert_eq!(config.exclude_newer, None);
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_names_are_normalized() {
+        use rattler_conda_types::{NamelessMatchSpec, ParseStrictness};
+
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "exclude-newer",
+                Some(
+                    r#"{"cutoff": "7d", "exemptions": {"ruff": {"version": "*", "build": "py*"}}}"#
+                        .to_string(),
+                ),
+            )
+            .unwrap();
+
+        // A field of an exemption that is written in a different case keeps
+        // the other fields, under the name as it is edited.
+        config
+            .set(
+                "exclude-newer.exemptions.Ruff.version",
+                Some("==1".to_string()),
+            )
+            .unwrap();
+        let exemptions = &config.exclude_newer.as_ref().unwrap().exemptions;
+        assert_eq!(exemptions.len(), 1);
+        let (name, exemption) = exemptions.first().unwrap();
+        assert_eq!(name.as_source(), "Ruff");
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str("==1 py*", ParseStrictness::Lenient).unwrap()
+        );
+
+        // Setting an exemption replaces it.
+        config
+            .set("exclude-newer.exemptions.RUFF", Some("*".to_string()))
+            .unwrap();
+        let exemptions = &config.exclude_newer.as_ref().unwrap().exemptions;
+        assert_eq!(exemptions.len(), 1);
+        assert_eq!(exemptions.first().unwrap().0.as_source(), "RUFF");
+
+        // Unsetting it removes it, and the cutoff is left on its own.
+        config.set("exclude-newer.exemptions.ruff", None).unwrap();
+        assert_eq!(
+            config.exclude_newer,
+            Some(
+                crate::config::exclude_newer::ExcludeNewerConfig::from_cutoff(
+                    "7d".parse().unwrap()
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_field_keeps_version() {
+        use rattler_conda_types::{NamelessMatchSpec, PackageName, ParseStrictness};
+
+        let mut config = TestConfig::default();
+        config
+            .set(
+                "exclude-newer",
+                Some(r#"{"cutoff": "7d", "exemptions": {"ruff": ">=0.5,<0.6"}}"#.to_string()),
+            )
+            .unwrap();
+
+        // Editing a field of an exemption that is written as a version keeps
+        // the version.
+        config
+            .set(
+                "exclude-newer.exemptions.ruff.build",
+                Some("py*".to_string()),
+            )
+            .unwrap();
+        let exemption =
+            &config.exclude_newer.as_ref().unwrap().exemptions[&PackageName::new_unchecked("ruff")];
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str(">=0.5,<0.6 py*", ParseStrictness::Lenient).unwrap()
+        );
+
+        config
+            .set("exclude-newer.exemptions.ruff", Some(">=1".to_string()))
+            .unwrap();
+        config
+            .set(
+                "exclude-newer.exemptions.ruff.cutoff",
+                Some("2026-10-12".to_string()),
+            )
+            .unwrap();
+        let exemption =
+            &config.exclude_newer.as_ref().unwrap().exemptions[&PackageName::new_unchecked("ruff")];
+        assert_eq!(
+            exemption.spec,
+            NamelessMatchSpec::from_str(">=1", ParseStrictness::Lenient).unwrap()
+        );
+        assert_eq!(
+            exemption
+                .cutoff
+                .as_ref()
+                .map(crate::config::exclude_newer::ExcludeNewerCutoff::as_str),
+            Some("2026-10-12")
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_reports_error_of_string_value() {
+        let mut config = TestConfig::default();
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+
+        // `2026` parses as a number, but the error is about the cutoff it
+        // is as a string.
+        let error = config
+            .set("exclude-newer", Some("2026".to_string()))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid cutoff `2026`"),
+            "{error}"
+        );
+
+        // A field that doesn't take a string reports the error of the
+        // number.
+        let error = config
+            .set("concurrency.solves", Some("1.5".to_string()))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid type: floating point"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_rejects_invalid_values() {
+        let mut config = TestConfig::default();
+        config.set("exclude-newer", Some("7d".to_string())).unwrap();
+
+        for (key, value) in [
+            ("exclude-newer", "7 weeks ago"),
+            ("exclude-newer.cutoff", "yesterday"),
+            ("exclude-newer.exemptions.ruff", ">>>"),
+            ("exclude-newer.exemptions.ruff.bogus", "*"),
+            ("exclude-newer.exemptions.ruff.cutoff", "7d"),
+            (
+                "exclude-newer",
+                r#"{"cutoff": "7d", "exemptions": {"ruff": {}}}"#,
+            ),
+            ("exclude-newer", r#"{"cutoff": "7d", "bogus": 1}"#),
+        ] {
+            let error = config.set(key, Some(value.to_string())).unwrap_err();
+            assert!(
+                matches!(error, crate::edit::ConfigEditError::InvalidValue { .. }),
+                "{key} = {value}: {error}"
+            );
+        }
+
+        assert_eq!(
+            config.exclude_newer,
+            Some(
+                crate::config::exclude_newer::ExcludeNewerConfig::from_cutoff(
+                    "7d".parse().unwrap()
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn test_edit_exclude_newer_exemption_requires_cutoff() {
+        let mut config = TestConfig::default();
+        for key in [
+            "exclude-newer.exemptions.ruff",
+            "exclude-newer.exemptions.ruff.version",
+        ] {
+            let error = config.set(key, Some("*".to_string())).unwrap_err();
+            assert!(
+                error.to_string().contains(
+                    "`exclude-newer` is not set, set its cutoff before adding exemptions"
+                ),
+                "{key}: {error}"
+            );
+        }
+        let error = config
+            .set(
+                "exclude-newer.exemptions",
+                Some(r#"{"ruff": "*"}"#.to_string()),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("`exclude-newer` is not set"),
+            "{error}"
+        );
+        assert_eq!(config.exclude_newer, None);
+
+        // Unsetting an exemption that is not set is fine.
+        config.set("exclude-newer.exemptions.ruff", None).unwrap();
+    }
+
+    #[test]
+    fn test_unknown_exclude_newer_key_is_rejected() {
+        let error = TestConfig::from_toml_str(
+            r#"
+            [exclude-newer]
+            cutoff = "7d"
+            exemption = { ruff = "*" }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `exemption`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_merge_exclude_newer() {
+        let (config1, _) = TestConfig::from_toml_str(r#"exclude-newer = "7d""#).unwrap();
+        let (config2, _) = TestConfig::from_toml_str(
+            r#"
+            [exclude-newer]
+            cutoff = "1d"
+            exemptions = { ruff = "*" }
+            "#,
+        )
+        .unwrap();
+
+        // The value is replaced as a whole, not merged.
+        let merged = config1.clone().merge_config(&config2).unwrap();
+        assert_eq!(merged.exclude_newer, config2.exclude_newer);
+        let merged = config2.merge_config(&config1).unwrap();
+        assert_eq!(merged.exclude_newer, config1.exclude_newer);
+        let merged = config1
+            .clone()
+            .merge_config(&TestConfig::default())
+            .unwrap();
+        assert_eq!(merged.exclude_newer, config1.exclude_newer);
     }
 
     #[test]
@@ -763,13 +1196,13 @@ mod tests {
         config
             .set(
                 "s3-options.production-bucket",
-                Some(r#"{"endpoint-url": "https://s3.us-east-1.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.us-east-1.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
         config
             .set(
                 "s3-options.dev-bucket",
-                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "us-west-2", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://minio.dev.example.com", "region": "us-west-2", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
 
@@ -839,7 +1272,7 @@ mod tests {
         config
             .set(
                 "s3-options.company-bucket",
-                Some(r#"{"endpoint-url": "https://s3.company.com", "region": "company-region", "force-path-style": true}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.company.com", "region": "company-region", "addressing-style": "path"}"#.to_string()),
             )
             .unwrap();
         config
@@ -871,7 +1304,7 @@ mod tests {
         original_config
             .set(
                 "s3-options.test-bucket",
-                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "force-path-style": false}"#.to_string()),
+                Some(r#"{"endpoint-url": "https://s3.amazonaws.com", "region": "us-east-1", "addressing-style": "virtual-host"}"#.to_string()),
             )
             .unwrap();
 
@@ -975,6 +1408,7 @@ mod tests {
         assert!(keys.contains(&"tls-no-verify".to_string()));
         assert!(keys.contains(&"tls-root-certs".to_string()));
         assert!(keys.contains(&"mirrors".to_string()));
+        assert!(keys.contains(&"multichannels".to_string()));
     }
 
     #[test]
@@ -1088,7 +1522,7 @@ mod tests {
             PathBuf::from("/path/to/your/channels")
         );
         assert_ne!(
-            config.channel_config.channel_alias,
+            *config.channel_config.channel_alias,
             Url::parse("https://friendly.conda.server").unwrap()
         );
     }

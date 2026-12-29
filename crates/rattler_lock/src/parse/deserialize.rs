@@ -9,7 +9,7 @@ use pep440_rs::VersionSpecifiers;
 use rattler_conda_types::{PackageName, VersionWithSource};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_with::{DeserializeAs, serde_as};
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use crate::{
     Channel, CondaBinaryData, CondaPackageData, CondaSourceData, EnvironmentData, EnvironmentIndex,
@@ -68,8 +68,8 @@ impl TryFrom<&DeserializablePlatformData> for PlatformData {
 
     fn try_from(value: &DeserializablePlatformData) -> Result<Self, Self::Error> {
         let subdir = value.subdir.as_ref().map_or_else(
-            || rattler_conda_types::Platform::from_str(&value.name),
-            |s| rattler_conda_types::Platform::from_str(s),
+            || rattler_conda_types::Subdir::from_str(&value.name),
+            |s| rattler_conda_types::Subdir::from_str(s),
         )?;
 
         Ok(Self {
@@ -184,7 +184,7 @@ struct LegacyEnvironment {
     indexes: Option<PypiIndexes>,
     #[serde(default)]
     options: SolveOptions,
-    packages: BTreeMap<rattler_conda_types::Platform, Vec<LegacyPackageSelector>>,
+    packages: BTreeMap<rattler_conda_types::Subdir, Vec<LegacyPackageSelector>>,
 }
 
 impl<'de> DeserializeAs<'de, LegacyPackageData> for V5 {
@@ -353,23 +353,23 @@ enum LegacyPackageSelector {
     },
 }
 
-/// Parses a [`LockFile`] from a [`serde_yaml::Value`] for V4/V5 format.
+/// Parses a [`LockFile`] from a [`yaml_serde::Value`] for V4/V5 format.
 pub fn parse_from_document_v5(
     document: Value,
     version: FileFormatVersion,
 ) -> Result<LockFile, ParseCondaLockError> {
     let raw: DeserializableLockFileLegacy<V5> =
-        serde_yaml::from_value(document).map_err(ParseCondaLockError::ParseError)?;
+        yaml_serde::from_value(document).map_err(ParseCondaLockError::ParseError)?;
     parse_from_lock_legacy(version, raw, None)
 }
 
-/// Parses a [`LockFile`] from a [`serde_yaml::Value`] for V6 format.
+/// Parses a [`LockFile`] from a [`yaml_serde::Value`] for V6 format.
 pub fn parse_from_document_v6(
     document: Value,
     base_dir: Option<&Path>,
 ) -> Result<LockFile, ParseCondaLockError> {
     let raw: DeserializableLockFileLegacy<V6> =
-        serde_yaml::from_value(document).map_err(ParseCondaLockError::ParseError)?;
+        yaml_serde::from_value(document).map_err(ParseCondaLockError::ParseError)?;
     parse_from_lock_legacy(FileFormatVersion::V6, raw, base_dir)
 }
 
@@ -378,7 +378,7 @@ pub fn parse_from_document_v7(
     base_dir: Option<&Path>,
 ) -> Result<LockFile, ParseCondaLockError> {
     let raw: DeserializableLockFile<V7> =
-        serde_yaml::from_value::<DeserializableLockFile<V7>>(document)
+        yaml_serde::from_value::<DeserializableLockFile<V7>>(document)
             .map_err(ParseCondaLockError::ParseError)?;
     parse_from_lock(FileFormatVersion::V7, raw, base_dir)
 }
@@ -478,7 +478,7 @@ fn legacy_package_matches_selector(
     let record = package.record();
     name.is_none_or(|n| n == &record.name)
         && version.is_none_or(|v| v == &record.version)
-        && build.is_none_or(|b| b == record.build)
+        && build.is_none_or(|b| record.build == b)
         && subdir.is_none_or(|s| s == record.subdir)
 }
 
@@ -737,7 +737,7 @@ fn parse_from_lock_legacy<P>(
 
 /// Create a new `Vec<Platform>` from a legacy lock file.
 ///
-/// Iterate over the environments and take the `rattler_conda_types::Platform`
+/// Iterate over the environments and take the `rattler_conda_types::Subdir`
 /// listed there and turn those into `Platform`.
 fn create_legacy_platforms<P>(
     raw: &DeserializableLockFileLegacy<P>,
@@ -991,7 +991,7 @@ fn parse_from_lock<P>(
 fn resolve_package_selector(
     selector: DeserializablePackageSelector,
     env_name: &str,
-    platform: rattler_conda_types::Platform,
+    platform: rattler_conda_types::Subdir,
     selector_index: &[(SelectorId, PackageIndex)],
 ) -> Result<PackageIndex, ParseCondaLockError> {
     let (kind, id) = match selector {

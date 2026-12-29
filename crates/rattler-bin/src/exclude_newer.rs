@@ -34,23 +34,9 @@ impl ExcludeNewer {
             }
         }
     }
-
-    pub fn apply_to_package(
-        self,
-        exclude_newer: rattler_solve::ExcludeNewer,
-        package: rattler_conda_types::PackageName,
-        now: Timestamp,
-    ) -> rattler_solve::ExcludeNewer {
-        match self {
-            Self::Timestamp(timestamp) => exclude_newer.with_package_cutoff(package, timestamp),
-            Self::Duration(duration) => {
-                exclude_newer.with_package_duration_with_now(package, duration, now)
-            }
-        }
-    }
 }
 
-/// A named channel or package and its cutoff override.
+/// A named channel and its cutoff override.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedCutoff {
     pub name: String,
@@ -98,7 +84,7 @@ impl FromStr for ExcludeNewer {
                 .map_err(|_date_error| ParseExcludeNewerError)?;
             let timestamp = next_day
                 .at(0, 0, 0, 0)
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .map_err(|_timezone_error| ParseExcludeNewerError)?
                 .timestamp();
             return Ok(ExcludeNewer::Timestamp(timestamp));

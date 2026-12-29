@@ -1,6 +1,6 @@
 [package]
 name = "rattler_upload"
-version = "0.11.0"
+version = "0.18.1"
 edition.workspace = true
 authors = [
   "Wolf Vollprecht <w.vollprecht@gmail.com>",
@@ -8,7 +8,6 @@ authors = [
 ]
 description = "A crate to Upload conda packages to various channels."
 categories.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 readme.workspace = true
@@ -20,7 +19,7 @@ rustls = [
   "rattler_networking/rustls",
   "rattler_package_streaming/rustls",
   "sigstore-sign?/rustls",
-  "opendal?/reqwest-rustls-tls",
+  "opendal?/http-transport-reqwest",
 ]
 native-tls = [
   "reqwest/native-tls",
@@ -28,7 +27,7 @@ native-tls = [
   "rattler_package_streaming/native-tls",
   "sigstore-sign?/native-tls",
 ]
-s3 = ["rattler_networking/s3", "rattler_s3", "dep:opendal"]
+s3 = ["rattler_networking/s3", "rattler_s3", "rattler_s3/opendal", "dep:opendal"]
 sigstore-sign = ["dep:sigstore-sign", "dep:sigstore-trust-root"]
 
 [package.metadata.docs.rs]
@@ -41,8 +40,6 @@ hex = { workspace = true }
 rattler_networking = { workspace = true, features = ["rattler_config"] }
 rattler_redaction = { workspace = true, default-features = false }
 rattler_package_streaming = { workspace = true, default-features = false }
-rattler_config = { workspace = true, default-features = false }
-rattler_solve = { workspace = true }
 rattler_s3 = { workspace = true, optional = true, features = ["clap"] }
 miette = { workspace = true, features = ["fancy"] }
 clap = { workspace = true, features = ["env"] }
@@ -51,7 +48,6 @@ futures = { workspace = true }
 indicatif = { workspace = true }
 opendal = { workspace = true, optional = true, default-features = false, features = [
   "services-s3",
-  "executors-tokio",
 ] }
 reqwest-retry = { workspace = true }
 tokio-util = { workspace = true, features = ["codec", "compat"] }
@@ -63,7 +59,7 @@ reqwest = { workspace = true, default-features = false, features = [
 url = { workspace = true }
 tracing = { workspace = true }
 reqwest-middleware = { workspace = true, features = ["json"] }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 base64 = { workspace = true }
@@ -82,3 +78,4 @@ sha2 = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 opendal = { workspace = true, default-features = false, features = ["services-fs"] }
+opendal-executor-tokio = { workspace = true }

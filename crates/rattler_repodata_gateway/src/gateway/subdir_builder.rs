@@ -1,7 +1,8 @@
 use std::{path::Path, sync::Arc};
 
 use file_url::url_to_path;
-use rattler_conda_types::{Channel, Platform};
+use rattler_conda_types::{Channel, Subdir};
+use rattler_redaction::Redact;
 
 use crate::{
     GatewayError, Reporter, SourceConfig,
@@ -11,14 +12,14 @@ use crate::{
         error::SubdirNotFoundError,
         local_subdir::LocalSubdirClient,
         remote_subdir, sharded_subdir,
-        subdir::{Subdir, SubdirData},
+        subdir::{SubdirData, SubdirState},
     },
 };
 
 /// Builder for creating a `Subdir` instance.
 pub struct SubdirBuilder<'g> {
     channel: Channel,
-    platform: Platform,
+    platform: Subdir,
     reporter: Option<Arc<dyn Reporter>>,
     gateway: &'g GatewayInner,
     sharded_enabled: bool,
@@ -28,7 +29,7 @@ impl<'g> SubdirBuilder<'g> {
     pub fn new(
         gateway: &'g GatewayInner,
         channel: Channel,
-        platform: Platform,
+        platform: Subdir,
         reporter: Option<Arc<dyn Reporter>>,
         sharded_enabled: bool,
     ) -> Self {
@@ -41,7 +42,7 @@ impl<'g> SubdirBuilder<'g> {
         }
     }
 
-    pub async fn build(self) -> Result<Subdir, GatewayError> {
+    pub async fn build(self) -> Result<SubdirState, GatewayError> {
         let url = self.channel.platform_url(self.platform);
 
         let subdir_data = if url.scheme() == "file" {
@@ -66,7 +67,8 @@ impl<'g> SubdirBuilder<'g> {
                     Ok(client) => Some(client),
                     Err(GatewayError::SubdirNotFoundError(_)) => {
                         tracing::info!(
-                            "sharded repodata seems to be missing for {url}, falling back to repodata.json files",
+                            "sharded repodata seems to be missing for {}, falling back to repodata.json files",
+                            url.clone().redact(),
                         );
                         None
                     }
@@ -76,7 +78,8 @@ impl<'g> SubdirBuilder<'g> {
                         // `repodata.json`; if it is not, the fallback reports
                         // that itself, which is the more useful error.
                         tracing::info!(
-                            "no sharded repodata index is cached for {url}, falling back to repodata.json files",
+                            "no sharded repodata index is cached for {}, falling back to repodata.json files",
+                            url.clone().redact(),
                         );
                         None
                     }
@@ -100,8 +103,8 @@ impl<'g> SubdirBuilder<'g> {
         };
 
         match subdir_data {
-            Ok(client) => Ok(Subdir::Found(client)),
-            Err(GatewayError::SubdirNotFoundError(err)) if self.platform != Platform::NoArch => {
+            Ok(client) => Ok(SubdirState::Found(client)),
+            Err(GatewayError::SubdirNotFoundError(err)) if self.platform != Subdir::NoArch => {
                 // If the subdir was not found and the platform is not `noarch` we assume its
                 // just empty.
                 tracing::info!(
@@ -109,7 +112,7 @@ impl<'g> SubdirBuilder<'g> {
                     err.subdir,
                     err.channel.canonical_name()
                 );
-                Ok(Subdir::NotFound)
+                Ok(SubdirState::NotFound)
             }
             Err(GatewayError::FetchRepoDataError(FetchRepoDataError::NotFound(err))) => {
                 Err(Box::new(SubdirNotFoundError {
@@ -157,6 +160,7 @@ impl<'g> SubdirBuilder<'g> {
             #[cfg(not(target_arch = "wasm32"))]
             sharded_subdir::ShardCachePolicy {
                 action: _source_config.cache_action,
+                freshness: _source_config.cache_freshness,
                 missing_shards_are_empty: _source_config.missing_shards_are_empty,
             },
             self.gateway.concurrent_requests_semaphore.clone(),

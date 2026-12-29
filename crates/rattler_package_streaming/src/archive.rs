@@ -36,7 +36,7 @@
 //!
 //! // One streaming pass over the payload, aborted after the last hit.
 //! let files = archive
-//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.clone()))
+//!     .read_files(paths.paths.iter().map(|entry| entry.relative_path.as_str()))
 //!     .await
 //!     .unwrap();
 //! # drop(files);
@@ -66,6 +66,7 @@ use tracing::debug;
 use url::Url;
 
 use crate::ExtractError;
+use crate::conda::{CondaMemberSelector, CondaZipSection};
 
 /// Bytes fetched from the end of a remote archive on open: enough for the
 /// ZIP central directory, with the surplus acting as a cache that often
@@ -104,11 +105,11 @@ impl Section {
         }
     }
 
-    /// The file name prefix of the ZIP member holding this section.
-    pub(crate) fn zip_prefix(self) -> &'static str {
+    /// The corresponding `.conda` ZIP tar section.
+    pub(crate) fn conda_zip_section(self) -> CondaZipSection {
         match self {
-            Section::Info => "info-",
-            Section::Content => "pkg-",
+            Section::Info => CondaZipSection::Info,
+            Section::Content => CondaZipSection::Pkg,
         }
     }
 }
@@ -179,6 +180,7 @@ pub enum ArchiveAccess {
 #[derive(Debug, Clone)]
 struct MemberSpan {
     name: String,
+    section: Option<CondaZipSection>,
     /// Offset of the member's local file header.
     header_offset: u64,
     /// Size of the stored (uncompressed) member data.
@@ -288,9 +290,9 @@ impl SectionEntry {
         }
     }
 
-    /// Returns the declared entry size.
+    /// Returns the entry size, including any pax `size` override.
     pub fn size(&self) -> Result<u64, ExtractError> {
-        Ok(self.inner.header().size()?)
+        Ok(self.inner.effective_size())
     }
 
     /// Returns the raw link target for a symbolic or hard link.
@@ -892,6 +894,7 @@ fn collect_members(
     archive_size: u64,
 ) -> Result<Vec<MemberSpan>, ExtractError> {
     let entries = zip.entries();
+    let mut selector = CondaMemberSelector::default();
     let mut members = Vec::with_capacity(entries.len());
     for entry in entries {
         let name = entry
@@ -901,11 +904,13 @@ fn collect_members(
                 ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             })?
             .to_owned();
-        if name.ends_with(".tar.zst") && entry.compression() != Compression::Stored {
+        let section = selector.visit(&name)?;
+        if section.is_some() && entry.compression() != Compression::Stored {
             return Err(ExtractError::UnsupportedCompressionMethod);
         }
         members.push(MemberSpan {
             name,
+            section,
             header_offset: entry.header_offset(),
             size: entry.compressed_size(),
             end: archive_size,
@@ -923,10 +928,10 @@ fn find_section_member(
     members: &[MemberSpan],
     section: Section,
 ) -> Result<&MemberSpan, ExtractError> {
-    let prefix = section.zip_prefix();
+    let target = section.conda_zip_section();
     members
         .iter()
-        .find(|m| m.name.starts_with(prefix) && m.name.ends_with(".tar.zst"))
+        .find(|m| m.section == Some(target))
         .ok_or(ExtractError::MissingComponent)
 }
 
@@ -938,8 +943,7 @@ fn describe_link(entry: &SectionEntry) -> Result<Option<String>, ExtractError> {
     }
     let target = entry
         .link_target()?
-        .map(|target| target.display().to_string())
-        .unwrap_or_default();
+        .map_or_default(|target| target.display().to_string());
     Ok(Some(format!(
         "'{}' (links to '{target}')",
         entry.path().display()
@@ -956,8 +960,7 @@ pub(crate) async fn read_raw_entry_contents<R: AsyncRead + Unpin>(
         let path = normalize(&entry.path()?)?.into_owned();
         let target = entry
             .link_name()?
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_default();
+            .map_or_default(std::borrow::Cow::into_owned);
         return Err(ExtractError::LinksNotFollowed(vec![format!(
             "'{}' (links to '{}')",
             path.display(),
@@ -965,7 +968,7 @@ pub(crate) async fn read_raw_entry_contents<R: AsyncRead + Unpin>(
         )]));
     }
 
-    let size = entry.header().size()?;
+    let size = entry.effective_size();
     let mut buf = Vec::with_capacity(size.min(MAX_PREALLOC) as usize);
     entry.read_to_end(&mut buf).await?;
     Ok(buf)

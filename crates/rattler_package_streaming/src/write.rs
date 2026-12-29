@@ -196,7 +196,9 @@ fn write_zst_archive<W: Write>(
     let compression_level = compression_level.to_zstd_level()?;
     let mut zst_encoder = zstd::Encoder::new(writer, compression_level)?;
     #[cfg(not(target_arch = "wasm32"))]
-    zst_encoder.multithread(num_threads.unwrap_or_else(|| num_cpus::get() as u32))?;
+    zst_encoder.multithread(num_threads.unwrap_or_else(|| {
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as u32
+    }))?;
     // mark as "used" to avoid "unused" warning
     #[cfg(target_arch = "wasm32")]
     let _ = num_threads;
@@ -255,7 +257,7 @@ pub fn write_conda_package<W: Write + Seek>(
     let mut outer_archive = zip::ZipWriter::new(writer);
 
     let last_modified_time = if let Some(time) = timestamp {
-        let dt = time.to_zoned(TimeZone::UTC).datetime();
+        let dt = time.to_zoned_datetime(TimeZone::UTC).datetime();
         DateTime::from_date_and_time(
             dt.year() as u16,
             dt.month() as u8,

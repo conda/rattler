@@ -18,6 +18,7 @@ use tokio_util::io::StreamReader;
 use url::Url;
 
 use crate::ExtractError;
+use crate::conda::CondaMemberSelector;
 use crate::tokio::async_read::get_file_from_tar_archive;
 
 /// Stream the full package response and extract a single file by path.
@@ -40,15 +41,9 @@ pub async fn fetch_file_from_remote_full_download(
         .map_err(|e| ExtractError::ReqwestError(e.into()))?;
 
     // Convert the response body into an AsyncRead stream (same pattern as reqwest/tokio.rs)
-    let byte_stream = response.bytes_stream().map_err(|err| {
-        if err.is_body() {
-            std::io::Error::new(std::io::ErrorKind::Interrupted, err)
-        } else if err.is_decode() {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, err)
-        } else {
-            std::io::Error::other(err)
-        }
-    });
+    let byte_stream = response
+        .bytes_stream()
+        .map_err(super::body_stream_error_to_io);
     let stream_reader = StreamReader::new(byte_stream);
 
     let content = match archive_type {
@@ -65,7 +60,9 @@ pub async fn fetch_file_from_remote_full_download(
             let mut zip_reader = ZipFileReader::new(&mut buf_reader);
 
             let mut found: Option<Vec<u8>> = None;
-            let prefix = crate::archive::Section::containing(target_path).zip_prefix();
+            let mut selector = CondaMemberSelector::default();
+            let target_section =
+                crate::archive::Section::containing(target_path).conda_zip_section();
 
             while let Some(mut entry) = zip_reader
                 .next_with_entry()
@@ -75,18 +72,18 @@ pub async fn fetch_file_from_remote_full_download(
                 let filename = entry.reader().entry().filename().as_str().map_err(|e| {
                     ExtractError::IoError(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                 })?;
-
-                if filename.starts_with(prefix) && filename.ends_with(".tar.zst") {
+                if selector.visit(filename)? == Some(target_section) {
                     // Bridge the entry reader back from futures → tokio
                     let compat_entry = entry.reader_mut().compat();
                     let buf_entry = tokio::io::BufReader::new(compat_entry);
                     let decoder = ZstdDecoder::new(buf_entry);
                     let mut archive = tokio_tar::Archive::new(decoder);
                     found = get_file_from_tar_archive(&mut archive, target_path).await?;
-                    break;
                 }
 
-                // Skip to the next entry (required by async_zip API)
+                // Keep reading local headers after the target member, so a
+                // later member the selector rejects is not missed. Skipping
+                // to the next entry is required by the async_zip API.
                 (.., zip_reader) = entry
                     .skip()
                     .await

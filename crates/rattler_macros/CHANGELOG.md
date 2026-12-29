@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2](https://github.com/conda/rattler/compare/rattler_macros-v1.3.1...rattler_macros-v1.3.2) - 2026-12-02
+
+### Other
+
+- *(ci)* Update dependency rust-src to ~=1.100.0 ([#3259](https://github.com/conda/rattler/pull/3259))
+
+## [1.3.1](https://github.com/conda/rattler/compare/rattler_macros-v1.3.0...rattler_macros-v1.3.1) - 2026-11-06
+
+### Other
+
+- update Cargo.toml dependencies
+
+## [1.3.0](https://github.com/conda/rattler/compare/rattler_macros-v1.2.0...rattler_macros-v1.3.0) - 2026-10-05
+
+### Added
+
+- add rattler_virtual_package_detectors ([#2863](https://github.com/conda/rattler/pull/2863))
+
 ## [1.2.0](https://github.com/conda/rattler/compare/rattler_macros-v1.1.2...rattler_macros-v1.2.0) - 2026-09-23
 
 ### Added

@@ -21,8 +21,8 @@ pub(super) fn solve_conditional_dependencies<T: SolverImpl + Default>() {
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     run_solver_cases::<T>(&[
@@ -82,8 +82,8 @@ pub(super) fn solve_complex_conditional_dependencies<T: SolverImpl + Default>() 
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     run_solver_cases::<T>(&[
@@ -156,8 +156,8 @@ pub(super) fn solve_conditional_root_requirement_satisfied<T: SolverImpl + Defau
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     SolverCase::new("conditional root spec includes package when condition satisfied")
@@ -177,8 +177,8 @@ pub(super) fn solve_conditional_root_requirement_not_satisfied<T: SolverImpl + D
     // Only __unix is present, but spec requires __win
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     SolverCase::new("conditional root spec excludes package when condition not satisfied")
@@ -197,13 +197,13 @@ pub(super) fn solve_conditional_root_requirement_with_logic<T: SolverImpl + Defa
 
     let unix_virtual = GenericVirtualPackage {
         name: "__unix".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
     let linux_virtual = GenericVirtualPackage {
         name: "__linux".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     SolverCase::new(
@@ -221,7 +221,7 @@ pub(super) fn solve_conditional_root_requirement_with_logic<T: SolverImpl + Defa
 pub(super) fn rattler_issue_1917_platform_conditionals<T: SolverImpl + Default>() {
     use rattler_conda_types::Version;
 
-    // Platform-specific conditional dependencies
+    // Subdir-specific conditional dependencies
     // Package declares platform-specific deps that should resolve when virtual package is present
     let platform_pkg = PackageBuilder::new("package")
         .version("1.0.0")
@@ -244,20 +244,20 @@ pub(super) fn rattler_issue_1917_platform_conditionals<T: SolverImpl + Default>(
 
     let osx_virtual = GenericVirtualPackage {
         name: "__osx".parse().unwrap(),
-        version: Version::from_str("15.6.1").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("15.6.1", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     let linux_virtual = GenericVirtualPackage {
         name: "__linux".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     let win_virtual = GenericVirtualPackage {
         name: "__win".parse().unwrap(),
-        version: Version::from_str("0").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("0", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     run_solver_cases::<T>(&[
@@ -336,8 +336,8 @@ pub(super) fn rattler_issue_1917_version_conditionals<T: SolverImpl + Default>()
 
     let osx_virtual = GenericVirtualPackage {
         name: "__osx".parse().unwrap(),
-        version: Version::from_str("15.6.1").unwrap(),
-        build_string: "0".to_string(),
+        version: Version::from_str("15.6.1", ParseStrictness::Strict).unwrap(),
+        build_string: "0".parse::<BuildString>().unwrap(),
     };
 
     run_solver_cases::<T>(&[
@@ -369,5 +369,32 @@ pub(super) fn rattler_issue_1917_version_conditionals<T: SolverImpl + Default>()
             .virtual_packages(vec![osx_virtual])
             .expect_present([&conditional_dep_pkg, &side_dep_v01])
             .expect_absent([&package, &osx_dep, &linux_dep, &win_dep, &side_dep_v02]),
+    ]);
+}
+
+/// A condition's channel binds like a dependency's. Root requirements are
+/// channel-specific, and their conditions follow them.
+pub(super) fn solve_conditional_root_requirement_binds_channel<T: SolverImpl + Default>() {
+    let python = PackageBuilder::new("python")
+        .version("3.9.0")
+        .channel("https://conda.anaconda.org/chan-a/")
+        .build();
+    let numpy = PackageBuilder::new("numpy")
+        .version("1.0.0")
+        .channel("https://conda.anaconda.org/chan-a/")
+        .build();
+
+    run_solver_cases::<T>(&[
+        SolverCase::new(
+            "conditional root spec accepts a condition on the selected package's channel",
+        )
+        .repository([python.clone(), numpy.clone()])
+        .specs(["python", r#"numpy[when="chan-a::python"]"#])
+        .expect_present([&python, &numpy]),
+        SolverCase::new("conditional root spec rejects a condition on another channel")
+            .repository([python.clone(), numpy.clone()])
+            .specs(["python", r#"numpy[when="chan-b::python"]"#])
+            .expect_present([&python])
+            .expect_absent([&numpy]),
     ]);
 }

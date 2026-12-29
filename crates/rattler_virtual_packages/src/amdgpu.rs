@@ -28,7 +28,7 @@
 
 use std::{fmt, str::FromStr, sync::LazyLock};
 
-use rattler_conda_types::Version;
+use rattler_conda_types::{ParseStrictness, Version};
 
 /// The AMDGPU ISA version of a device, e.g. `9.0.10` for `gfx90a` or `11.5.1` for `gfx1151`.
 ///
@@ -89,7 +89,7 @@ impl AmdGpuArchInfo {
 
     /// Converts the ISA version into the [`Version`] used for the `__amdgpu_arch` virtual package.
     pub fn to_version(self) -> Version {
-        Version::from_str(&self.to_string())
+        Version::from_str(&self.to_string(), ParseStrictness::Strict)
             .expect("three dot separated decimal integers are a valid version")
     }
 }
@@ -675,7 +675,10 @@ mod test {
     fn isa_version_round_trips_through_version_string() {
         let info = arch(9, 0, 10);
         assert_eq!(info.to_string(), "9.0.10");
-        assert_eq!(info.to_version(), Version::from_str("9.0.10").unwrap());
+        assert_eq!(
+            info.to_version(),
+            Version::from_str("9.0.10", ParseStrictness::Strict).unwrap()
+        );
         assert_eq!("9.0.10".parse::<AmdGpuArchInfo>(), Ok(info));
         assert_eq!("11.05.1".parse::<AmdGpuArchInfo>(), Ok(arch(11, 5, 1)));
 

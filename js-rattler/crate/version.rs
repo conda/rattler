@@ -1,9 +1,10 @@
-use rattler_conda_types::{Version, VersionBumpType};
-use std::{cmp::Ordering, str::FromStr};
+use rattler_conda_types::{ParseStrictness, Version, VersionBumpType};
+use std::cmp::Ordering;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::JsResult;
+use crate::parse_strictness::JsParseStrictness;
 
 /// This class implements an order relation between version strings. Version
 /// strings can contain the usual alphanumeric characters (A-Za-z0-9), separated
@@ -46,8 +47,17 @@ impl JsVersion {
     pub fn new(
         #[wasm_bindgen(param_description = "The string representation of the version.")]
         version: &str,
+        #[wasm_bindgen(
+            param_description = "The strictness of the parser. Defaults to `\"lenient\"`, which reads `-` as `_`. `\"strict\"` rejects `-`."
+        )]
+        parse_strictness: Option<JsParseStrictness>,
     ) -> JsResult<Self> {
-        let version = Version::from_str(version)?;
+        let parse_strictness = parse_strictness
+            .map(TryFrom::try_from)
+            .transpose()?
+            .unwrap_or(ParseStrictness::Lenient);
+
+        let version = Version::from_str(version, parse_strictness)?;
         Ok(version.into())
     }
 

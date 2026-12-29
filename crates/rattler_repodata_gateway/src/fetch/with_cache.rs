@@ -24,10 +24,10 @@ use url::Url;
 use crate::{
     Reporter,
     fetch::{
-        CacheAction, FetchRepoDataError, RepoDataNotFoundError, Variant,
+        CacheAction, CacheFreshness, FetchRepoDataError, RepoDataNotFoundError, Variant,
         cache::{CacheHeaders, Expiring, RepoDataState},
     },
-    reporter::{DownloadReporter, ResponseReporterExt},
+    reporter::{DownloadProgressGuard, DownloadReporter, ResponseReporterExt},
     utils::{AsyncEncoding, Encoding, LockedFile},
 };
 
@@ -38,6 +38,9 @@ pub struct FetchRepoDataOptions {
     /// How to use the cache. By default it will cache and reuse downloaded
     /// repodata.json (if the server allows it).
     pub cache_action: CacheAction,
+
+    /// Controls how long cached repodata is considered fresh.
+    pub cache_freshness: CacheFreshness,
 
     /// Determines which variant to download. See [`Variant`] for more
     /// information.
@@ -58,6 +61,7 @@ impl Default for FetchRepoDataOptions {
     fn default() -> Self {
         Self {
             cache_action: CacheAction::default(),
+            cache_freshness: CacheFreshness::default(),
             variant: Variant::default(),
             zstd_enabled: true,
             bz2_enabled: true,
@@ -131,6 +135,7 @@ async fn repodata_from_file(
             cache_control: None,
         },
         cache_last_modified: SystemTime::now(),
+        cache_last_validated: Some(SystemTime::now()),
         blake2_hash: None,
         has_zst: None,
         has_bz2: None,
@@ -193,7 +198,7 @@ pub async fn fetch_repo_data(
     let cache_state_path = cache_path.join(format!("{cache_key}.info.json"));
 
     // Lock all files that have to do with that cache key
-    let lock_file_path = cache_path.join(format!("{}.lock", &cache_key));
+    let lock_file_path = cache_path.join(format!("{cache_key}.lock"));
     let lock_file =
         tokio::task::spawn_blocking(move || LockedFile::open_rw(lock_file_path, "repodata cache"))
             .await?
@@ -220,7 +225,12 @@ pub async fn fetch_repo_data(
         let owned_cache_path = cache_path.clone();
         let owned_cache_key = cache_key.clone();
         let cache_state = tokio::task::spawn_blocking(move || {
-            validate_cached_state(&owned_cache_path, &owned_subdir_url, &owned_cache_key)
+            validate_cached_state(
+                &owned_cache_path,
+                &owned_subdir_url,
+                &owned_cache_key,
+                options.cache_freshness,
+            )
         })
         .await?;
         match (cache_state, options.cache_action) {
@@ -244,7 +254,7 @@ pub async fn fetch_repo_data(
                 // OR, The cache doesn't match the repodata.json that is on disk. This means the
                 // cache is not usable.
                 // OR, No cache available at all, and we cant refresh the data.
-                return Err(FetchRepoDataError::NoCacheAvailable(subdir_url.clone()));
+                return Err(FetchRepoDataError::NoCacheAvailable(subdir_url.redact()));
             }
             (
                 ValidatedCacheState::OutOfDate(cache_state)
@@ -318,7 +328,7 @@ pub async fn fetch_repo_data(
         candidates.remove(0);
 
         // Construct the HTTP request
-        tracing::debug!("fetching '{}'", &repo_data_url);
+        tracing::debug!("fetching '{}'", repo_data_url.clone().redact());
         let request_builder = client.client().get(repo_data_url.clone());
 
         let mut headers = HeaderMap::default();
@@ -347,10 +357,12 @@ pub async fn fetch_repo_data(
             cache_headers.add_to_request(&mut headers);
         }
         // Send the request and wait for a reply
-        let download_reporter = reporter
-            .as_deref()
-            .and_then(|reporter| reporter.download_reporter())
-            .map(|r| (r, r.on_download_start(&repo_data_url)));
+        let download = DownloadProgressGuard::start(
+            reporter
+                .as_deref()
+                .and_then(|reporter| reporter.download_reporter()),
+            &repo_data_url,
+        );
 
         let (client, request) = request_builder.headers(headers).build_split();
         let request = request.expect("must have a valid request at this point");
@@ -358,22 +370,34 @@ pub async fn fetch_repo_data(
         loop {
             let request_start_time = SystemTime::now();
             let response = match client.execute(request.try_clone().unwrap()).await {
-                Ok(response) if response.status() == StatusCode::NOT_FOUND => {
-                    let unavailable = Some(Expiring {
-                        value: false,
-                        last_checked: jiff::Timestamp::now(),
-                    });
-                    match content_encoding {
-                        Encoding::Zst => variant_availability.has_zst = unavailable,
-                        Encoding::Bz2 => variant_availability.has_bz2 = unavailable,
-                        _ => {}
+                Ok(response) => match response.error_for_status() {
+                    Ok(response) => response,
+                    Err(err) => {
+                        // A compressed variant that cannot be fetched is skipped in favor of
+                        // the next candidate, but only a 404 proves that it doesn't exist.
+                        let is_not_found = err.status() == Some(StatusCode::NOT_FOUND);
+                        let availability = is_not_found.then(|| Expiring {
+                            value: false,
+                            last_checked: jiff::Timestamp::now(),
+                        });
+                        match content_encoding {
+                            Encoding::Zst => variant_availability.has_zst = availability,
+                            Encoding::Bz2 => variant_availability.has_bz2 = availability,
+                            Encoding::Passthrough | Encoding::GZip => {
+                                if !is_not_found {
+                                    return Err(err.into());
+                                }
+                            }
+                        }
+                        tracing::debug!(
+                            "'{}' could not be fetched: {:?}",
+                            repo_data_url.clone().redact(),
+                            err.status()
+                        );
+                        last_not_found = Some(RepoDataNotFoundError::from(err));
+                        continue 'candidates;
                     }
-                    last_not_found = Some(RepoDataNotFoundError::from(
-                        response.error_for_status().unwrap_err(),
-                    ));
-                    continue 'candidates;
-                }
-                Ok(response) => response.error_for_status()?,
+                },
                 Err(e) => {
                     return Err(FetchRepoDataError::from(e));
                 }
@@ -383,12 +407,25 @@ pub async fn fetch_repo_data(
             if response.status() == StatusCode::NOT_MODIFIED {
                 tracing::debug!("repodata was unmodified");
 
-                // Update the cache on disk with any new findings.
+                // Update the cache on disk with any new findings. Headers sent
+                // with the `304` replace the stored ones, others are kept.
+                let cache_state = cache_state.expect("we must have had a cache, otherwise we wouldn't know the previous state of the cache");
+                let refreshed_headers = CacheHeaders::from(&response);
                 let cache_state = RepoDataState {
                     url: repo_data_url,
+                    cache_headers: CacheHeaders {
+                        etag: refreshed_headers.etag.or(cache_state.cache_headers.etag),
+                        last_modified: refreshed_headers
+                            .last_modified
+                            .or(cache_state.cache_headers.last_modified),
+                        cache_control: refreshed_headers
+                            .cache_control
+                            .or(cache_state.cache_headers.cache_control),
+                    },
+                    cache_last_validated: Some(SystemTime::now()),
                     has_zst: variant_availability.has_zst,
                     has_bz2: variant_availability.has_bz2,
-                    ..cache_state.expect("we must have had a cache, otherwise we wouldn't know the previous state of the cache")
+                    ..cache_state
                 };
 
                 let cache_state = tokio::task::spawn_blocking(move || {
@@ -431,15 +468,13 @@ pub async fn fetch_repo_data(
                 response,
                 content_encoding,
                 &cache_path,
-                download_reporter,
+                download.reporter(),
             )
             .await;
 
             match stream_result {
                 Ok((file, hash)) => {
-                    if let Some((reporter, index)) = download_reporter {
-                        reporter.on_download_complete(&response_url, index);
-                    }
+                    download.finish(&response_url);
                     break 'candidates (repo_data_url, file, hash, cache_headers);
                 }
                 Err(FetchRepoDataError::FailedToDownload(url, err)) => {
@@ -498,6 +533,7 @@ pub async fn fetch_repo_data(
             .modified()
             .map_err(FetchRepoDataError::FailedToGetMetadata)?,
         cache_size: repo_data_json_metadata.len(),
+        cache_last_validated: Some(SystemTime::now()),
         blake2_hash: Some(blake2_hash),
         has_zst: variant_availability.has_zst,
         has_bz2: variant_availability.has_bz2,
@@ -562,8 +598,8 @@ async fn stream_and_decode_to_file(
     );
 
     // Construct a temporary file
-    let temp_file =
-        NamedTempFile::new_in(temp_dir).map_err(FetchRepoDataError::FailedToCreateTemporaryFile)?;
+    let temp_file = rattler_conda_types::utils::shared_tempfile_in(temp_dir)
+        .map_err(FetchRepoDataError::FailedToCreateTemporaryFile)?;
 
     // Clone the file handle and create a hashing writer so we can compute a hash
     // while the content is being written to disk.
@@ -626,7 +662,7 @@ pub async fn check_variant_availability(
 ) -> VariantAvailability {
     // Determine from the cache which variant are available. This is currently
     // cached for a maximum of 14 days.
-    let expiration_duration = jiff::Span::new().days(14);
+    let expiration_duration = jiff::SignedDuration::from_hours(14 * 24);
     let has_zst = if options.zstd_enabled {
         cache_state
             .and_then(|state| state.has_zst.as_ref())
@@ -653,13 +689,7 @@ pub async fn check_variant_availability(
             // The last cached value was valid, so we simply copy that
             ready(cache_state.and_then(|state| state.has_zst.clone())).left_future()
         }
-        None => async {
-            Some(Expiring {
-                value: check_valid_download_target(&zst_repodata_url, client).await,
-                last_checked: jiff::Timestamp::now(),
-            })
-        }
-        .right_future(),
+        None => check_valid_download_target(&zst_repodata_url, client).right_future(),
     };
 
     // Create a future to determine if bz2 is available. We only check this if we
@@ -678,10 +708,7 @@ pub async fn check_variant_availability(
                     // The last cached value was value so we simply copy that.
                     cache_state.and_then(|state| state.has_bz2.clone())
                 }
-                None => Some(Expiring {
-                    value: check_valid_download_target(&bz2_repodata_url, client).await,
-                    last_checked: jiff::Timestamp::now(),
-                }),
+                None => check_valid_download_target(&bz2_repodata_url, client).await,
             }
         }
         .left_future()
@@ -695,38 +722,59 @@ pub async fn check_variant_availability(
 }
 
 /// Performs a HEAD request on the given URL to see if it is available.
-async fn check_valid_download_target(url: &Url, client: &LazyClient) -> bool {
-    tracing::debug!("checking availability of '{url}'");
+///
+/// Returns `None` if the check was inconclusive, for example because of a
+/// network failure or a `503` response. Such a result may be temporary so it
+/// must not be cached.
+async fn check_valid_download_target(url: &Url, client: &LazyClient) -> Option<Expiring<bool>> {
+    let redacted_url = url.clone().redact();
+    tracing::debug!("checking availability of '{redacted_url}'");
 
-    if url.scheme() == "file" {
+    let is_available = if url.scheme() == "file" {
         // If the url is a file url we can simply check if the file exists.
         let path = url.to_file_path().unwrap();
-        let exists = fs_err::tokio::metadata(path).await.is_ok();
-        tracing::debug!(
-            "'{url}' seems to be {}",
-            if exists { "available" } else { "unavailable" }
-        );
-        exists
+        match fs_err::tokio::metadata(path).await {
+            Ok(_) => Some(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
+            Err(e) => {
+                tracing::warn!(
+                    "failed to determine if '{redacted_url}' exists: {e}. Assuming its unavailable.."
+                );
+                None
+            }
+        }
     } else {
         // Otherwise, perform a HEAD request to determine whether the url seems valid.
         match client.client().head(url.clone()).send().await {
+            Ok(response) if response.status().is_success() => Some(true),
+            Ok(response) if response.status() == StatusCode::NOT_FOUND => Some(false),
             Ok(response) => {
-                if response.status().is_success() {
-                    tracing::debug!("'{url}' seems to be available");
-                    true
-                } else {
-                    tracing::debug!("'{url}' seems to be unavailable");
-                    false
-                }
+                tracing::debug!(
+                    "HEAD request on '{redacted_url}' returned {}. Assuming its unavailable for now..",
+                    response.status()
+                );
+                None
             }
             Err(e) => {
                 tracing::warn!(
-                    "failed to perform HEAD request on '{url}': {e}. Assuming its unavailable.."
+                    "failed to perform HEAD request on '{redacted_url}': {}. Assuming its unavailable..",
+                    e.redact()
                 );
-                false
+                None
             }
         }
-    }
+    };
+
+    is_available.map(|value| {
+        tracing::debug!(
+            "'{redacted_url}' seems to be {}",
+            if value { "available" } else { "unavailable" }
+        );
+        Expiring {
+            value,
+            last_checked: jiff::Timestamp::now(),
+        }
+    })
 }
 
 // Ensures that the URL contains a trailing slash. This is important for the
@@ -771,6 +819,7 @@ fn validate_cached_state(
     cache_path: &Path,
     subdir_url: &Url,
     cache_key: &str,
+    cache_freshness: CacheFreshness,
 ) -> ValidatedCacheState {
     let repo_data_json_path = cache_path.join(format!("{cache_key}.json"));
     let cache_state_path = cache_path.join(format!("{cache_key}.info.json"));
@@ -870,13 +919,31 @@ fn validate_cached_state(
     }
 
     // Determine the age of the cache
-    let cache_age = match SystemTime::now().duration_since(cache_last_modified) {
+    let cache_age = match SystemTime::now().duration_since(
+        cache_state
+            .cache_last_validated
+            .unwrap_or(cache_last_modified),
+    ) {
         Ok(duration) => duration,
         Err(e) => {
             tracing::warn!("failed to determine cache age: {e}. Ignoring cached files...");
             return ValidatedCacheState::Mismatched(cache_state);
         }
     };
+
+    match cache_freshness {
+        CacheFreshness::AlwaysRevalidate => {
+            return ValidatedCacheState::OutOfDate(cache_state);
+        }
+        CacheFreshness::Override(max_age) => {
+            return if cache_age < max_age {
+                ValidatedCacheState::UpToDate(cache_state)
+            } else {
+                ValidatedCacheState::OutOfDate(cache_state)
+            };
+        }
+        CacheFreshness::HttpCacheControl => {}
+    }
 
     // Parse the cache control header, and determine if the cache is out of date or
     // not.
@@ -940,6 +1007,7 @@ mod test {
             Arc,
             atomic::{AtomicUsize, Ordering},
         },
+        time::{Duration, SystemTime},
     };
 
     use assert_matches::assert_matches;
@@ -947,7 +1015,7 @@ mod test {
         Router,
         body::Body,
         extract::State,
-        http::{Request, StatusCode},
+        http::{Method, Request, StatusCode},
         middleware,
         middleware::Next,
         response::{IntoResponse, Response},
@@ -962,12 +1030,13 @@ mod test {
     use tempfile::TempDir;
     use tokio::{io::AsyncWriteExt, sync::Mutex};
     use tokio_util::io::ReaderStream;
+    use tower_http::services::ServeDir;
     use url::Url;
 
     use crate::{
         DownloadReporter, Reporter,
         fetch::{
-            FetchRepoDataError, RepoDataNotFoundError,
+            CacheAction, CacheFreshness, FetchRepoDataError, RepoDataNotFoundError,
             cache::{CacheHeaders, RepoDataState},
             with_cache::{
                 CacheResult, CachedRepoData, FetchRepoDataOptions, ValidatedCacheState,
@@ -1022,6 +1091,10 @@ mod test {
     }
 
     fn validate_cache_with_cache_control(cache_control: &str) -> ValidatedCacheState {
+        validate_cache(cache_control, CacheFreshness::HttpCacheControl)
+    }
+
+    fn validate_cache(cache_control: &str, cache_freshness: CacheFreshness) -> ValidatedCacheState {
         let cache_dir = TempDir::new().unwrap();
         let cache_key = "test-cache";
         let repo_data_path = cache_dir.path().join(format!("{cache_key}.json"));
@@ -1037,6 +1110,7 @@ mod test {
                 cache_control: Some(cache_control.to_string()),
             },
             cache_last_modified: metadata.modified().unwrap(),
+            cache_last_validated: Some(metadata.modified().unwrap()),
             cache_size: metadata.len(),
             blake2_hash: None,
             has_zst: None,
@@ -1045,7 +1119,7 @@ mod test {
         .to_path(&cache_dir.path().join(format!("{cache_key}.info.json")))
         .unwrap();
 
-        validate_cached_state(cache_dir.path(), &subdir_url, cache_key)
+        validate_cached_state(cache_dir.path(), &subdir_url, cache_key, cache_freshness)
     }
 
     #[test]
@@ -1057,6 +1131,25 @@ mod test {
         assert_matches!(
             validate_cache_with_cache_control("private, max-age=30"),
             ValidatedCacheState::UpToDate(_)
+        );
+    }
+
+    #[test]
+    fn test_cache_freshness_overrides_http_headers() {
+        assert_matches!(
+            validate_cache(
+                "no-cache",
+                CacheFreshness::Override(Duration::from_secs(30))
+            ),
+            ValidatedCacheState::UpToDate(_)
+        );
+        assert_matches!(
+            validate_cache("max-age=3600", CacheFreshness::AlwaysRevalidate),
+            ValidatedCacheState::OutOfDate(_)
+        );
+        assert_matches!(
+            validate_cache("max-age=3600", CacheFreshness::Override(Duration::ZERO)),
+            ValidatedCacheState::OutOfDate(_)
         );
     }
 
@@ -1112,11 +1205,11 @@ mod test {
         let server = SimpleChannelServer::new(subdir_path.path()).await;
 
         // Download the data from the channel with an empty cache.
-        let cache_dir = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap().keep();
         let result = fetch_repo_data(
             server.url(),
             LazyClient::default(),
-            cache_dir.keep(),
+            cache_dir.clone(),
             FetchRepoDataOptions::default(),
             None,
         )
@@ -1128,9 +1221,20 @@ mod test {
             hex!("a1861e448e4a62b88dce47c95351bfbe7fc22451a73f89a09d782492540e0675")[..]
         );
         assert_eq!(
-            std::fs::read_to_string(result.repo_data_json_path).unwrap(),
+            std::fs::read_to_string(&result.repo_data_json_path).unwrap(),
             FAKE_REPO_DATA
         );
+
+        // The cache may be shared, so it must respect the umask like
+        // `File::create`.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            let reference = cache_dir.join("reference");
+            std::fs::File::create(&reference).unwrap();
+            assert_eq!(mode(&result.repo_data_json_path), mode(&reference));
+        }
     }
 
     #[tracing_test::traced_test]
@@ -1191,6 +1295,107 @@ mod test {
         .unwrap();
 
         assert_matches!(cache_result, CacheResult::CacheOutdated);
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn revalidation_refreshes_the_override_ttl() {
+        let subdir_path = TempDir::new().unwrap();
+        std::fs::write(subdir_path.path().join("repodata.json"), FAKE_REPO_DATA).unwrap();
+        let server = SimpleChannelServer::new(subdir_path.path()).await;
+        let cache_dir = TempDir::new().unwrap();
+        let fetch = |cache_freshness| {
+            fetch_repo_data(
+                server.url(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+        };
+        let ttl = CacheFreshness::Override(Duration::from_secs(3600));
+
+        let downloaded = fetch(CacheFreshness::default()).await.unwrap();
+        let state_path = cache_dir.path().join(format!(
+            "{}.info.json",
+            downloaded
+                .repo_data_json_path
+                .file_stem()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        ));
+        drop(downloaded);
+
+        // Make the cache older than the TTL.
+        let backdated = SystemTime::now() - Duration::from_secs(2 * 3600);
+        RepoDataState {
+            cache_last_validated: Some(backdated),
+            ..RepoDataState::from_path(&state_path).unwrap()
+        }
+        .to_path(&state_path)
+        .unwrap();
+
+        let revalidated = fetch(ttl).await.unwrap();
+        assert_matches!(revalidated.cache_result, CacheResult::CacheHitAfterFetch);
+        drop(revalidated);
+        let refreshed = RepoDataState::from_path(&state_path)
+            .unwrap()
+            .cache_last_validated
+            .unwrap();
+        assert!(refreshed > backdated + Duration::from_secs(3600));
+
+        let cached = fetch(ttl).await.unwrap();
+        assert_matches!(cached.cache_result, CacheResult::CacheHit);
+    }
+
+    /// Headers sent with a `304` replace the stored ones; others are kept.
+    #[tokio::test]
+    async fn not_modified_updates_cache_headers() {
+        let app = Router::new().route(
+            "/repodata.json",
+            get(|headers: axum::http::HeaderMap| async move {
+                if headers.contains_key("if-none-match") {
+                    Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .header("Cache-Control", "max-age=600")
+                        .body(Body::empty())
+                        .unwrap()
+                } else {
+                    Response::builder()
+                        .header("Cache-Control", "max-age=60")
+                        .header("ETag", "\"v1\"")
+                        .body(Body::from(FAKE_REPO_DATA))
+                        .unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let cache_dir = TempDir::new().unwrap();
+        let fetch = |cache_freshness| {
+            fetch_repo_data(
+                url.clone(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+        };
+
+        fetch(CacheFreshness::default()).await.unwrap();
+        let revalidated = fetch(CacheFreshness::AlwaysRevalidate).await.unwrap();
+        assert_matches!(revalidated.cache_result, CacheResult::CacheHitAfterFetch);
+        let headers = &revalidated.cache_state.cache_headers;
+        assert_eq!(headers.cache_control.as_deref(), Some("max-age=600"));
+        assert_eq!(headers.etag.as_deref(), Some("\"v1\""));
     }
 
     #[tracing_test::traced_test]
@@ -1335,6 +1540,202 @@ mod test {
                 value, ..
             }) if !value
         );
+    }
+
+    /// Serves a channel that has both `repodata.json` and `repodata.json.zst`,
+    /// and that can be told to fail requests for the latter.
+    struct ZstChannel {
+        url: Url,
+        /// When set, requests for `repodata.json.zst` return this status.
+        zst_failure: Arc<Mutex<Option<StatusCode>>>,
+        /// The number of `HEAD` requests received for `repodata.json.zst`.
+        zst_probes: Arc<AtomicUsize>,
+        cache_dir: TempDir,
+        _subdir_path: TempDir,
+    }
+
+    impl ZstChannel {
+        async fn new() -> Self {
+            let subdir_path = TempDir::new().unwrap();
+            std::fs::write(subdir_path.path().join("repodata.json"), FAKE_REPO_DATA).unwrap();
+            write_encoded(
+                FAKE_REPO_DATA.as_bytes(),
+                &subdir_path.path().join("repodata.json.zst"),
+                Encoding::Zst,
+            )
+            .await
+            .unwrap();
+
+            let zst_failure = Arc::new(Mutex::new(None::<StatusCode>));
+            let zst_probes = Arc::new(AtomicUsize::new(0));
+            let (failure, probes) = (zst_failure.clone(), zst_probes.clone());
+            let app = Router::new()
+                .fallback_service(ServeDir::new(subdir_path.path()))
+                .layer(middleware::from_fn(
+                    move |req: Request<Body>, next: Next| {
+                        let (failure, probes) = (failure.clone(), probes.clone());
+                        async move {
+                            if req.uri().path().ends_with(".zst") {
+                                if req.method() == Method::HEAD {
+                                    probes.fetch_add(1, Ordering::SeqCst);
+                                }
+                                if let Some(status) = *failure.lock().await {
+                                    return status.into_response();
+                                }
+                            }
+                            next.run(req).await
+                        }
+                    },
+                ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+            tokio::spawn(axum::serve(listener, app).into_future());
+
+            Self {
+                url,
+                zst_failure,
+                zst_probes,
+                cache_dir: TempDir::new().unwrap(),
+                _subdir_path: subdir_path,
+            }
+        }
+
+        /// Fetches the repodata, bypassing the freshness of cached repodata.
+        /// Returns the name of the fetched file and the cached availability of
+        /// the zst variant.
+        async fn fetch(&self) -> (String, Option<bool>) {
+            let result = fetch_repo_data(
+                self.url.clone(),
+                LazyClient::default(),
+                self.cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_freshness: CacheFreshness::AlwaysRevalidate,
+                    bz2_enabled: false,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&result.repo_data_json_path).unwrap(),
+                FAKE_REPO_DATA
+            );
+            (
+                result.cache_state.url.path().to_owned(),
+                result.cache_state.has_zst.map(|state| state.value),
+            )
+        }
+
+        /// Makes the cached availability of the zst variant look older.
+        fn age_zst_availability(&self, age: jiff::SignedDuration) {
+            let state_path = std::fs::read_dir(self.cache_dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.to_string_lossy().ends_with(".info.json"))
+                .unwrap();
+            let mut state = RepoDataState::from_path(&state_path).unwrap();
+            state.has_zst.as_mut().unwrap().last_checked = jiff::Timestamp::now() - age;
+            state.to_path(&state_path).unwrap();
+        }
+
+        fn zst_probes(&self) -> usize {
+            self.zst_probes.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Regression test for <https://github.com/conda/rattler/issues/3435>.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_variant_availability_is_cached_for_14_days() {
+        for (failure, expected) in [
+            (None, ("/repodata.json.zst".to_owned(), Some(true))),
+            (
+                Some(StatusCode::NOT_FOUND),
+                ("/repodata.json".to_owned(), Some(false)),
+            ),
+        ] {
+            let channel = ZstChannel::new().await;
+            *channel.zst_failure.lock().await = failure;
+
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 1);
+
+            channel.age_zst_availability(jiff::SignedDuration::from_hours(13 * 24));
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 1);
+
+            channel.age_zst_availability(jiff::SignedDuration::from_hours(15 * 24));
+            assert_eq!(channel.fetch().await, expected);
+            assert_eq!(channel.zst_probes(), 2);
+        }
+    }
+
+    /// Only a `404` proves that a variant does not exist. Any other failure may
+    /// be temporary and must not disable the variant for later fetches.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_inconclusive_variant_probe_is_not_cached() {
+        let channel = ZstChannel::new().await;
+        *channel.zst_failure.lock().await = Some(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(channel.fetch().await, ("/repodata.json".to_owned(), None));
+
+        *channel.zst_failure.lock().await = None;
+        assert_eq!(
+            channel.fetch().await,
+            ("/repodata.json.zst".to_owned(), Some(true))
+        );
+    }
+
+    /// A variant that is cached as available is requested without a probe, so
+    /// the request itself must fall back when the variant cannot be fetched.
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_failing_cached_variant_falls_back_to_repodata_json() {
+        let channel = ZstChannel::new().await;
+        assert_eq!(
+            channel.fetch().await,
+            ("/repodata.json.zst".to_owned(), Some(true))
+        );
+
+        *channel.zst_failure.lock().await = Some(StatusCode::FORBIDDEN);
+        assert_eq!(channel.fetch().await, ("/repodata.json".to_owned(), None));
+        assert_eq!(channel.zst_probes(), 1);
+    }
+
+    #[tracing_test::traced_test]
+    #[tokio::test]
+    async fn test_credentials_are_redacted_from_logs() {
+        // Nothing listens on the port once the listener is dropped, so every
+        // request fails and is logged.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!(
+            "http://user:secret-password@{}/t/secret-token/channel/",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        drop(listener);
+
+        for cache_action in [CacheAction::CacheOrFetch, CacheAction::UseCacheOnly] {
+            let cache_dir = TempDir::new().unwrap();
+            let result = fetch_repo_data(
+                url.clone(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_action,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+            .await;
+            assert!(result.is_err());
+        }
+
+        assert!(logs_contain("failed to perform HEAD request"));
+        assert!(logs_contain("no usable repodata cache"));
+        assert!(!logs_contain("secret-password"));
+        assert!(!logs_contain("secret-token"));
     }
 
     #[tracing_test::traced_test]

@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use console::style;
@@ -16,7 +16,10 @@ use rattler_package_streaming::{
 };
 use sha2::{Digest, Sha256};
 
-use super::package_source::{PackageSource, client_for};
+use super::{
+    hyperlink,
+    package_source::{PackageSource, client_for},
+};
 
 /// Compare two conda packages and report the differences.
 ///
@@ -48,8 +51,14 @@ pub async fn compare_packages(opt: Opt, offline: bool) -> miette::Result<()> {
     )?;
 
     println!("comparing");
-    println!("  left:  {}", opt.left);
-    println!("  right: {}", opt.right);
+    println!(
+        "  left:  {}",
+        hyperlink::maybe_link(hyperlink::package_source(&left_source), &opt.left)
+    );
+    println!(
+        "  right: {}",
+        hyperlink::maybe_link(hyperlink::package_source(&right_source), &opt.right)
+    );
 
     let (left_index, right_index, left_run_exports, right_run_exports, left_paths, right_paths) = tokio::try_join!(
         read_package_file::<IndexJson>(&left, "left"),
@@ -150,7 +159,7 @@ fn compare_metadata(left: &IndexJson, right: &IndexJson) -> bool {
         left.version.to_string(),
         right.version.to_string(),
     );
-    compare("build", left.build.clone(), right.build.clone());
+    compare("build", left.build.to_string(), right.build.to_string());
     compare(
         "build_number",
         left.build_number.to_string(),
@@ -384,15 +393,15 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
         }
     };
 
-    let left: BTreeMap<&Path, &PathsEntry> = left
+    let left: BTreeMap<&str, &PathsEntry> = left
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
-    let right: BTreeMap<&Path, &PathsEntry> = right
+    let right: BTreeMap<&str, &PathsEntry> = right
         .paths
         .iter()
-        .map(|entry| (entry.relative_path.as_path(), entry))
+        .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
 
     let (mut changed, mut added, mut removed, mut unchanged) = (0usize, 0usize, 0usize, 0usize);
@@ -410,14 +419,14 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
                 } else {
                     "attributes changed".to_string()
                 };
-                println!("  {} {} ({note})", style("~").yellow(), path.display());
+                println!("  {} {path} ({note})", style("~").yellow());
             }
             (None, Some(entry)) => {
                 added += 1;
                 println!(
                     "  {} {} ({})",
                     style("+").green(),
-                    path.display(),
+                    path,
                     fmt_size(entry.size_in_bytes)
                 );
             }
@@ -426,7 +435,7 @@ fn compare_package_files(left: Option<&PathsJson>, right: Option<&PathsJson>) ->
                 println!(
                     "  {} {} ({})",
                     style("-").red(),
-                    path.display(),
+                    path,
                     fmt_size(entry.size_in_bytes)
                 );
             }
@@ -475,8 +484,7 @@ async fn collect_info_entries(
             ArchiveEntryKind::Symlink | ArchiveEntryKind::Hardlink => {
                 let target = entry
                     .link_target()?
-                    .map(|target| target.display().to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|target| target.display().to_string());
                 entries.insert(
                     path,
                     InfoEntry {

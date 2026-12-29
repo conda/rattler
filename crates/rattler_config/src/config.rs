@@ -15,27 +15,35 @@ use std::{
 };
 
 use indexmap::IndexMap;
-use rattler_conda_types::{ChannelConfig, NamedChannelOrUrl};
+use rattler_conda_types::{
+    ChannelConfig, ChannelOrMultiChannel, ChannelSpecifier, MultiChannelError, MultiChannels,
+    NamedChannelOrUrl,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use url::Url;
 
 use crate::config::s3::S3OptionsMap;
 use crate::config::{
-    build::BuildConfig, concurrency::ConcurrencyConfig, index::IndexConfig, proxy::ProxyConfig,
+    build::BuildConfig, concurrency::ConcurrencyConfig, exclude_newer::ExcludeNewerConfig,
+    index::IndexConfig, package_cache::PackageCacheConfig, proxy::ProxyConfig,
     repodata_config::RepodataConfig, run_post_link_scripts::RunPostLinkScripts,
+    virtual_package_detectors::VirtualPackageDetectorsConfig,
 };
-use crate::locations::{ConfigLayer, ConfigLocation};
+use crate::locations::{ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError};
 
 pub mod build;
 pub mod channel_config;
 pub mod concurrency;
+pub mod exclude_newer;
 pub mod index;
+pub mod package_cache;
 pub mod proxy;
 pub mod repodata_config;
 pub mod run_post_link_scripts;
 pub mod s3;
 pub mod tls;
+pub mod virtual_package_detectors;
 use crate::config::channel_config::default_channel_config;
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -144,6 +152,13 @@ pub struct CommonConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_channels: Option<Vec<NamedChannelOrUrl>>,
 
+    /// The `exclude-newer` configuration to start from when nothing more
+    /// specific is configured, e.g. for a new workspace or a one-off
+    /// environment. Each tool decides where it applies.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_newer: Option<ExcludeNewerConfig>,
+
     /// Path to the file containing the authentication token.
     #[serde(default)]
     #[serde(alias = "authentication_override_file")] // BREAK: remove to stop supporting snake_case alias
@@ -168,6 +183,22 @@ pub struct CommonConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub mirrors: IndexMap<Url, Vec<Url>>,
+
+    /// Named groups of channels that are requested as a whole, like the
+    /// `defaults` channel of conda. A channel name that matches one of these
+    /// refers to all of its channels, which share a single channel priority
+    /// tier when solving.
+    ///
+    /// ```toml
+    /// [multichannels]
+    /// defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+    /// ```
+    ///
+    /// When several configuration files define a multichannel with the same
+    /// name, the definition of the later file replaces the earlier one.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "MultiChannels::is_empty")]
+    pub multichannels: MultiChannels,
 
     #[serde(default, skip_serializing_if = "BuildConfig::is_default")]
     pub build: BuildConfig,
@@ -224,6 +255,17 @@ pub struct CommonConfig {
     #[serde(alias = "allow_ref_links")] // BREAK: remove to stop supporting snake_case alias
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_ref_links: Option<bool>,
+
+    /// Consent and limits for running virtual package detectors.
+    #[serde(
+        default,
+        skip_serializing_if = "VirtualPackageDetectorsConfig::is_default"
+    )]
+    pub virtual_package_detectors: VirtualPackageDetectorsConfig,
+
+    /// Additional package cache layers, e.g. read-only shared caches.
+    #[serde(default, skip_serializing_if = "PackageCacheConfig::is_default")]
+    pub package_cache: PackageCacheConfig,
     // Missing in rattler but should be available in pixi:
     //   experimental
     //   shell
@@ -242,10 +284,12 @@ impl Default for CommonConfig {
     fn default() -> Self {
         Self {
             default_channels: None,
+            exclude_newer: None,
             authentication_override_file: None,
             tls_no_verify: None,
             tls_root_certs: None,
             mirrors: IndexMap::new(),
+            multichannels: MultiChannels::new(),
             build: BuildConfig::default(),
             channel_config: default_channel_config(),
             repodata_config: RepodataConfig::default(),
@@ -257,13 +301,53 @@ impl Default for CommonConfig {
             allow_symbolic_links: None,
             allow_hard_links: None,
             allow_ref_links: None,
+            virtual_package_detectors: VirtualPackageDetectorsConfig::default(),
+            package_cache: PackageCacheConfig::default(),
         }
+    }
+}
+
+impl CommonConfig {
+    /// Resolves a channel against the [`multichannels`](Self::multichannels)
+    /// of this configuration and its [`channel_config`](Self::channel_config).
+    ///
+    /// A channel name that matches a multichannel resolves to that
+    /// multichannel, any other channel to a single channel. An inline
+    /// multichannel (`NAME=CHANNEL,CHANNEL,...`) takes precedence over a
+    /// definition with the same name.
+    pub fn resolve_channel(
+        &self,
+        channel: impl Into<ChannelSpecifier>,
+    ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
+        channel
+            .into()
+            .resolve(&self.multichannels, &self.channel_config)
     }
 }
 
 /// Prefix every key in `keys` with `prefix.`.
 fn prefixed_keys(prefix: &str, keys: Vec<String>) -> Vec<String> {
     keys.into_iter().map(|k| format!("{prefix}.{k}")).collect()
+}
+
+/// Formats the path of an ignored key as a dotted key, e.g. `table.key`.
+/// Unlike the `Display` of the path, this leaves out
+/// the `?` that marks a value inside an `Option`.
+fn key_path(path: &serde_ignored::Path<'_>) -> String {
+    use serde_ignored::Path;
+
+    let (parent, segment) = match path {
+        Path::Root => return String::new(),
+        Path::Seq { parent, index } => (parent, index.to_string()),
+        Path::Map { parent, key } => (parent, key.clone()),
+        Path::Some { parent }
+        | Path::NewtypeStruct { parent }
+        | Path::NewtypeVariant { parent } => return key_path(parent),
+    };
+    match key_path(parent) {
+        parent if parent.is_empty() => segment,
+        parent => format!("{parent}.{segment}"),
+    }
 }
 
 /// Is `key` equal to, or nested inside, one of the `ignored` paths?
@@ -286,6 +370,11 @@ impl Config for CommonConfig {
                 .as_ref()
                 .or(self.default_channels.as_ref())
                 .cloned(),
+            exclude_newer: other
+                .exclude_newer
+                .as_ref()
+                .or(self.exclude_newer.as_ref())
+                .cloned(),
             authentication_override_file: other
                 .authentication_override_file
                 .as_ref()
@@ -298,6 +387,12 @@ impl Config for CommonConfig {
                 .iter()
                 .chain(other.mirrors.iter())
                 .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            multichannels: self
+                .multichannels
+                .clone()
+                .into_iter()
+                .chain(other.multichannels.clone())
                 .collect(),
             build: self.build.merge_config(&other.build)?,
             // Currently this is always the default so it doesn't matter which one we take.
@@ -314,26 +409,49 @@ impl Config for CommonConfig {
             allow_symbolic_links: other.allow_symbolic_links.or(self.allow_symbolic_links),
             allow_hard_links: other.allow_hard_links.or(self.allow_hard_links),
             allow_ref_links: other.allow_ref_links.or(self.allow_ref_links),
+            virtual_package_detectors: self
+                .virtual_package_detectors
+                .merge_config(&other.virtual_package_detectors)?,
+            package_cache: self.package_cache.merge_config(&other.package_cache)?,
         })
     }
 
     fn validate(&self) -> Result<(), ValidationError> {
+        if let Some(exclude_newer) = &self.exclude_newer {
+            exclude_newer.validate().map_err(|err| {
+                ValidationError::InvalidValue("exclude-newer".to_string(), err.to_string())
+            })?;
+        }
+        // Resolving also catches channels that are written differently but
+        // refer to the same URL.
+        for (name, _) in self.multichannels.iter() {
+            if let Some(Err(err)) = self.multichannels.resolve(name, &self.channel_config) {
+                return Err(ValidationError::InvalidValue(
+                    format!("multichannels.{name}"),
+                    err.to_string(),
+                ));
+            }
+        }
         self.build.validate()?;
         self.repodata_config.validate()?;
         self.concurrency.validate()?;
         self.proxy_config.validate()?;
         self.s3_options.validate()?;
         self.index_config.validate()?;
+        self.virtual_package_detectors.validate()?;
+        self.package_cache.validate()?;
         Ok(())
     }
 
     fn keys(&self) -> Vec<String> {
         let mut keys = vec![
             "default-channels".to_string(),
+            "exclude-newer".to_string(),
             "authentication-override-file".to_string(),
             "tls-no-verify".to_string(),
             "tls-root-certs".to_string(),
             "mirrors".to_string(),
+            "multichannels".to_string(),
             "run-post-link-scripts".to_string(),
             "allow-symbolic-links".to_string(),
             "allow-hard-links".to_string(),
@@ -349,6 +467,11 @@ impl Config for CommonConfig {
         keys.extend(prefixed_keys("concurrency", self.concurrency.keys()));
         keys.extend(prefixed_keys("proxy-config", self.proxy_config.keys()));
         keys.extend(prefixed_keys("s3-options", self.s3_options.keys()));
+        keys.extend(prefixed_keys(
+            "virtual-package-detectors",
+            self.virtual_package_detectors.keys(),
+        ));
+        keys.extend(prefixed_keys("package-cache", self.package_cache.keys()));
         keys
     }
 }
@@ -443,7 +566,7 @@ where
         let common: CommonConfig = serde_ignored::deserialize(
             toml::de::Deserializer::parse(input)?,
             |path: serde_ignored::Path<'_>| {
-                unknown_to_common.insert(path.to_string());
+                unknown_to_common.insert(key_path(&path));
             },
         )?;
 
@@ -451,7 +574,7 @@ where
         let extensions: T = serde_ignored::deserialize(
             toml::de::Deserializer::parse(input)?,
             |path: serde_ignored::Path<'_>| {
-                unknown_to_extension.insert(path.to_string());
+                unknown_to_extension.insert(key_path(&path));
             },
         )?;
 
@@ -508,7 +631,7 @@ where
         let common: CommonConfig = serde_ignored::deserialize(
             toml::de::Deserializer::parse(input)?,
             |path: serde_ignored::Path<'_>| {
-                unknown.insert(path.to_string());
+                unknown.insert(key_path(&path));
             },
         )?;
 
@@ -524,11 +647,15 @@ where
 
     /// Parse the file at `path` according to its `layer` and merge it into
     /// `self`, warning about ignored keys.
-    fn merge_from_path(self, path: &Path, layer: ConfigLayer) -> Result<Self, LoadError> {
-        let content = fs_err::read_to_string(path)?;
+    fn merge_from_str(
+        self,
+        content: &str,
+        path: &Path,
+        layer: ConfigLayer,
+    ) -> Result<Self, LoadError> {
         let (mut other, unused) = match layer {
-            ConfigLayer::Shared => Self::from_toml_str_shared(&content)?,
-            ConfigLayer::Tool => Self::from_toml_str(&content)?,
+            ConfigLayer::Shared => Self::from_toml_str_shared(content)?,
+            ConfigLayer::Tool => Self::from_toml_str(content)?,
         };
         for key in &unused {
             match layer {
@@ -562,7 +689,7 @@ where
         P: AsRef<Path>,
     {
         Self::load_from_locations(paths.into_iter().map(|path| ConfigLocation {
-            path: path.as_ref().to_path_buf(),
+            path: ConfigPath::User(path.as_ref().to_path_buf()),
             layer: ConfigLayer::Tool,
         }))
     }
@@ -574,6 +701,11 @@ where
     /// accept the extension keys. Unrecognized keys are reported as
     /// `tracing` warnings; the merged configuration is validated before it
     /// is returned.
+    ///
+    /// A [`ConfigPath::System`] file whose owner or permissions are not
+    /// trusted (see
+    /// [`crate::locations::SystemConfigPath::read_trusted`]) is skipped with
+    /// a `tracing` warning.
     pub fn load_from_locations<I>(locations: I) -> Result<Self, LoadError>
     where
         I: IntoIterator<Item = ConfigLocation>,
@@ -581,7 +713,18 @@ where
         let mut config = Self::default();
 
         for location in locations {
-            config = config.merge_from_path(&location.path, location.layer)?;
+            let content = match &location.path {
+                ConfigPath::User(path) => fs_err::read_to_string(path)?,
+                ConfigPath::System(path) => match path.read_trusted() {
+                    Ok(content) => content,
+                    Err(SystemConfigError::Io(error)) => return Err(error.into()),
+                    Err(error @ SystemConfigError::Untrusted { .. }) => {
+                        tracing::warn!("Ignoring system-wide configuration file: {error}");
+                        continue;
+                    }
+                },
+            };
+            config = config.merge_from_str(&content, location.path.as_path(), location.layer)?;
         }
 
         config.validate()?;
@@ -597,7 +740,7 @@ where
         Self::load_from_locations(
             crate::locations::config_search_paths(tool)
                 .into_iter()
-                .filter(|location| location.path.is_file()),
+                .filter(|location| location.path.as_path().is_file()),
         )
     }
 }
