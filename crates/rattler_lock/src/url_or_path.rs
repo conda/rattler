@@ -43,10 +43,7 @@ impl Ord for UrlOrPath {
                 // Compare path strings, normalizing Windows drive letter case to match PartialEq.
                 fn normalize_drive(s: &str) -> Cow<'_, str> {
                     let bytes = s.as_bytes();
-                    if bytes.len() >= 2
-                        && bytes[0].is_ascii_uppercase()
-                        && bytes[1] == b':'
-                    {
+                    if bytes.len() >= 2 && bytes[0].is_ascii_uppercase() && bytes[1] == b':' {
                         let mut owned = s.to_owned();
                         owned[..1].make_ascii_lowercase();
                         Cow::Owned(owned)
