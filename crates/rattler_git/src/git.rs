@@ -7,6 +7,7 @@
 ///   * `GitDatabase` and `GitRepository` that represents a local clone of a remote repository's database.
 use std::{
     fmt::Display,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     process::Command,
     str::FromStr,
@@ -562,6 +563,10 @@ pub struct CheckoutOptions {
     /// content from a checkout that already exists, and pointer files
     /// otherwise.
     pub offline: bool,
+
+    /// Limit the fetched history to this many commits. Ignored for submodules
+    /// and for abbreviated commits that need the full history to be resolved.
+    pub depth: Option<NonZeroU32>,
 }
 
 impl CheckoutOptions {
@@ -601,6 +606,7 @@ impl Default for CheckoutOptions {
             lfs_filter: LfsFilter::default(),
             user_agent: None,
             offline: false,
+            depth: None,
         }
     }
 }
@@ -1088,6 +1094,18 @@ impl GitCheckout {
         tracing::debug!("output after cloning {:?}", output);
 
         let repo = GitRepository::open(into)?;
+        if database.repo.path.join(".git/shallow").exists() {
+            // Git ignores `--local` for shallow repositories, so the clone may
+            // lack the revision.
+            git_output(
+                Command::new(GIT.as_ref().map_err(Clone::clone)?)
+                    .args(["-c", "protocol.version=2"])
+                    .args(["-c", "protocol.file.allow=always"])
+                    .args(["fetch", "--no-tags", "--update-shallow", "origin"])
+                    .arg(revision.as_str())
+                    .current_dir(&repo.path),
+            )?;
+        }
         let checkout = GitCheckout::new(revision, repo);
         checkout.reset(source_url, options, lfs)?;
         Ok(checkout)
@@ -1284,6 +1302,7 @@ impl GitRemote {
         // which need to get fetched. Additionally record if we're fetching tags.
         let mut refspecs = Vec::new();
         let mut tags = false;
+        let mut depth = options.depth;
         let mut refspec_strategy = RefspecStrategy::All;
         // The `+` symbol on the refspec means to allow a forced (fast-forward)
         // update which is needed if there is ever a force push that requires a
@@ -1327,6 +1346,7 @@ impl GitRemote {
                     refspecs.push(String::from("+refs/heads/*:refs/remotes/origin/*"));
                     refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
                     tags = true;
+                    depth = None;
                 }
             }
 
@@ -1359,14 +1379,21 @@ impl GitRemote {
             repo.path.display()
         );
         let result = match refspec_strategy {
-            RefspecStrategy::All => self.fetch_with_cli(repo, refspecs.as_slice(), tags, options),
+            RefspecStrategy::All => {
+                self.fetch_with_cli(repo, refspecs.as_slice(), tags, depth, options)
+            }
             RefspecStrategy::First => {
                 // Try each refspec
                 let mut errors = refspecs
                     .iter()
                     .map_while(|refspec| {
-                        let fetch_result =
-                            self.fetch_with_cli(repo, std::slice::from_ref(refspec), tags, options);
+                        let fetch_result = self.fetch_with_cli(
+                            repo,
+                            std::slice::from_ref(refspec),
+                            tags,
+                            depth,
+                            options,
+                        );
 
                         // Stop after the first success and log failures
                         match fetch_result {
@@ -1402,6 +1429,7 @@ impl GitRemote {
         repo: &mut GitRepository,
         refspecs: &[String],
         tags: bool,
+        depth: Option<NonZeroU32>,
         options: &CheckoutOptions,
     ) -> Result<(), GitError> {
         let url = self.url.as_str();
@@ -1409,6 +1437,9 @@ impl GitRemote {
         cmd.args(FOREGROUND_MAINTENANCE_ARGS).arg("fetch");
         if tags {
             cmd.arg("--tags");
+        }
+        if let Some(depth) = depth {
+            cmd.arg(format!("--depth={depth}"));
         }
         cmd.arg("--force") // handle force pushes
             .arg("--update-head-ok") // see discussion in #2078

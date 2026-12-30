@@ -1,4 +1,5 @@
 use std::{
+    num::NonZeroU32,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -289,4 +290,73 @@ fn failed_rebuild_keeps_the_existing_database() {
         })
         .count();
     assert_eq!(leftovers, 0, "a failed rebuild leaves no staging directory");
+}
+
+fn history_length(path: &Path) -> String {
+    git(path, &["rev-list", "--count", "HEAD"])
+}
+
+#[test]
+fn depth_limits_the_history() {
+    let history = History::new();
+    for reference in [
+        GitReference::Tag("v1.0.0".to_string()),
+        GitReference::BranchOrTag("v1.0.0".to_string()),
+        GitReference::FullCommit(history.head.clone()),
+        GitReference::DefaultBranch,
+    ] {
+        let cache = tempfile::tempdir().unwrap();
+        let url = GitUrl::from_reference(history.url.clone(), reference.clone());
+
+        let fetch = GitSource::new(url, panic_client(), cache.path())
+            .with_depth(NonZeroU32::new(1))
+            .fetch()
+            .unwrap();
+
+        assert_eq!(fetch.commit().to_string(), history.head, "{reference:?}");
+        assert_eq!(history_length(fetch.path()), "1", "{reference:?}");
+        assert_eq!(
+            std::fs::read_to_string(fetch.path().join("file.txt")).unwrap(),
+            "second"
+        );
+    }
+}
+
+#[test]
+fn shallow_and_full_fetches_do_not_affect_each_other() {
+    let history = History::new();
+    let cache = tempfile::tempdir().unwrap();
+    let fetch = |rev: &str, depth| {
+        let source = history.source(rev, cache.path());
+        source.with_depth(NonZeroU32::new(depth)).fetch().unwrap()
+    };
+
+    assert_eq!(history_length(fetch("v1.0.0", 1).path()), "1");
+    assert_eq!(history_length(fetch("v1.0.0", 0).path()), "2");
+    let unrelated = fetch("unrelated", 1);
+    assert_eq!(unrelated.commit().to_string(), history.unrelated);
+
+    std::fs::remove_dir_all(cache.path().join("checkouts")).unwrap();
+    assert_eq!(history_length(fetch("v1.0.0", 1).path()), "1");
+    assert_eq!(history_length(fetch("v1.0.0", 0).path()), "2");
+}
+
+#[test]
+fn depth_is_ignored_for_an_abbreviated_commit() {
+    let history = History::new();
+    // Make the commit reachable from a branch only.
+    let remote = history.url.to_file_path().unwrap();
+    git(&remote, &["branch", "main-line", &history.head]);
+    git(&remote, &["tag", "--delete", "v0.9.0"]);
+    let cache = tempfile::tempdir().unwrap();
+    let fetch = |rev: &str| {
+        let source = history.source(rev, cache.path());
+        source.with_depth(NonZeroU32::new(1)).fetch().unwrap()
+    };
+
+    // Leaves a shallow database without the commit.
+    fetch("v1.0.0");
+    let fetch = fetch(&history.ancestor[..10]);
+
+    assert_eq!(fetch.commit().to_string(), history.ancestor);
 }
