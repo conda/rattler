@@ -71,6 +71,8 @@ impl RepoDataRecord {
                 url.set_path(&format!("{path}/"));
             }
         }
+        url.set_query(None);
+        url.set_fragment(None);
 
         url
     }
@@ -90,4 +92,32 @@ pub struct SolverResult {
     /// The features of the records that are part of the solution to the solver
     /// task.
     pub extras: HashMap<PackageName, Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PackageName, VersionWithSource};
+
+    #[test]
+    fn test_platform_url_strips_query_and_fragment() {
+        let record = RepoDataRecord {
+            package_record: PackageRecord::new(
+                PackageName::new_unchecked("foo"),
+                "1.0.0".parse::<VersionWithSource>().unwrap(),
+                "0".parse().unwrap(),
+            ),
+            identifier: "foo-1.0.0-0.conda".parse().unwrap(),
+            url: Url::parse(
+                "https://conda.anaconda.org/conda-forge/linux-64/foo-1.0.0-0.conda?token=abc#sha256:1234",
+            )
+            .unwrap(),
+            channel: Some("conda-forge".to_string()),
+        };
+
+        assert_eq!(
+            record.platform_url().as_str(),
+            "https://conda.anaconda.org/conda-forge/linux-64/"
+        );
+    }
 }
