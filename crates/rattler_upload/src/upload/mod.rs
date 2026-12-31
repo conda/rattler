@@ -1598,15 +1598,17 @@ mod test {
 
     #[tokio::test]
     async fn test_artifactory_upload_oauth_from_storage_success() {
-        let router = Router::new().fallback(|headers: axum::http::HeaderMap| async move {
-            assert_eq!(
-                headers
-                    .get(axum::http::header::AUTHORIZATION)
-                    .and_then(|v| v.to_str().ok()),
-                Some("Bearer oauth-test-access-token")
-            );
-            StatusCode::OK
-        });
+        let router = Router::new().fallback(
+            |headers: axum::http::HeaderMap, _body: axum::body::Bytes| async move {
+                assert_eq!(
+                    headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("Bearer oauth-test-access-token")
+                );
+                StatusCode::OK
+            },
+        );
         let url = start_test_server(router).await;
         let mut storage = AuthenticationStorage::empty();
         storage.add_backend(Arc::new(MemoryStorage::new()));
@@ -1663,15 +1665,17 @@ mod test {
                     }
                 }),
             )
-            .fallback(|headers: axum::http::HeaderMap| async move {
-                assert_eq!(
-                    headers
-                        .get(axum::http::header::AUTHORIZATION)
-                        .and_then(|v| v.to_str().ok()),
-                    Some("Bearer refreshed-artifactory-token")
-                );
-                StatusCode::OK
-            });
+            .fallback(
+                |headers: axum::http::HeaderMap, _body: axum::body::Bytes| async move {
+                    assert_eq!(
+                        headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok()),
+                        Some("Bearer refreshed-artifactory-token")
+                    );
+                    StatusCode::OK
+                },
+            );
 
         let url = start_test_server(router).await;
         let mut storage = AuthenticationStorage::empty();
