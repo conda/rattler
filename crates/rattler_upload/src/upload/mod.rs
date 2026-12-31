@@ -172,7 +172,10 @@ pub async fn upload_package_to_artifactory(
         Some(ArtifactoryAuthentication::Basic { username, password }) => {
             Authentication::BasicHTTP { username, password }
         }
-        None => match storage.get_by_url(Url::from(artifactory_data.url.clone())) {
+        None => match storage
+            .get_by_url_refreshed(Url::from(artifactory_data.url.clone()))
+            .await
+        {
             Ok((
                 _,
                 Some(
@@ -180,9 +183,12 @@ pub async fn upload_package_to_artifactory(
                     | Authentication::BasicHTTP { .. }),
                 ),
             )) => authentication,
+            Ok((_, Some(Authentication::OAuth { access_token, .. }))) => {
+                Authentication::BearerToken(access_token)
+            }
             Ok((_, Some(_))) => {
                 return Err(miette::miette!(
-                    "Authentication information found in the keychain / auth file, but it was neither a bearer token nor HTTP basic auth credentials"
+                    "Authentication information found in the keychain / auth file, but it was neither a bearer token, OAuth token, nor HTTP basic auth credentials"
                 ));
             }
             Ok((_, None)) => {
@@ -339,13 +345,19 @@ pub async fn upload_package_to_cloudsmith(
     package_files: &Vec<PathBuf>,
     cloudsmith_data: CloudsmithData,
 ) -> Result<(), cloudsmith::CloudsmithError> {
-    let token = match cloudsmith_data.api_key {
-        Some(token) => token,
-        None => match storage.get_by_url(Url::from(cloudsmith_data.url.clone())) {
+    let auth = match cloudsmith_data.api_key {
+        Some(token) => cloudsmith::CloudsmithAuth::ApiKey(token),
+        None => match storage
+            .get_by_url_refreshed(Url::from(cloudsmith_data.url.clone()))
+            .await
+        {
             Ok((
                 _,
                 Some(Authentication::CondaToken(token) | Authentication::BearerToken(token)),
-            )) => token,
+            )) => cloudsmith::CloudsmithAuth::ApiKey(token),
+            Ok((_, Some(Authentication::OAuth { access_token, .. }))) => {
+                cloudsmith::CloudsmithAuth::Bearer(access_token)
+            }
             Ok((_, Some(_))) => {
                 return Err(cloudsmith::CloudsmithError::WrongAuthenticationType);
             }
@@ -360,8 +372,8 @@ pub async fn upload_package_to_cloudsmith(
         },
     };
 
-    let client = cloudsmith::Cloudsmith::new(
-        token,
+    let client = cloudsmith::Cloudsmith::with_auth(
+        auth,
         cloudsmith_data.url,
         cloudsmith_data.owner,
         cloudsmith_data.repo,
@@ -1582,5 +1594,132 @@ mod test {
             put_called.load(Ordering::SeqCst),
             "PUT request should have been sent as fallback when HEAD fails"
         );
+    }
+
+    #[tokio::test]
+    async fn test_artifactory_upload_oauth_from_storage_success() {
+        let router = Router::new().fallback(ok_with_bearer);
+        let url = start_test_server(router).await;
+        let mut storage = AuthenticationStorage::empty();
+        storage.add_backend(Arc::new(MemoryStorage::new()));
+        storage
+            .store(
+                url.host_str().unwrap(),
+                &Authentication::OAuth {
+                    audience: None,
+                    access_token: "oauth-test-access-token".to_string(),
+                    refresh_token: None,
+                    expires_at: None,
+                    token_endpoint: "https://auth.example.com/token".to_string(),
+                    revocation_endpoint: None,
+                    client_id: "test-client".to_string(),
+                },
+            )
+            .unwrap();
+
+        let artifactory_data = ArtifactoryData::new(url, "test-channel".to_string());
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_upload_oauth_from_storage_success() {
+        use axum::routing::post;
+        use std::net::SocketAddr;
+
+        let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url: url::Url = format!("http://{}:{}", addr.ip(), addr.port())
+            .parse()
+            .unwrap();
+
+        let upload_handler = {
+            let base_url = base_url.clone();
+            move |headers: axum::http::HeaderMap| {
+                let base_url = base_url.clone();
+                async move {
+                    assert_eq!(
+                        headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok()),
+                        Some("Bearer oauth-cloudsmith-token")
+                    );
+                    assert!(headers.get("X-Api-Key").is_none());
+                    let upload_url = base_url.join("s3-upload").unwrap();
+                    (
+                        axum::http::StatusCode::OK,
+                        [("content-type", "application/json")],
+                        serde_json::json!({
+                            "identifier": "test-file-id",
+                            "upload_url": upload_url.to_string(),
+                            "upload_fields": {"key": "value"}
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+        };
+
+        let router = Router::new()
+            .route("/files/{owner}/{repo}/", post(upload_handler))
+            .route("/s3-upload", post(|| async { StatusCode::OK }))
+            .route(
+                "/packages/{owner}/{repo}/upload/conda/",
+                post(|headers: axum::http::HeaderMap| async move {
+                    assert_eq!(
+                        headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok()),
+                        Some("Bearer oauth-cloudsmith-token")
+                    );
+                    (
+                        axum::http::StatusCode::CREATED,
+                        [("content-type", "application/json")],
+                        serde_json::json!({"slug": "test-pkg", "slug_perm": "test-slug-perm"})
+                            .to_string(),
+                    )
+                }),
+            );
+
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let mut storage = AuthenticationStorage::empty();
+        storage.add_backend(Arc::new(MemoryStorage::new()));
+        storage
+            .store(
+                base_url.host_str().unwrap(),
+                &Authentication::OAuth {
+                    audience: None,
+                    access_token: "oauth-cloudsmith-token".to_string(),
+                    refresh_token: None,
+                    expires_at: None,
+                    token_endpoint: "https://auth.example.com/token".to_string(),
+                    revocation_endpoint: None,
+                    client_id: "test-client".to_string(),
+                },
+            )
+            .unwrap();
+
+        let cloudsmith_data = crate::upload::opt::CloudsmithData::new(
+            "test-owner".to_string(),
+            "test-repo".to_string(),
+            None,
+            Some(base_url),
+        );
+        let result = super::upload_package_to_cloudsmith(
+            &storage,
+            &vec![test_package_path()],
+            cloudsmith_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
     }
 }

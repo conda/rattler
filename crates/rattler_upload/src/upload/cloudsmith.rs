@@ -132,25 +132,55 @@ impl CloudsmithPackageSummary {
     }
 }
 
+/// Authentication method for the Cloudsmith API client.
+#[derive(Clone, Debug)]
+pub enum CloudsmithAuth {
+    /// Cloudsmith API key or Conda token sent via `X-Api-Key`.
+    ApiKey(String),
+    /// `OAuth2` / OIDC bearer access token sent via `Authorization: Bearer`.
+    Bearer(String),
+}
+
 pub struct Cloudsmith {
     client: Client,
-    api_key: String,
+    auth: CloudsmithAuth,
     url: UrlWithTrailingSlash,
     owner: String,
     repo: String,
 }
 
 impl Cloudsmith {
+    #[cfg(test)]
     pub fn new(api_key: String, url: UrlWithTrailingSlash, owner: String, repo: String) -> Self {
+        Self::with_auth(CloudsmithAuth::ApiKey(api_key), url, owner, repo)
+    }
+
+    pub fn with_auth(
+        auth: CloudsmithAuth,
+        url: UrlWithTrailingSlash,
+        owner: String,
+        repo: String,
+    ) -> Self {
         let mut default_headers = reqwest::header::HeaderMap::new();
         default_headers.append(
             "Accept",
             "application/json".parse().expect("failed to parse"),
         );
-        default_headers.append(
-            "X-Api-Key",
-            api_key.parse().expect("failed to parse API key header"),
-        );
+        match &auth {
+            CloudsmithAuth::ApiKey(api_key) => {
+                default_headers.append(
+                    "X-Api-Key",
+                    api_key.parse().expect("failed to parse API key header"),
+                );
+            }
+            CloudsmithAuth::Bearer(token) => {
+                let mut value: reqwest::header::HeaderValue = format!("Bearer {token}")
+                    .parse()
+                    .expect("failed to parse bearer auth header");
+                value.set_sensitive(true);
+                default_headers.append(reqwest::header::AUTHORIZATION, value);
+            }
+        }
 
         let client = Client::builder()
             .no_gzip()
@@ -161,7 +191,7 @@ impl Cloudsmith {
 
         Self {
             client,
-            api_key,
+            auth,
             url,
             owner,
             repo,
@@ -280,13 +310,15 @@ impl Cloudsmith {
             let part_number = chunk_index + 1;
             debug!("uploading chunk {part_number}/{total_chunks} for {filename}");
 
-            let resp = reqwest::Client::new()
-                .put(upload_url)
-                .header("X-Api-Key", &self.api_key)
-                .query(&[
-                    ("upload_id", upload_id),
-                    ("part_number", &part_number.to_string()),
-                ])
+            let req = reqwest::Client::new().put(upload_url).query(&[
+                ("upload_id", upload_id),
+                ("part_number", &part_number.to_string()),
+            ]);
+            let req = match &self.auth {
+                CloudsmithAuth::ApiKey(api_key) => req.header("X-Api-Key", api_key),
+                CloudsmithAuth::Bearer(token) => req.bearer_auth(token),
+            };
+            let resp = req
                 .body(chunk.to_vec())
                 .send()
                 .await
