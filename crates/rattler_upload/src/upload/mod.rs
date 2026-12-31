@@ -1598,7 +1598,15 @@ mod test {
 
     #[tokio::test]
     async fn test_artifactory_upload_oauth_from_storage_success() {
-        let router = Router::new().fallback(ok_with_bearer);
+        let router = Router::new().fallback(|headers: axum::http::HeaderMap| async move {
+            assert_eq!(
+                headers
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok()),
+                Some("Bearer oauth-test-access-token")
+            );
+            StatusCode::OK
+        });
         let url = start_test_server(router).await;
         let mut storage = AuthenticationStorage::empty();
         storage.add_backend(Arc::new(MemoryStorage::new()));
@@ -1628,9 +1636,89 @@ mod test {
     }
 
     #[tokio::test]
+    async fn test_artifactory_upload_oauth_expired_token_refresh() {
+        use axum::routing::post;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let token_refreshed = Arc::new(AtomicBool::new(false));
+        let token_refreshed_clone = token_refreshed.clone();
+
+        let router = Router::new()
+            .route(
+                "/token",
+                post(move || {
+                    let token_refreshed = token_refreshed_clone.clone();
+                    async move {
+                        token_refreshed.store(true, Ordering::SeqCst);
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!({
+                                "access_token": "refreshed-artifactory-token",
+                                "token_type": "Bearer",
+                                "expires_in": 3600
+                            })
+                            .to_string(),
+                        )
+                    }
+                }),
+            )
+            .fallback(|headers: axum::http::HeaderMap| async move {
+                assert_eq!(
+                    headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("Bearer refreshed-artifactory-token")
+                );
+                StatusCode::OK
+            });
+
+        let url = start_test_server(router).await;
+        let mut storage = AuthenticationStorage::empty();
+        storage.add_backend(Arc::new(MemoryStorage::new()));
+        storage
+            .store(
+                url.host_str().unwrap(),
+                &Authentication::OAuth {
+                    audience: None,
+                    access_token: "expired-artifactory-token".to_string(),
+                    refresh_token: Some("refresh-token".to_string()),
+                    expires_at: Some(0),
+                    token_endpoint: url.join("token").unwrap().to_string(),
+                    revocation_endpoint: None,
+                    client_id: "test-client".to_string(),
+                },
+            )
+            .unwrap();
+
+        let artifactory_data = ArtifactoryData::new(url, "test-channel".to_string());
+        let result = super::upload_package_to_artifactory(
+            &storage,
+            &vec![test_package_path()],
+            artifactory_data,
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert!(
+            token_refreshed.load(Ordering::SeqCst),
+            "expired OAuth token should have been refreshed"
+        );
+    }
+
+    #[tokio::test]
     async fn test_cloudsmith_upload_oauth_from_storage_success() {
+        run_cloudsmith_oauth_test(false).await;
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_upload_oauth_expired_token_refresh() {
+        run_cloudsmith_oauth_test(true).await;
+    }
+
+    async fn run_cloudsmith_oauth_test(expired: bool) {
         use axum::routing::post;
         use std::net::SocketAddr;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let addr = SocketAddr::new([127, 0, 0, 1].into(), 0);
         let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
@@ -1638,6 +1726,14 @@ mod test {
         let base_url: url::Url = format!("http://{}:{}", addr.ip(), addr.port())
             .parse()
             .unwrap();
+
+        let expected_token = if expired {
+            "refreshed-cloudsmith-token"
+        } else {
+            "oauth-cloudsmith-token"
+        };
+        let token_refreshed = Arc::new(AtomicBool::new(false));
+        let token_refreshed_clone = token_refreshed.clone();
 
         let upload_handler = {
             let base_url = base_url.clone();
@@ -1648,7 +1744,7 @@ mod test {
                         headers
                             .get(axum::http::header::AUTHORIZATION)
                             .and_then(|v| v.to_str().ok()),
-                        Some("Bearer oauth-cloudsmith-token")
+                        Some(format!("Bearer {expected_token}").as_str())
                     );
                     assert!(headers.get("X-Api-Key").is_none());
                     let upload_url = base_url.join("s3-upload").unwrap();
@@ -1667,16 +1763,35 @@ mod test {
         };
 
         let router = Router::new()
+            .route(
+                "/token",
+                post(move || {
+                    let token_refreshed = token_refreshed_clone.clone();
+                    async move {
+                        token_refreshed.store(true, Ordering::SeqCst);
+                        (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            serde_json::json!({
+                                "access_token": "refreshed-cloudsmith-token",
+                                "token_type": "Bearer",
+                                "expires_in": 3600
+                            })
+                            .to_string(),
+                        )
+                    }
+                }),
+            )
             .route("/files/{owner}/{repo}/", post(upload_handler))
             .route("/s3-upload", post(|| async { StatusCode::OK }))
             .route(
                 "/packages/{owner}/{repo}/upload/conda/",
-                post(|headers: axum::http::HeaderMap| async move {
+                post(move |headers: axum::http::HeaderMap| async move {
                     assert_eq!(
                         headers
                             .get(axum::http::header::AUTHORIZATION)
                             .and_then(|v| v.to_str().ok()),
-                        Some("Bearer oauth-cloudsmith-token")
+                        Some(format!("Bearer {expected_token}").as_str())
                     );
                     (
                         axum::http::StatusCode::CREATED,
@@ -1698,10 +1813,14 @@ mod test {
                 base_url.host_str().unwrap(),
                 &Authentication::OAuth {
                     audience: None,
-                    access_token: "oauth-cloudsmith-token".to_string(),
-                    refresh_token: None,
-                    expires_at: None,
-                    token_endpoint: "https://auth.example.com/token".to_string(),
+                    access_token: if expired {
+                        "expired-cloudsmith-token".to_string()
+                    } else {
+                        "oauth-cloudsmith-token".to_string()
+                    },
+                    refresh_token: expired.then(|| "refresh-token".to_string()),
+                    expires_at: expired.then_some(0),
+                    token_endpoint: base_url.join("token").unwrap().to_string(),
                     revocation_endpoint: None,
                     client_id: "test-client".to_string(),
                 },
@@ -1721,5 +1840,6 @@ mod test {
         )
         .await;
         assert!(result.is_ok(), "{:?}", result.unwrap_err());
+        assert_eq!(token_refreshed.load(Ordering::SeqCst), expired);
     }
 }
