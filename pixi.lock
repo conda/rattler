@@ -547,7 +547,7 @@ environments:
     packages:
       linux-64:
       - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
-      - conda: https://prefix.dev/conda-forge/linux-64/coreutils-9.12-hebe6cf0_0.conda
+      - conda: https://prefix.dev/conda-forge/linux-64/coreutils-9.13-hebe6cf0_0.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_10.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libgomp-16.2.0-he0feb66_10.conda
       - conda: https://prefix.dev/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_10.conda
@@ -559,7 +559,7 @@ environments:
       osx-64:
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/bzip2-1.0.8-h374f1ed_10.conda
-      - conda: https://prefix.dev/conda-forge/osx-64/coreutils-9.12-had63097_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-64/coreutils-9.13-h5a9b756_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/libcxx-23.1.7-h88b51c2_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/libgit2-1.9.8-h73f243f_0.conda
       - conda: https://prefix.dev/conda-forge/osx-64/libiconv-1.18-h4ae439b_3.conda
@@ -572,7 +572,7 @@ environments:
       osx-arm64:
       - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
-      - conda: https://prefix.dev/conda-forge/osx-arm64/coreutils-9.12-h74c22ad_0.conda
+      - conda: https://prefix.dev/conda-forge/osx-arm64/coreutils-9.13-h4c53d1a_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libcxx-23.1.7-hc645fd0_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libgit2-1.9.8-h60d8499_0.conda
       - conda: https://prefix.dev/conda-forge/osx-arm64/libiconv-1.18-he4c29f2_3.conda
@@ -1445,17 +1445,17 @@ packages:
   run_exports: {}
   size: 36575
   timestamp: 1797950187008
-- conda: https://prefix.dev/conda-forge/linux-64/coreutils-9.12-hebe6cf0_0.conda
-  sha256: f310293cb912a17c9c806402729500fc5a6b69a38b90ffed77d9c5999ea625c4
-  md5: a600cec5922296d03bd0473d3837301e
+- conda: https://prefix.dev/conda-forge/linux-64/coreutils-9.13-hebe6cf0_0.conda
+  sha256: e246b686e1a7492a66b0be17f1cb0b1d8e0e66dfb5fabc828805bbaab8b5ed33
+  md5: 725f188923aecf2b64b2a14dfefe2751
   depends:
-  - libgcc >=15
   - __glibc >=2.17,<3.0.a0
+  - libgcc >=15
   license: GPL-3.0-or-later
   license_family: GPL
   run_exports: {}
-  size: 3494585
-  timestamp: 1789486354729
+  size: 3758404
+  timestamp: 1798130130831
 - conda: https://prefix.dev/conda-forge/linux-64/cxx-compiler-2.0.0-hdab9b82_1.conda
   sha256: ea3f05dc546a655569f40f0fbfe382790ae48baef85dd7dc04eadc7e48116324
   md5: cd4e67050e6f93153978692fc1acd179
@@ -3641,16 +3641,16 @@ packages:
   run_exports: {}
   size: 100307
   timestamp: 1795040973758
-- conda: https://prefix.dev/conda-forge/osx-64/coreutils-9.12-had63097_0.conda
-  sha256: a0e582dc00ea2ea7d7952e18758a4b40bfd941685a751b11109fbb4fcd65e217
-  md5: 422ed2c78561ea65c449dded4ec57076
+- conda: https://prefix.dev/conda-forge/osx-64/coreutils-9.13-h5a9b756_0.conda
+  sha256: c55e525ddda415a253e7def35a4616bd38c026ced1c78d0863e11dc4931126a8
+  md5: c3cc57795f5b6085c90bae9a91588744
   depends:
   - __osx >=11.0
   license: GPL-3.0-or-later
   license_family: GPL
   run_exports: {}
-  size: 1913754
-  timestamp: 1789486448832
+  size: 1942578
+  timestamp: 1798130262675
 - conda: https://prefix.dev/conda-forge/osx-64/cxx-compiler-2.0.0-h94bea0c_1.conda
   sha256: f0b685bb62db683bda847f656204417d715778b8c72644be60bc2a84e698625e
   md5: a4e04648df0200731ba104e1c0b8304d
@@ -5183,16 +5183,16 @@ packages:
   run_exports: {}
   size: 100439
   timestamp: 1795040907124
-- conda: https://prefix.dev/conda-forge/osx-arm64/coreutils-9.12-h74c22ad_0.conda
-  sha256: f9e693d4d68a73d626dbe56452c990d2d249916dd50d8a6ac3001fe1d078160b
-  md5: d6c76e78c52657adc50151e0af762a71
+- conda: https://prefix.dev/conda-forge/osx-arm64/coreutils-9.13-h4c53d1a_0.conda
+  sha256: 0226c02f7b6cbff63ec801e573ff417ade425f2f886357969282df0348da6793
+  md5: a9ae74e11ce8d3ab7200a919998948d6
   depends:
   - __osx >=11.0
   license: GPL-3.0-or-later
   license_family: GPL
   run_exports: {}
-  size: 1769546
-  timestamp: 1789486371666
+  size: 1808828
+  timestamp: 1798130122548
 - conda: https://prefix.dev/conda-forge/osx-arm64/cxx-compiler-2.0.0-he3883d0_1.conda
   sha256: 930ea08ea7a0c95fd489eb14a71436b43d949e5abe129e97cbae67b13a8b7818
   md5: f9dcd24896397502a72765d2625c57cd
