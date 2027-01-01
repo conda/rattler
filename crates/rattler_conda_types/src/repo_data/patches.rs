@@ -131,6 +131,14 @@ pub struct PackageRecordPatch {
     /// separate from it being missing from the JSON.
     #[serde(default, with = "::serde_with::rust::double_option")]
     pub purls: Option<Option<BTreeSet<PackageUrl>>>,
+
+    /// Run exports of the package.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "::serde_with::rust::double_option"
+    )]
+    pub run_exports: Option<Option<crate::package::RunExportsJson>>,
 }
 
 mod tracked_features {
@@ -257,6 +265,9 @@ impl PackageRecord {
         }
         if let Some(package_urls) = &patch.purls {
             self.purls = package_urls.clone();
+        }
+        if let Some(run_exports) = &patch.run_exports {
+            self.run_exports = run_exports.clone();
         }
     }
 }
@@ -701,5 +712,38 @@ mod test {
 
         // check result
         insta::assert_yaml_snapshot!(repodata);
+    }
+
+    #[test]
+    fn test_patch_run_exports() {
+        let mut record = crate::PackageRecord::new(
+            "demo".parse().unwrap(),
+            "1.0.0".parse::<crate::VersionWithSource>().unwrap(),
+            "0".parse().unwrap(),
+        );
+        record.run_exports = Some(crate::package::RunExportsJson {
+            weak: vec!["libfoo >=1".to_string()],
+            ..Default::default()
+        });
+
+        let patch: super::PackageRecordPatch = serde_json::from_str(
+            r#"{
+                "depends": ["libfoo >=2"],
+                "run_exports": {"weak": ["libfoo >=2"]}
+            }"#,
+        )
+        .unwrap();
+        record.apply_patch(&patch);
+
+        assert_eq!(record.depends, vec!["libfoo >=2"]);
+        assert_eq!(
+            record.run_exports.as_ref().unwrap().weak,
+            vec!["libfoo >=2"]
+        );
+
+        let clear_patch: super::PackageRecordPatch =
+            serde_json::from_str(r#"{"run_exports": null}"#).unwrap();
+        record.apply_patch(&clear_patch);
+        assert!(record.run_exports.is_none());
     }
 }
