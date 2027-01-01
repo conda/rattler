@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.17](https://github.com/conda/rattler/compare/path_resolver-v0.2.16...path_resolver-v0.2.17) - 2027-01-01
+
+### Other
+
+- update Cargo.toml dependencies
+
 ## [0.2.16](https://github.com/conda/rattler/compare/path_resolver-v0.2.15...path_resolver-v0.2.16) - 2026-12-02
 
 ### Other

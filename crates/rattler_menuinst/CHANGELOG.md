@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.8](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.7...rattler_menuinst-v0.5.8) - 2027-01-01
+
+### Other
+
+- *(ci)* Update Rust crate configparser to v3.3.1 ([#3476](https://github.com/conda/rattler/pull/3476))
+
 ## [0.5.7](https://github.com/conda/rattler/compare/rattler_menuinst-v0.5.6...rattler_menuinst-v0.5.7) - 2026-12-17
 
 ### Other
