@@ -64,7 +64,8 @@ pub(super) enum DriverFingerprint {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct DeviceFingerprint {
     /// Sorted identifiers of the GPUs the host exposes: PCI bus ids from
-    /// `/proc/driver/nvidia/gpus` on Linux, Plug and Play device ids on Windows.
+    /// `/proc/driver/nvidia/gpus` combined with PCI device ids on Linux, Plug and Play device ids
+    /// on Windows.
     pub(super) gpus: Vec<String>,
     /// Sorted `/dev/nvidiaN` device nodes that are present. Always empty on Windows, which has no
     /// device nodes.
@@ -210,20 +211,38 @@ fn is_nvidia_device_node(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Returns sorted identifiers of the GPUs in `gpus_dir`, or `None` if it cannot be read.
+///
+/// A bus id only identifies a slot, so it is combined with the PCI device id to notice when a
+/// different GPU model appears in the same slot (for instance a swapped eGPU). The kernel caches the
+/// device id, so reading it does not wake a suspended GPU.
+#[cfg(target_os = "linux")]
+fn linux_gpu_ids(gpus_dir: &Path, pci_devices_dir: &Path) -> Option<Vec<String>> {
+    let mut gpus: Vec<String> = std::fs::read_dir(gpus_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let bus_id = entry.file_name().to_string_lossy().into_owned();
+            match std::fs::read_to_string(pci_devices_dir.join(&bus_id).join("device")) {
+                Ok(device_id) => format!("{bus_id} {}", device_id.trim()),
+                // Without sysfs the bus id is the best identifier available.
+                Err(_) => bus_id,
+            }
+        })
+        .collect();
+    gpus.sort();
+    Some(gpus)
+}
+
 /// Returns a fingerprint of the host-visible GPUs, or `None` if it cannot be determined.
 fn device_fingerprint() -> Option<DeviceFingerprint> {
     #[cfg(target_os = "linux")]
     {
-        // PCI bus ids of the GPUs the driver exposes to us.
-        let gpus_dir = std::fs::read_dir("/proc/driver/nvidia/gpus").ok();
-        let has_gpus_dir = gpus_dir.is_some();
-        let mut gpus: Vec<String> = gpus_dir.map_or_default(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        });
-        gpus.sort();
+        // The GPUs the driver exposes to us.
+        let gpus = linux_gpu_ids(
+            Path::new("/proc/driver/nvidia/gpus"),
+            Path::new("/sys/bus/pci/devices"),
+        );
 
         // The `/dev/nvidiaN` device nodes that are actually present.
         let mut devices: Vec<String> = std::fs::read_dir("/dev").map_or_default(|entries| {
@@ -235,11 +254,11 @@ fn device_fingerprint() -> Option<DeviceFingerprint> {
         });
         devices.sort();
 
-        if !has_gpus_dir && devices.is_empty() {
+        if gpus.is_none() && devices.is_empty() {
             return None;
         }
         Some(DeviceFingerprint {
-            gpus,
+            gpus: gpus.unwrap_or_default(),
             device_nodes: devices,
         })
     }
@@ -473,5 +492,36 @@ pub(super) fn write_with_env(
                 "failed to persist CUDA info cache"
             );
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::linux_gpu_ids;
+
+    #[test]
+    fn linux_gpu_ids_change_when_gpu_is_swapped_on_same_bus_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let gpus_dir = dir.path().join("gpus");
+        let pci_devices_dir = dir.path().join("devices");
+        let bus_id = "0000:01:00.0";
+        std::fs::create_dir_all(gpus_dir.join(bus_id)).unwrap();
+
+        // A missing device id must not hide the GPU.
+        let without_device_id = linux_gpu_ids(&gpus_dir, &pci_devices_dir).unwrap();
+        assert_eq!(without_device_id.len(), 1);
+
+        let device_file = pci_devices_dir.join(bus_id).join("device");
+        std::fs::create_dir_all(device_file.parent().unwrap()).unwrap();
+        std::fs::write(&device_file, "0x2d18\n").unwrap();
+        let original = linux_gpu_ids(&gpus_dir, &pci_devices_dir).unwrap();
+        assert_eq!(
+            linux_gpu_ids(&gpus_dir, &pci_devices_dir).unwrap(),
+            original
+        );
+
+        std::fs::write(&device_file, "0x2684\n").unwrap();
+        let swapped = linux_gpu_ids(&gpus_dir, &pci_devices_dir).unwrap();
+        assert_ne!(swapped, original);
     }
 }
