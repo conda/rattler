@@ -23,6 +23,7 @@ pub mod link;
 pub mod link_script;
 mod prefix_replacement;
 mod python;
+mod stale_bytecode;
 mod transaction;
 pub mod unlink;
 
@@ -370,7 +371,10 @@ pub async fn link_package(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(
+    let ComputedPaths {
+        paths: final_paths,
+        stale_bytecode,
+    } = compute_paths(
         &index_json,
         &paths_json,
         options.python_info.as_ref(),
@@ -638,6 +642,7 @@ pub async fn link_package(
         "some futures where not added to the result"
     );
 
+    paths.extend(stale_bytecode_entries(stale_bytecode));
     Ok(paths)
 }
 
@@ -736,7 +741,10 @@ pub fn link_package_sync(
         .ok_or(InstallError::UnknownHostPlatform)?;
 
     // compute all path renames
-    let final_paths = compute_paths(
+    let ComputedPaths {
+        paths: final_paths,
+        stale_bytecode,
+    } = compute_paths(
         &index_json,
         &paths_json,
         options.python_info.as_ref(),
@@ -859,6 +867,23 @@ pub fn link_package_sync(
         }
     }
 
+    // A reflinked directory brings along the stale bytecode in it, which is
+    // not linked.
+    for path in &stale_bytecode {
+        if created_directories.iter().any(|dir| path.starts_with(dir)) {
+            let full_path = target_dir.path().join(path);
+            match fs::remove_file(&full_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                // Python still only recompiles it.
+                Err(e) => tracing::warn!(
+                    "failed to remove stale bytecode '{}': {e}",
+                    full_path.display()
+                ),
+            }
+        }
+    }
+
     // Take care of all the reflinked files (macos only)
     //  - Add them to the paths.json
     //  - Fix any occurrences of the prefix in the files
@@ -975,6 +1000,7 @@ pub fn link_package_sync(
         .collect::<Result<Vec<_>, _>>()?;
 
     paths.extend(reflinked_paths_entries);
+    paths.extend(stale_bytecode_entries(stale_bytecode));
 
     // If this package is a noarch python package we also have to create entry
     // points.
@@ -1046,13 +1072,23 @@ pub fn link_package_sync(
     Ok((paths, link_type))
 }
 
+/// The paths of a package to link, with their path in the target prefix, and
+/// the target paths of the stale bytecode that is not linked, see
+/// [`stale_bytecode`].
+struct ComputedPaths {
+    paths: Vec<(PathsEntry, PathBuf)>,
+    stale_bytecode: Vec<PathBuf>,
+}
+
 fn compute_paths(
     index_json: &IndexJson,
     paths_json: &PathsJson,
     python_info: Option<&PythonInfo>,
     platform: Subdir,
-) -> io::Result<Vec<(PathsEntry, PathBuf)>> {
+) -> io::Result<ComputedPaths> {
+    let stale = stale_bytecode::stale_bytecode(&paths_json.paths);
     let mut final_paths = Vec::with_capacity(paths_json.paths.len());
+    let mut stale_bytecode = Vec::with_capacity(stale.len());
     for entry in &paths_json.paths {
         let relative_path = entry.relative_path.validated_for_platform(platform)?;
         let path = if index_json.noarch.is_python() {
@@ -1064,9 +1100,37 @@ fn compute_paths(
             relative_path.to_path_buf()
         };
 
-        final_paths.push((entry.clone(), path));
+        if stale.contains(entry.relative_path.as_str()) {
+            stale_bytecode.push(path);
+        } else {
+            final_paths.push((entry.clone(), path));
+        }
     }
-    Ok(final_paths)
+    Ok(ComputedPaths {
+        paths: final_paths,
+        stale_bytecode,
+    })
+}
+
+/// Records the stale bytecode that is not linked as owned by the package, like
+/// bytecode compiled at install time, so that the bytecode Python writes in
+/// its place is removed with the package.
+fn stale_bytecode_entries(
+    stale_bytecode: Vec<PathBuf>,
+) -> impl Iterator<Item = prefix_record::PathsEntry> {
+    stale_bytecode
+        .into_iter()
+        .map(|relative_path| prefix_record::PathsEntry {
+            relative_path,
+            original_path: None,
+            path_type: prefix_record::PathType::PycFile,
+            no_link: false,
+            sha256: None,
+            sha256_in_prefix: None,
+            size_in_bytes: None,
+            file_mode: None,
+            prefix_placeholder: None,
+        })
 }
 
 /// A helper function that reads the `paths.json` file from a package unless it
@@ -1840,5 +1904,145 @@ mod test {
             .find(|p| p.path_type == rattler_conda_types::prefix_record::PathType::HardLink)
             .expect("expected patched entry in sync link");
         assert!(patched_sync.sha256_in_prefix.is_some());
+    }
+
+    /// The bytecode a package ships for a source that is prefix replaced is
+    /// stale once the source is: it is not linked, while the bytecode of other
+    /// sources is. It is still recorded, so the bytecode Python writes in its
+    /// place is removed with the package.
+    #[tokio::test]
+    async fn test_bytecode_of_prefix_replaced_source_is_not_linked() {
+        use rattler_conda_types::{
+            PackageRecord, PrefixRecord, RepoDataRecord,
+            package::{FileMode, IndexJson, PathType, PathsEntry, PathsJson, PrefixPlaceholder},
+            prefix_record,
+        };
+
+        async fn check(prefix: &Prefix, recorded: Vec<prefix_record::PathsEntry>) {
+            let stale = Path::new("lib/__pycache__/config.cpython-312.pyc");
+            let mut paths: Vec<_> = recorded
+                .iter()
+                .map(|entry| entry.relative_path.to_string_lossy().replace('\\', "/"))
+                .collect();
+            paths.sort();
+            assert_eq!(
+                paths,
+                [
+                    "lib/__pycache__/config.cpython-312.pyc",
+                    "lib/__pycache__/plain.cpython-312.pyc",
+                    "lib/config.py",
+                    "lib/plain.py",
+                ]
+            );
+            let stale_entry = recorded
+                .iter()
+                .find(|entry| entry.relative_path == stale)
+                .unwrap();
+            assert_eq!(stale_entry.path_type, prefix_record::PathType::PycFile);
+            assert_eq!(stale_entry.sha256, None);
+            assert!(!prefix.path().join(stale).exists());
+            assert!(
+                prefix
+                    .path()
+                    .join("lib/__pycache__/plain.cpython-312.pyc")
+                    .exists()
+            );
+
+            // Python writes the bytecode on import, and unlinking removes it.
+            fs_err::write(prefix.path().join(stale), "bytecode").unwrap();
+            let repodata_record = RepoDataRecord {
+                package_record: PackageRecord::new(
+                    "test-pkg".parse().unwrap(),
+                    "1.0.0".parse::<rattler_conda_types::Version>().unwrap(),
+                    "0".parse().unwrap(),
+                ),
+                identifier: rattler_conda_types::package::DistArchiveIdentifier::try_from_filename(
+                    "test-pkg-1.0.0-0.conda",
+                )
+                .unwrap(),
+                url: "https://example.com/test-pkg-1.0.0-0.conda"
+                    .parse()
+                    .unwrap(),
+                channel: None,
+            };
+            let prefix_record = PrefixRecord::from_repodata_record(repodata_record, recorded);
+            crate::install::unlink_package(prefix, &prefix_record)
+                .await
+                .unwrap();
+            assert!(!prefix.path().join(stale).exists());
+        }
+
+        let temp_dir = tempdir().unwrap();
+        let package_dir = temp_dir.path().join("pkg");
+        fs_err::create_dir_all(package_dir.join("lib/__pycache__")).unwrap();
+        fs_err::write(
+            package_dir.join("lib/config.py"),
+            "prefix = '/placeholder/path'\n",
+        )
+        .unwrap();
+        fs_err::write(package_dir.join("lib/plain.py"), "x = 1\n").unwrap();
+        for module in ["config", "plain"] {
+            fs_err::write(
+                package_dir.join(format!("lib/__pycache__/{module}.cpython-312.pyc")),
+                "bytecode",
+            )
+            .unwrap();
+        }
+
+        let index_json: IndexJson = serde_json::from_str(
+            r#"{"name": "test-pkg", "version": "1.0.0", "build": "0", "build_number": 0}"#,
+        )
+        .unwrap();
+        let entry = |path: &str, placeholder: bool| PathsEntry {
+            relative_path: path.parse().expect("valid package path"),
+            no_link: false,
+            path_type: PathType::HardLink,
+            prefix_placeholder: placeholder.then(|| PrefixPlaceholder {
+                file_mode: FileMode::Text,
+                placeholder: "/placeholder/path".to_string(),
+                experimental_offsets: None,
+            }),
+            sha256: None,
+            size_in_bytes: None,
+        };
+        let paths_json = PathsJson {
+            paths: vec![
+                entry("lib/config.py", true),
+                entry("lib/__pycache__/config.cpython-312.pyc", false),
+                entry("lib/plain.py", false),
+                entry("lib/__pycache__/plain.cpython-312.pyc", false),
+            ],
+            paths_version: 1,
+        };
+        let install_options = InstallOptions {
+            index_json: Some(index_json),
+            paths_json: Some(paths_json),
+            ..InstallOptions::default()
+        };
+        let install_driver = InstallDriver::default();
+
+        let target_dir_async = tempdir().unwrap();
+        let prefix_async = Prefix::create(target_dir_async.path()).unwrap();
+        let paths_async = link_package(
+            &package_dir,
+            &prefix_async,
+            &install_driver,
+            install_options.clone(),
+        )
+        .await
+        .unwrap();
+        check(&prefix_async, paths_async).await;
+
+        let target_dir_sync = tempdir().unwrap();
+        let prefix_sync = Prefix::create(target_dir_sync.path()).unwrap();
+        let (paths_sync, _link_type) = crate::install::link_package_sync(
+            &package_dir,
+            &prefix_sync,
+            // A fresh registry: the async install registered the same paths.
+            InstallDriver::default().clobber_registry.clone(),
+            install_options,
+        )
+        .unwrap();
+        check(&prefix_sync, paths_sync).await;
     }
 }
