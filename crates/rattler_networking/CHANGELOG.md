@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.17](https://github.com/conda/rattler/compare/rattler_networking-v0.34.16...rattler_networking-v0.34.17) - 2027-01-02
+
+### Fixed
+
+- *(networking)* check parsed host for localhost in S3 endpoint URL ([#3459](https://github.com/conda/rattler/pull/3459))
+
 ## [0.34.16](https://github.com/conda/rattler/compare/rattler_networking-v0.34.15...rattler_networking-v0.34.16) - 2026-12-17
 
 ### Other
