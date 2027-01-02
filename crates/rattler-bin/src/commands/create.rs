@@ -10,7 +10,7 @@ use rattler_solve::SolverTask;
 use crate::{
     commands::{
         detectors::{DetectorContext, detect_virtual_packages},
-        gateway::{build_gateway, load_config},
+        gateway::{build_gateway, load_config, package_cache},
         hyperlink,
         progress::{wrap_in_async_progress, wrap_in_progress},
     },
@@ -205,6 +205,7 @@ pub async fn create(opt: Opt, offline: bool) -> miette::Result<()> {
     let installer = installer.with_attestation_policy(opt.attestations.policy());
     let result = installer
         .with_download_client(download_client)
+        .with_package_cache(package_cache(&config)?)
         .with_max_concurrent_requests(config.concurrency.downloads)
         .with_target_platform(install_platform)
         .with_installed_packages(installed_packages)

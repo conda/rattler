@@ -19,6 +19,18 @@ pub fn load_config() -> miette::Result<ConfigBase<NoExtension>> {
         .context("failed to load configuration")
 }
 
+/// The package cache shared by every command: the `package-cache.layers` of the
+/// configuration, then the rattler cache directory (honoring
+/// `RATTLER_CACHE_DIR`).
+pub fn package_cache(config: &ConfigBase<NoExtension>) -> miette::Result<PackageCache> {
+    let cache_dir = default_cache_dir()
+        .map_err(|e| miette::miette!("could not determine default cache directory: {e}"))?;
+    Ok(PackageCache::from_config(
+        &config.common,
+        cache_dir.join(rattler_cache::PACKAGE_CACHE_DIR),
+    ))
+}
+
 /// Resolves a channel given on the command line: a name of one of the
 /// `multichannels` of the configuration or an inline `NAME=CHANNEL,...`
 /// resolves to a multichannel, anything else to a single channel (platform
@@ -93,9 +105,7 @@ pub fn build_gateway(
 
     Ok(Gateway::builder()
         .with_cache_dir(cache_dir.join(rattler_cache::REPODATA_CACHE_DIR))
-        .with_package_cache(PackageCache::new(
-            cache_dir.join(rattler_cache::PACKAGE_CACHE_DIR),
-        ))
+        .with_package_cache(package_cache(config)?)
         .with_client(client)
         .with_max_concurrent_requests(config.concurrency.downloads)
         .with_channel_config(ChannelConfig {

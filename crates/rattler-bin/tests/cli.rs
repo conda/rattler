@@ -245,6 +245,54 @@ fn test_solve_multichannel_from_config() {
     assert!(inline.contains("multichannel-b"), "got:\n{inline}");
 }
 
+/// Commands store packages in the cache layers of the configuration.
+#[test]
+fn test_inject_uses_configured_package_cache_layers() {
+    let dir = tempfile::tempdir().expect("failed to create a temporary directory");
+    let layer = dir.path().join("layer");
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!(
+            "[[package-cache.layers]]\npath = '{}'\nwritable = true\n",
+            layer.display()
+        ),
+    )
+    .expect("failed to write the configuration");
+    let home = dir.path().to_str().expect("the path is utf-8");
+    let cache = dir.path().join("cache");
+    let prefix = dir.path().join("env");
+
+    std::fs::create_dir_all(prefix.join("conda-meta")).expect("failed to create the prefix");
+
+    run_rattler_with_env(
+        &[
+            "inject-into-prefix",
+            "-p",
+            prefix.to_str().expect("the path is utf-8"),
+            "--skip-compatibility-checks",
+            "./test-data/clobber/clobber-1-0.1.0-h4616a5c_0.tar.bz2",
+        ],
+        &[
+            ("RATTLER_HOME", home),
+            (
+                "RATTLER_CACHE_DIR",
+                cache.to_str().expect("the path is utf-8"),
+            ),
+        ],
+    );
+
+    let packages = |dir: &std::path::Path| {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().is_dir())
+                .count()
+        })
+    };
+    assert_ne!(packages(&layer), 0);
+    assert_eq!(packages(&cache.join("pkgs")), 0);
+}
+
 /// A `--channel-cutoff` for the name of a multichannel applies to each of its
 /// channels, both for a multichannel from the configuration and an inline
 /// one. Every package is newer than `--exclude-newer`, so only the cutoff of
