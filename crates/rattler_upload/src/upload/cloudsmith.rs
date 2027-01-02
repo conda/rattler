@@ -132,25 +132,55 @@ impl CloudsmithPackageSummary {
     }
 }
 
+/// Authentication method for the Cloudsmith API client.
+#[derive(Clone, Debug)]
+pub enum CloudsmithAuth {
+    /// Cloudsmith API key or Conda token sent via `X-Api-Key`.
+    ApiKey(String),
+    /// `OAuth2` / OIDC bearer access token sent via `Authorization: Bearer`.
+    Bearer(String),
+}
+
 pub struct Cloudsmith {
     client: Client,
-    api_key: String,
+    auth: CloudsmithAuth,
     url: UrlWithTrailingSlash,
     owner: String,
     repo: String,
 }
 
 impl Cloudsmith {
+    #[cfg(test)]
     pub fn new(api_key: String, url: UrlWithTrailingSlash, owner: String, repo: String) -> Self {
+        Self::with_auth(CloudsmithAuth::ApiKey(api_key), url, owner, repo)
+    }
+
+    pub fn with_auth(
+        auth: CloudsmithAuth,
+        url: UrlWithTrailingSlash,
+        owner: String,
+        repo: String,
+    ) -> Self {
         let mut default_headers = reqwest::header::HeaderMap::new();
         default_headers.append(
             "Accept",
             "application/json".parse().expect("failed to parse"),
         );
-        default_headers.append(
-            "X-Api-Key",
-            api_key.parse().expect("failed to parse API key header"),
-        );
+        match &auth {
+            CloudsmithAuth::ApiKey(api_key) => {
+                default_headers.append(
+                    "X-Api-Key",
+                    api_key.parse().expect("failed to parse API key header"),
+                );
+            }
+            CloudsmithAuth::Bearer(token) => {
+                let mut value: reqwest::header::HeaderValue = format!("Bearer {token}")
+                    .parse()
+                    .expect("failed to parse bearer auth header");
+                value.set_sensitive(true);
+                default_headers.append(reqwest::header::AUTHORIZATION, value);
+            }
+        }
 
         let client = Client::builder()
             .no_gzip()
@@ -161,7 +191,7 @@ impl Cloudsmith {
 
         Self {
             client,
-            api_key,
+            auth,
             url,
             owner,
             repo,
@@ -280,13 +310,15 @@ impl Cloudsmith {
             let part_number = chunk_index + 1;
             debug!("uploading chunk {part_number}/{total_chunks} for {filename}");
 
-            let resp = reqwest::Client::new()
-                .put(upload_url)
-                .header("X-Api-Key", &self.api_key)
-                .query(&[
-                    ("upload_id", upload_id),
-                    ("part_number", &part_number.to_string()),
-                ])
+            let req = reqwest::Client::new().put(upload_url).query(&[
+                ("upload_id", upload_id),
+                ("part_number", &part_number.to_string()),
+            ]);
+            let req = match &self.auth {
+                CloudsmithAuth::ApiKey(api_key) => req.header("X-Api-Key", api_key),
+                CloudsmithAuth::Bearer(token) => req.bearer_auth(token),
+            };
+            let resp = req
                 .body(chunk.to_vec())
                 .send()
                 .await
@@ -419,7 +451,7 @@ mod test {
     use axum::{Router, extract::Path as AxumPath, http::StatusCode, routing::post};
     use url::Url;
 
-    use super::Cloudsmith;
+    use super::{Cloudsmith, CloudsmithAuth};
     use crate::upload::opt::SkipExisting;
 
     #[tokio::test]
@@ -471,8 +503,12 @@ mod test {
         assert!(result.is_err());
     }
 
-    #[tokio::test]
-    async fn test_cloudsmith_multipart_upload_flow() {
+    async fn run_multipart_upload_test(
+        auth: CloudsmithAuth,
+        expected_header_name: &'static str,
+        expected_header_value: &'static str,
+        forbidden_header_name: &'static str,
+    ) {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -489,11 +525,22 @@ mod test {
         let completion_called_with_id = Arc::new(AtomicBool::new(false));
         let completion_called_with_id_clone = completion_called_with_id.clone();
 
+        let assert_auth = move |headers: &axum::http::HeaderMap| {
+            assert_eq!(
+                headers
+                    .get(expected_header_name)
+                    .and_then(|v| v.to_str().ok()),
+                Some(expected_header_value)
+            );
+            assert!(headers.get(forbidden_header_name).is_none());
+        };
+
         let upload_handler = {
             let base_url = base_url.clone();
-            move || {
+            move |headers: axum::http::HeaderMap| {
                 let base_url = base_url.clone();
                 async move {
+                    assert_auth(&headers);
                     let upload_url = base_url.join("s3-upload").unwrap();
                     // Real Cloudsmith put_parts returns upload_fields: null
                     (
@@ -516,9 +563,10 @@ mod test {
                 "/s3-upload",
                 axum::routing::put({
                     let chunk_count = chunk_count_clone;
-                    move |uri: axum::http::Uri| {
+                    move |headers: axum::http::HeaderMap, uri: axum::http::Uri| {
                         let chunk_count = chunk_count.clone();
                         async move {
+                            assert_auth(&headers);
                             // Verify part_number starts at 1 from the query string
                             let query = uri.query().unwrap_or_default();
                             let mut part_number = None;
@@ -539,13 +587,15 @@ mod test {
             .route(
                 "/files/{owner}/{repo}/{identifier}/complete/",
                 post(
-                    move |AxumPath((_owner, _repo, identifier)): AxumPath<(
+                    move |headers: axum::http::HeaderMap,
+                          AxumPath((_owner, _repo, identifier)): AxumPath<(
                         String,
                         String,
                         String,
                     )>| {
                         let completion_called = completion_called_with_id_clone.clone();
                         async move {
+                            assert_auth(&headers);
                             assert_eq!(identifier, "multipart-test-id");
                             completion_called.store(true, Ordering::SeqCst);
                             StatusCode::OK
@@ -555,7 +605,8 @@ mod test {
             )
             .route(
                 "/packages/{owner}/{repo}/upload/conda/",
-                post(|| async {
+                post(move |headers: axum::http::HeaderMap| async move {
+                    assert_auth(&headers);
                     (
                         StatusCode::OK,
                         [("content-type", "application/json")],
@@ -572,8 +623,8 @@ mod test {
             axum::serve(listener, router).await.unwrap();
         });
 
-        let client = Cloudsmith::new(
-            "test-api-key".to_string(),
+        let client = Cloudsmith::with_auth(
+            auth,
             base_url.into(),
             "test-owner".to_string(),
             "test-repo".to_string(),
@@ -608,6 +659,28 @@ mod test {
             .expect("create_package failed")
             .expect("expected package response");
         assert_eq!(pkg.slug_perm, "mp-slug-perm");
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_multipart_upload_flow() {
+        run_multipart_upload_test(
+            CloudsmithAuth::ApiKey("test-api-key".to_string()),
+            "x-api-key",
+            "test-api-key",
+            "authorization",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_cloudsmith_multipart_upload_with_bearer_auth() {
+        run_multipart_upload_test(
+            CloudsmithAuth::Bearer("bearer-multipart-token".to_string()),
+            "authorization",
+            "Bearer bearer-multipart-token",
+            "x-api-key",
+        )
+        .await;
     }
 
     #[tokio::test]
