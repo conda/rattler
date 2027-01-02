@@ -118,7 +118,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -199,9 +199,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.105"
+version = "1.0.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+checksum = "a5b13bfb3f64e9155c470b8d0b16e1dd2d18bb800d6733af3e0eb9815c32edc2"
 
 [[package]]
 name = "apple-native-keyring-store"
@@ -279,7 +279,7 @@ dependencies = [
  "http",
  "reqwest",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tower-service",
 ]
 
@@ -298,7 +298,7 @@ dependencies = [
  "hyper",
  "reqwest",
  "retry-policies",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "wasmtimer",
@@ -332,7 +332,7 @@ dependencies = [
  "http-content-range",
  "itertools 0.14.0",
  "reqwest",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -349,16 +349,16 @@ dependencies = [
  "crc32fast",
  "futures-lite",
  "pin-project",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-util",
 ]
 
 [[package]]
 name = "async-compression"
-version = "0.4.58"
+version = "0.4.59"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab8bb4a269271cc11658dd28c8f9910cac0fa23f57ac65c7bd256187850cea2e"
+checksum = "4f0f3facaaded2aa2a9b2104d6388578cfbe90fffe50f3f1f618ffdb1b5af800"
 dependencies = [
  "compression-codecs",
  "compression-core",
@@ -1271,9 +1271,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.16.0"
+version = "1.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+checksum = "355a626255fbe048b67062f9259b69c73477cf818a1e6a2d106bc5a02759bf6d"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1510,9 +1510,9 @@ dependencies = [
 
 [[package]]
 name = "compression-codecs"
-version = "0.4.52"
+version = "0.4.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ba363fec45cbd5944413bb1d1db2672c881e72b75a0a05961ed721a855bce97"
+checksum = "b6058d95b7d2e3a35ad97e6a57499a84238d4c53d5f33a57ef5eb14e53a68ccb"
 dependencies = [
  "bzip2",
  "compression-core",
@@ -2306,7 +2306,7 @@ dependencies = [
  "itertools 0.16.0",
  "percent-encoding",
  "rstest",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "typed-path",
  "url",
 ]
@@ -2323,9 +2323,9 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.18"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+checksum = "0d1b9ec354a411fa7d951de8ee54c378126d56a67bb89840242de8472ee9322c"
 
 [[package]]
 name = "fixedbitset"
@@ -2653,7 +2653,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "time",
  "tokio",
  "url",
@@ -2674,7 +2674,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-stream",
 ]
@@ -2703,7 +2703,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "time",
  "url",
 ]
@@ -3515,7 +3515,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "windows-link 0.100.0",
 ]
 
@@ -4967,7 +4967,7 @@ dependencies = [
  "hex",
  "percent-encoding",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -5010,7 +5010,7 @@ dependencies = [
  "rustc-hash",
  "rustls",
  "socket2",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "web-time",
@@ -5033,7 +5033,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tinyvec",
  "tracing",
  "web-time",
@@ -5231,7 +5231,7 @@ dependencies = [
  "smallvec",
  "temp-env",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tools",
  "tower-http",
@@ -5306,7 +5306,7 @@ dependencies = [
  "insta",
  "percent-encoding",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "toml",
  "url",
 ]
@@ -5354,7 +5354,7 @@ dependencies = [
  "tar",
  "temp-env",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-stream",
  "tools",
@@ -5382,7 +5382,7 @@ dependencies = [
  "serde-saphyr",
  "serde-untagged",
  "serde_json",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "url",
  "yaml_serde",
 ]
@@ -5433,7 +5433,7 @@ dependencies = [
  "smallvec",
  "strum",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tools",
  "tracing",
  "typed-path",
@@ -5454,7 +5454,7 @@ dependencies = [
  "semver",
  "serde",
  "smallvec",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -5477,7 +5477,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "toml",
  "toml_edit",
  "tracing",
@@ -5530,7 +5530,7 @@ dependencies = [
  "reqwest",
  "serde",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5572,7 +5572,7 @@ dependencies = [
  "sha2 0.11.3",
  "tar",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tools",
  "tracing",
@@ -5618,7 +5618,7 @@ dependencies = [
  "serde_repr",
  "serde_with",
  "similar-asserts",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tracing",
  "typed-path",
  "url",
@@ -5657,7 +5657,7 @@ dependencies = [
  "sha2 0.11.3",
  "shlex",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tracing",
  "unicode-normalization",
  "which",
@@ -5706,7 +5706,7 @@ dependencies = [
  "sha2 0.11.3",
  "temp-env",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "tracing-test",
@@ -5752,7 +5752,7 @@ dependencies = [
  "simple_spawn_blocking",
  "tar",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-util",
  "tools",
@@ -5856,7 +5856,7 @@ dependencies = [
  "strum",
  "superslice",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-util",
  "tools",
@@ -5886,7 +5886,7 @@ dependencies = [
  "opendal-http-transport-reqwest",
  "rattler_networking",
  "serde",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "url",
 ]
@@ -5918,7 +5918,7 @@ dependencies = [
  "shlex",
  "sysinfo",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "windows-sys 0.101.0",
@@ -5943,7 +5943,7 @@ dependencies = [
  "sigstore-types",
  "sigstore-verify",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tower-http",
  "tracing",
@@ -5973,7 +5973,7 @@ dependencies = [
  "serde_json",
  "similar-asserts",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tools",
  "tracing",
@@ -6009,7 +6009,7 @@ dependencies = [
  "sigstore-sign",
  "sigstore-trust-root",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tokio-util",
  "tracing",
@@ -6041,7 +6041,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "windows 0.101.0",
@@ -6076,7 +6076,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "tracing",
  "url",
@@ -6098,7 +6098,7 @@ dependencies = [
  "serde_json",
  "temp-env",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tracing",
  "windows-sys 0.101.0",
  "winver",
@@ -6149,7 +6149,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7137,7 +7137,7 @@ checksum = "8f566bcfd6630cfa42b19ad511d8cfe81ce91eed1811c38606219c8c9456ed80"
 dependencies = [
  "jiff 1.2.0",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7155,7 +7155,7 @@ dependencies = [
  "rustls-pki-types",
  "sigstore-types",
  "spki 0.7.3",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "x509-cert",
 ]
 
@@ -7171,7 +7171,7 @@ dependencies = [
  "sigstore-crypto",
  "sigstore-oidc",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7182,7 +7182,7 @@ checksum = "013cc52e6b748768944282e8a20c557beffc403511bb76a9ed62d62e0f79e07d"
 dependencies = [
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7200,7 +7200,7 @@ dependencies = [
  "serde_json",
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "url",
  "zeroize",
@@ -7219,7 +7219,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7238,7 +7238,7 @@ dependencies = [
  "sigstore-trust-root",
  "sigstore-tsa",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7254,7 +7254,7 @@ dependencies = [
  "sigstore-crypto",
  "sigstore-tuf",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
 ]
 
@@ -7275,7 +7275,7 @@ dependencies = [
  "rustls-webpki",
  "sigstore-crypto",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tracing",
  "x509-cert",
 ]
@@ -7295,7 +7295,7 @@ dependencies = [
  "sigstore-crypto",
  "sigstore-types",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tracing",
  "url",
 ]
@@ -7313,7 +7313,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -7339,7 +7339,7 @@ dependencies = [
  "sigstore-trust-root",
  "sigstore-tsa",
  "sigstore-types",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tls_codec",
  "tracing",
  "url",
@@ -7742,11 +7742,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.30"
+version = "2.0.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e72bd5725cd8a3a56d81a92de131c7ee547b4197a9936e3002faa58f2ab4fbf9"
+checksum = "57fbff919f794f6ba95147b59dae8081ef492bc1074df2c8b37ce353e448a76c"
 dependencies = [
- "thiserror-impl 2.0.30",
+ "thiserror-impl 2.0.31",
 ]
 
 [[package]]
@@ -7762,9 +7762,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.30"
+version = "2.0.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ae202eebd806adbad2b4f062a93543f8994f95f6fb710b3a6a57b4b1a3f6b38"
+checksum = "297f3dfdf5dc109245ee931890ac18b1c6f7402c64f9d30f011c9130f85afe1e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8004,7 +8004,7 @@ dependencies = [
  "rattler_digest",
  "reqwest",
  "tempfile",
- "thiserror 2.0.30",
+ "thiserror 2.0.31",
  "tokio",
  "url",
 ]
