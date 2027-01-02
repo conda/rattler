@@ -53,7 +53,10 @@ pub struct ShardedSubdirInfo {
     ///
     /// Serialized as a `vN`-keyed dictionary per the CEP draft
     /// <https://github.com/conda/ceps/pull/146>.
-    #[serde_as(as = "IndexMap<DisplayFromStr, _>")]
+    #[serde_as(
+        serialize_as = "IndexMap<DisplayFromStr, _>",
+        deserialize_as = "crate::utils::serde::LossyRepodataRevisions"
+    )]
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub repodata_revisions: RepodataRevisions,
 
@@ -146,6 +149,39 @@ mod tests {
 
         let decoded: ShardedRepodata = rmp_serde::from_slice(&encoded).unwrap();
         assert_eq!(decoded.info.subdir, "linux-64");
+    }
+
+    #[test]
+    fn test_sharded_repodata_revisions_skip_unreadable_entries() {
+        // Same as for `ChannelInfo`: an unreadable entry in the advisory map must
+        // not make the whole index unreadable, see #2784.
+        let decode = |revisions: serde_json::Value| -> ShardedRepodata {
+            let index = serde_json::json!({
+                "info": {
+                    "subdir": "noarch",
+                    "base_url": "./",
+                    "shards_base_url": "./shards/",
+                    "repodata_revisions": revisions
+                },
+                "shards": {}
+            });
+            rmp_serde::from_slice(&rmp_serde::to_vec_named(&index).unwrap()).unwrap()
+        };
+
+        let revisions = decode(serde_json::json!({
+            "v1": { "n_packages": 1 },
+            "v0-beta": { "n_packages": 2 }
+        }))
+        .info
+        .repodata_revisions;
+        assert_eq!(revisions.len(), 1);
+        assert_eq!(
+            revisions[&crate::RepodataRevision::Unknown(1)].n_packages,
+            Some(1)
+        );
+
+        let revisions = decode(serde_json::json!([])).info.repodata_revisions;
+        assert!(revisions.is_empty());
     }
 
     // See https://github.com/conda/ceps/blob/main/cep-0042.md
