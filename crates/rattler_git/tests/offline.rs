@@ -385,3 +385,30 @@ fn offline_relative_submodule_resolving_to_https_errors() {
         "got {err:?}"
     );
 }
+
+/// A checkout created with `update_submodules = false` must not be reused
+/// when a subsequent request for the same commit enables `update_submodules`.
+#[test]
+fn checkout_without_submodules_is_not_reused_when_submodules_enabled() {
+    let superproject = Superproject::new();
+    let cache = tempfile::tempdir().unwrap();
+
+    let mut no_submodules = rattler_git::CheckoutOptions::default();
+    no_submodules.update_submodules = false;
+    let first = source(&superproject.url, "v1", cache.path())
+        .with_checkout_options(no_submodules)
+        .fetch()
+        .unwrap();
+    assert!(!first.path().join("sub/sub.txt").exists());
+
+    let mut with_submodules = rattler_git::CheckoutOptions::default();
+    with_submodules.update_submodules = true;
+    let second = source(&superproject.url, "v1", cache.path())
+        .with_checkout_options(with_submodules)
+        .fetch()
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(second.path().join("sub/sub.txt")).unwrap(),
+        "submodule"
+    );
+}

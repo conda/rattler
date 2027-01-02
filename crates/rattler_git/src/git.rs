@@ -40,6 +40,13 @@ const CHECKOUT_LFS_DEGRADED: &str = "lfs-degraded";
 /// re-creating such a checkout cannot improve its submodules and would have
 /// to clone them again, so it is reused until online.
 const CHECKOUT_LFS_DEGRADED_SUBMODULES: &str = "lfs-degraded-submodules";
+/// Content of [`CHECKOUT_READY_LOCK`] indicating that the checkout was created
+/// with `update_submodules` disabled. It can be reused when submodules are not
+/// requested, but must be re-created if a later request enables submodules.
+const CHECKOUT_NO_SUBMODULES: &str = "no-submodules";
+/// Content of [`CHECKOUT_READY_LOCK`] indicating both that the parent checkout
+/// is LFS-degraded and that `update_submodules` was disabled.
+const CHECKOUT_LFS_DEGRADED_NO_SUBMODULES: &str = "lfs-degraded-no-submodules";
 /// Git configuration that keeps a fetch's housekeeping in the foreground.
 ///
 /// `git fetch` ends by running `git maintenance run --auto`, which detaches by
@@ -775,7 +782,11 @@ impl GitDatabase {
             .ok()
             .map(|repo| GitCheckout::new(rev, repo))
             .filter(|checkout| {
-                checkout.is_fresh(accept_degraded_parent, accept_degraded_submodules)
+                checkout.is_fresh(
+                    accept_degraded_parent,
+                    accept_degraded_submodules,
+                    options.update_submodules,
+                )
             }) {
             Some(co) => co,
             None => GitCheckout::clone_into(destination, self, rev, source_url, options, &lfs)?,
@@ -1098,11 +1109,20 @@ impl GitCheckout {
     /// reusable when `accept_degraded_parent` is set, and one with degraded
     /// submodules when `accept_degraded_submodules` is set; otherwise it is
     /// re-created so the LFS content can materialize.
-    fn is_fresh(&self, accept_degraded_parent: bool, accept_degraded_submodules: bool) -> bool {
+    fn is_fresh(
+        &self,
+        accept_degraded_parent: bool,
+        accept_degraded_submodules: bool,
+        require_submodules: bool,
+    ) -> bool {
         match self.repo.rev_parse("HEAD") {
             Ok(id) if id == self.revision => {
                 // See comments in reset() for why we check this
                 match fs_err::read_to_string(self.repo.path.join(CHECKOUT_READY_LOCK)) {
+                    Ok(contents) if contents == CHECKOUT_LFS_DEGRADED_NO_SUBMODULES => {
+                        !require_submodules && accept_degraded_parent
+                    }
+                    Ok(contents) if contents == CHECKOUT_NO_SUBMODULES => !require_submodules,
                     Ok(contents) if contents == CHECKOUT_LFS_DEGRADED => accept_degraded_parent,
                     Ok(contents) if contents == CHECKOUT_LFS_DEGRADED_SUBMODULES => {
                         accept_degraded_submodules
@@ -1223,7 +1243,13 @@ impl GitCheckout {
         let parent_degraded = lfs.requested()
             && (GIT_LFS.is_err()
                 || (*lfs == LfsCheckout::OfflineSkipped && self.repo.has_lfs_files()));
-        if submodules_degraded {
+        if !options.update_submodules {
+            if parent_degraded {
+                fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED_NO_SUBMODULES)?;
+            } else {
+                fs_err::write(ok_file, CHECKOUT_NO_SUBMODULES)?;
+            }
+        } else if submodules_degraded {
             fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED_SUBMODULES)?;
         } else if parent_degraded {
             fs_err::write(ok_file, CHECKOUT_LFS_DEGRADED)?;
