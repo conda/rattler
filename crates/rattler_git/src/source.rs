@@ -5,6 +5,7 @@
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -135,6 +136,13 @@ impl GitSource {
         self
     }
 
+    /// Limit the fetched history. See [`CheckoutOptions::depth`].
+    #[must_use]
+    pub fn with_depth(mut self, depth: Option<NonZeroU32>) -> Self {
+        self.checkout_options.depth = depth;
+        self
+    }
+
     /// Fetch the underlying Git repository at the given revision.
     #[instrument(skip(self), fields(repository = %redacted(&self.git.repository), rev = self.git.precise.map(tracing::field::display)))]
     pub fn fetch(self) -> Result<Fetch, GitError> {
@@ -142,7 +150,11 @@ impl GitSource {
         let canonical = RepositoryUrl::new(&self.git.repository);
 
         // The path to the repo, within the Git database.
-        let ident = cache_digest(&canonical);
+        let mut ident = cache_digest(&canonical);
+        if let Some(depth) = self.checkout_options.depth {
+            // A shallow fetch would truncate a full database.
+            ident.push_str(&format!("-depth{depth}"));
+        }
         let db_path = self.cache.join("db").join(&ident);
 
         // Authenticate the URL, if necessary.
