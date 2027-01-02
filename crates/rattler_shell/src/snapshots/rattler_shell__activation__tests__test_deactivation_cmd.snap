@@ -2,6 +2,7 @@
 source: crates/rattler_shell/src/activation.rs
 expression: script_contents
 ---
+@FOR /F "tokens=2 delims=:." %%A in ('chcp') do @for %%B in (%%A) do @set "_RATTLER_OLD_CHCP=%%B"
 @chcp 65001 > nul
 @ECHO Warning: CONDA_SHLVL not set. This may indicate a broken workflow.
 @ECHO Proceeding to unset conda variables without restoring previous values.
@@ -9,3 +10,5 @@ expression: script_contents
 @SET TEST_VAR2=
 @SET CONDA_PREFIX=
 @SET CONDA_SHLVL=
+@if defined _RATTLER_OLD_CHCP (@if not "%_RATTLER_OLD_CHCP%"=="65001" @chcp %_RATTLER_OLD_CHCP% > nul)
+@set "_RATTLER_OLD_CHCP="
