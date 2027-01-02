@@ -916,6 +916,54 @@ fn hard_link_to_earlier_file_in_archive() {
     }
 }
 
+/// Files can be written in parallel, but the result must be the same as unpacking
+/// the entries one after the other.
+#[test]
+fn later_entries_win_over_files_that_are_still_being_written() {
+    const GROUPS: usize = 40;
+    let first = noise(32 * 1024, 7);
+    let mut tar = RawTar::default();
+    for i in 0..GROUPS {
+        let last = i.to_le_bytes();
+        tar.file(&format!("d{i}/same.txt"), &first)
+            .file(&format!("d{i}/same.txt"), &last)
+            .file(&format!("d{i}/case.txt"), &first)
+            .file(&format!("d{i}/CASE.txt"), &last)
+            .file(&format!("d{i}/source.txt"), &first)
+            .hardlink(&format!("d{i}/link.txt"), &format!("d{i}/source.txt"))
+            .file(&format!("d{i}/source.txt"), &last);
+    }
+    let dest = fresh_dir("later_entries_win");
+    extract_tar_bz2(Cursor::new(tar.finish_bz2()), &dest).unwrap();
+
+    for i in 0..GROUPS {
+        let dir = dest.join(format!("d{i}"));
+        let last = i.to_le_bytes();
+        assert_eq!(std::fs::read(dir.join("same.txt")).unwrap(), last);
+        assert_eq!(std::fs::read(dir.join("CASE.txt")).unwrap(), last);
+        assert_eq!(std::fs::read(dir.join("source.txt")).unwrap(), last);
+        assert!(std::fs::read(dir.join("link.txt")).unwrap() == first);
+    }
+}
+
+#[test]
+fn failure_to_write_one_of_many_files_is_reported() {
+    let mut tar = RawTar::default();
+    for i in 0..50 {
+        tar.file(&format!("before{i}.txt"), b"x");
+    }
+    tar.file("blocked.txt", b"x");
+    for i in 0..50 {
+        tar.file(&format!("after{i}.txt"), b"x");
+    }
+    let dest = fresh_dir("one_write_fails");
+    // A file cannot replace a directory.
+    std::fs::create_dir_all(dest.join("blocked.txt")).unwrap();
+
+    let err = extract_tar_bz2(Cursor::new(tar.finish_bz2()), &dest).unwrap_err();
+    assert!(err.to_string().contains("blocked.txt"), "{err}");
+}
+
 #[test]
 fn empty_files_directories_and_long_names() {
     let long_name = format!("{}/{}.txt", "d".repeat(120), "f".repeat(60));

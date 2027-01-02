@@ -20,6 +20,7 @@ fs-err = { workspace = true, features = ["tokio"], optional = true }
 futures = { workspace = true }
 futures-util = { workspace = true }
 pep440_rs = { workspace = true }
+rayon = { workspace = true }
 rattler_conda_types = { workspace = true, default-features = false }
 rattler_digest = { workspace = true, default-features = false, features = [
   "tokio",

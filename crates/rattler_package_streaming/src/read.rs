@@ -10,6 +10,10 @@ use std::{
     collections::HashSet,
     io::Read,
     path::{Component, Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::SystemTime,
 };
 use tempfile::SpooledTempFile;
@@ -151,6 +155,10 @@ fn extract_section(reader: impl Read, destination: &Path) -> Result<(), ExtractE
 /// it is seen. `unpack_in` canonicalizes both the parent and the destination
 /// for every entry, which dominates extraction time on Windows.
 ///
+/// With [`PARALLEL_WRITES`], small regular files are written on the rayon thread
+/// pool. An entry whose result depends on the files before it is only unpacked
+/// once those are written, so the outcome is the same as unpacking in order.
+///
 /// Mtimes are set manually, see [`entry_mtime`], with error handling, so
 /// filesystems like exFAT that cannot represent timestamps before 1980-01-01
 /// do not fail the extraction.
@@ -165,12 +173,121 @@ fn unpack_tar_archive_sync<R: Read>(
     // verbatim form, which also lifts the MAX_PATH limit.
     let destination = std::fs::canonicalize(destination).map_err(ExtractError::IoError)?;
     let mut validated_parents: HashSet<PathBuf> = HashSet::new();
+    let mut entries = archive.entries().map_err(ExtractError::IoError)?;
 
-    for entry in archive.entries().map_err(ExtractError::IoError)? {
+    loop {
+        // Leaving the scope waits for all files that are still being written.
+        let writes = PendingWrites::default();
+        let next = rayon::in_place_scope(|scope| {
+            unpack_independent_files(
+                &mut entries,
+                &destination,
+                &mut validated_parents,
+                &writes,
+                scope,
+            )
+        });
+        if let Some(err) = writes.error.into_inner().unwrap() {
+            return Err(err);
+        }
+        let Some(TarEntry {
+            mut entry,
+            path,
+            file_dst,
+            mtime,
+            is_regular_file,
+        }) = next?
+        else {
+            return Ok(());
+        };
+
+        // A link can redirect a directory that was validated earlier, so
+        // every parent is validated again after one.
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_symlink() || entry_type.is_hard_link() {
+            validated_parents.clear();
+        }
+        validate_parent(&destination, &file_dst, &mut validated_parents)
+            .map_err(|err| unpack_error(&path, err))?;
+
+        if is_regular_file {
+            let (size, mode) = (entry.size(), entry.header().mode().ok());
+            unpack_file(&mut entry, size, mode, &file_dst, mtime)
+                .map_err(|err| unpack_error(&path, err))?;
+        } else {
+            if entry_type.is_hard_link() {
+                unpack_hard_link(&destination, &entry, &file_dst)
+            } else {
+                entry.unpack(&file_dst).map(|_| ())
+            }
+            .map_err(|err| unpack_error(&path, err))?;
+            set_mtime_safe(&file_dst, mtime);
+        }
+    }
+}
+
+/// An entry that maps to a path inside the destination.
+struct TarEntry<'a, R: Read> {
+    entry: tar::Entry<'a, R>,
+    /// The path in the archive, for error messages.
+    path: PathBuf,
+    file_dst: PathBuf,
+    mtime: SystemTime,
+    is_regular_file: bool,
+}
+
+/// Creating and closing files is slow on Windows and dominates the extraction of
+/// packages with many small files. On Linux it is cheap, and handing the files to
+/// other threads costs more than it saves.
+const PARALLEL_WRITES: bool = cfg!(windows);
+
+/// Largest file that is read into memory to write it on the thread pool.
+const MAX_PARALLEL_FILE_SIZE: u64 = 256 * 1024;
+
+/// Limits the memory held by files of one archive that wait to be written.
+const MAX_PENDING_BYTES: usize = 4 * 1024 * 1024;
+
+/// The least a pending file counts towards [`MAX_PENDING_BYTES`], which also
+/// limits how many small files can be pending.
+const MIN_PENDING_FILE_BYTES: usize = 4 * 1024;
+
+/// The state shared with the tasks that write files.
+#[derive(Default)]
+struct PendingWrites {
+    bytes: AtomicUsize,
+    failed: AtomicBool,
+    error: Mutex<Option<ExtractError>>,
+}
+
+impl PendingWrites {
+    fn fail(&self, err: ExtractError) {
+        self.error.lock().unwrap().get_or_insert(err);
+        self.failed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Unpacks regular files until an entry has to wait for the files before it,
+/// and returns that entry without unpacking it. Returns `None` at the end of
+/// the archive or when writing a file failed.
+fn unpack_independent_files<'a, 'scope, R: Read>(
+    entries: &mut tar::Entries<'a, R>,
+    destination: &Path,
+    validated_parents: &mut HashSet<PathBuf>,
+    writes: &'scope PendingWrites,
+    scope: &rayon::Scope<'scope>,
+) -> Result<Option<TarEntry<'a, R>>, ExtractError> {
+    // Lowercase, because names that only differ in case are the same file on
+    // some filesystems.
+    let mut pending_names: HashSet<String> = HashSet::new();
+
+    for entry in entries {
+        if writes.failed.load(Ordering::Relaxed) {
+            break;
+        }
         let mut entry = entry.map_err(ExtractError::IoError)?;
         let entry_type = entry.header().entry_type();
         let mtime = sync_entry_mtime(&mut entry);
-        let entry_path = entry.path().map_err(ExtractError::IoError)?.into_owned();
+        let path = entry.path().map_err(ExtractError::IoError)?.into_owned();
         // Old tar formats mark directories with a trailing slash only.
         let is_old_dir = entry_type.is_file()
             && entry.header().as_ustar().is_none()
@@ -179,10 +296,7 @@ fn unpack_tar_archive_sync<R: Read>(
 
         // Entries with `..` components or that resolve to the destination
         // itself are skipped, like `unpack_in` does.
-        let Some(file_dst) = unpacked_destination_path(&destination, &entry_path) else {
-            continue;
-        };
-        let Some(parent) = file_dst.parent() else {
+        let Some(file_dst) = unpacked_destination_path(destination, &path) else {
             continue;
         };
 
@@ -190,36 +304,81 @@ fn unpack_tar_archive_sync<R: Read>(
             // Creating symlinks requires elevated privileges or developer
             // mode on Windows. Packages that ship them still extract, minus
             // the links.
-            tracing::warn!("Skipping symlink in tar archive: {}", entry_path.display());
+            tracing::warn!("Skipping symlink in tar archive: {}", path.display());
             continue;
         }
 
-        // A link can redirect a directory that was validated earlier, so
-        // every parent is validated again after one.
-        if entry_type.is_symlink() || entry_type.is_hard_link() {
-            validated_parents.clear();
+        // Filesystems disagree on which non-ASCII names are the same file, so
+        // those are never written at the same time as other files.
+        let is_independent = is_regular_file
+            && (!PARALLEL_WRITES
+                || (!validated_parents.contains(&file_dst)
+                    && file_dst
+                        .strip_prefix(destination)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .filter(|name| name.is_ascii())
+                        .is_some_and(|name| pending_names.insert(name.to_ascii_lowercase()))));
+        if !is_independent {
+            return Ok(Some(TarEntry {
+                entry,
+                path,
+                file_dst,
+                mtime,
+                is_regular_file,
+            }));
         }
 
-        if !validated_parents.contains(parent) {
-            ensure_dir_inside(&destination, parent)
-                .map_err(|err| unpack_error(&entry_path, err))?;
-            validated_parents.insert(parent.to_path_buf());
+        validate_parent(destination, &file_dst, validated_parents)
+            .map_err(|err| unpack_error(&path, err))?;
+
+        let (size, mode) = (entry.size(), entry.header().mode().ok());
+        let cost = usize::try_from(size)
+            .unwrap_or(usize::MAX)
+            .max(MIN_PENDING_FILE_BYTES);
+        // Write the file here if the thread pool can't keep up. Waiting for it
+        // instead could deadlock if this already runs on the thread pool.
+        if !PARALLEL_WRITES
+            || size > MAX_PARALLEL_FILE_SIZE
+            || writes.bytes.load(Ordering::Relaxed).saturating_add(cost) > MAX_PENDING_BYTES
+        {
+            unpack_file(&mut entry, size, mode, &file_dst, mtime)
+                .map_err(|err| unpack_error(&path, err))?;
+            continue;
         }
 
-        if is_regular_file {
-            unpack_file(&mut entry, &file_dst, mtime)
-                .map_err(|err| unpack_error(&entry_path, err))?;
-        } else {
-            if entry_type.is_hard_link() {
-                unpack_hard_link(&destination, &entry, &file_dst)
-            } else {
-                entry.unpack(&file_dst).map(|_| ())
+        let mut contents = Vec::with_capacity(size as usize);
+        entry
+            .read_to_end(&mut contents)
+            .map_err(|err| unpack_error(&path, err))?;
+        writes.bytes.fetch_add(cost, Ordering::Relaxed);
+        scope.spawn(move |_| {
+            if !writes.failed.load(Ordering::Relaxed)
+                && let Err(err) = unpack_file(&mut &contents[..], size, mode, &file_dst, mtime)
+            {
+                writes.fail(unpack_error(&path, err));
             }
-            .map_err(|err| unpack_error(&entry_path, err))?;
-            set_mtime_safe(&file_dst, mtime);
-        }
+            drop(contents);
+            writes.bytes.fetch_sub(cost, Ordering::Relaxed);
+        });
     }
 
+    Ok(None)
+}
+
+/// Creates the parent directory of `file_dst`, after checking that it is inside
+/// `destination`, unless that was already done.
+fn validate_parent(
+    destination: &Path,
+    file_dst: &Path,
+    validated_parents: &mut HashSet<PathBuf>,
+) -> std::io::Result<()> {
+    if let Some(parent) = file_dst.parent()
+        && !validated_parents.contains(parent)
+    {
+        ensure_dir_inside(destination, parent)?;
+        validated_parents.insert(parent.to_path_buf());
+    }
     Ok(())
 }
 
@@ -252,13 +411,15 @@ fn unpack_error(entry_path: &Path, err: std::io::Error) -> ExtractError {
 /// Largest write buffer used when unpacking a regular file.
 const UNPACK_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 
-/// Writes a regular file entry to `file_dst`.
+/// Writes the `contents` of a regular file entry to `file_dst`.
 ///
 /// [`tar::Entry::unpack`] copies with 8 KiB writes; buffering up to the file
 /// size cuts the number of write calls, which dominates on Windows. The mtime
 /// is set through the open handle, saving a reopen per file.
-fn unpack_file<R: Read>(
-    entry: &mut tar::Entry<'_, R>,
+fn unpack_file(
+    contents: &mut impl Read,
+    size: u64,
+    #[cfg_attr(not(unix), allow(unused_variables))] mode: Option<u32>,
     file_dst: &Path,
     mtime: SystemTime,
 ) -> std::io::Result<()> {
@@ -280,11 +441,11 @@ fn unpack_file<R: Read>(
         Err(err) => return Err(err),
     };
 
-    let capacity = usize::try_from(entry.size())
+    let capacity = usize::try_from(size)
         .unwrap_or(UNPACK_WRITE_BUFFER_SIZE)
         .min(UNPACK_WRITE_BUFFER_SIZE);
     let mut writer = std::io::BufWriter::with_capacity(capacity, file);
-    copy(entry, &mut writer)?;
+    copy(contents, &mut writer)?;
     let file = writer
         .into_inner()
         .map_err(std::io::IntoInnerError::into_error)?;
@@ -292,7 +453,7 @@ fn unpack_file<R: Read>(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(mode) = entry.header().mode() {
+        if let Some(mode) = mode {
             file.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))?;
         }
     }
