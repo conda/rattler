@@ -160,6 +160,73 @@ describe("solving", () => {
         }
     });
 
+    it("orders variants by flag preferences", async () => {
+        const variant = { name: "foo", version: "1.0", subdir: "noarch" };
+        const repodata = JSON.stringify({
+            info: { subdir: "noarch" },
+            packages: {},
+            "packages.conda": {},
+            repodata_version: 1,
+            v3: {
+                "tar.bz2": {
+                    // The release variant has the higher build number, so it wins by default.
+                    "foo-1.0-release_1": {
+                        ...variant,
+                        build: "release_1",
+                        build_number: 1,
+                        flags: ["release"],
+                    },
+                    "foo-1.0-debug_0": {
+                        ...variant,
+                        build: "debug_0",
+                        build_number: 0,
+                        flags: ["debug"],
+                    },
+                },
+            },
+        });
+        const server = createServer((request, response) => {
+            if (request.url === "/flags/noarch/repodata.json") {
+                response.setHeader("content-type", "application/json");
+                response.end(repodata);
+            } else {
+                response.statusCode = 404;
+                response.end();
+            }
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+            throw new Error("test server did not expose a TCP address");
+        }
+        const channel = `http://127.0.0.1:${address.port}/flags`;
+        const solvedBuild = async (preferFlags?: string[], avoidFlags?: string[]) => {
+            const result = await simpleSolve(
+                ["foo"],
+                [channel],
+                ["noarch"],
+                [],
+                preferFlags,
+                avoidFlags,
+            );
+            return result.find((pkg) => pkg.packageName === "foo")?.build;
+        };
+
+        try {
+            expect(await solvedBuild()).toBe("release_1");
+            expect(await solvedBuild(["debug"])).toBe("debug_0");
+            expect(await solvedBuild(undefined, ["release"])).toBe("debug_0");
+            expect(await solvedBuild(["cuda"])).toBe("release_1");
+            await expect(solvedBuild(undefined, ["^(debug$"])).rejects.toMatchObject({
+                code: "INVALID_CONFIG",
+            });
+        } finally {
+            await new Promise<void>((resolve, reject) =>
+                server.close((error) => (error === undefined ? resolve() : reject(error))),
+            );
+        }
+    });
+
     it("numpy 2.2.0 should be returned", () => {
         return simpleSolve(
             ["numpy"],

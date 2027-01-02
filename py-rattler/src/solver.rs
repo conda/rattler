@@ -9,11 +9,13 @@ use pyo3::{
     pybacked::PyBackedStr, pyfunction,
 };
 use pyo3_async_runtimes::tokio::future_into_py;
-use rattler_conda_types::{PackageRecord, ParseStrictness, RepoDataRecord, VersionSpec};
+use rattler_conda_types::{
+    PackageRecord, ParseStrictness, RepoDataRecord, StringMatcher, VersionSpec,
+};
 use rattler_repodata_gateway::sparse::SparseRepoData;
 use rattler_solve::{
-    ChannelRepoData, ExcludeNewer, SolveStrategy, SolverImpl, SolverTask, TimestampPolicy,
-    resolvo::Solver,
+    ChannelRepoData, ExcludeNewer, FlagPreference, SolveStrategy, SolverImpl, SolverTask,
+    TimestampPolicy, resolvo::Solver,
 };
 use tokio::task::JoinError;
 
@@ -44,6 +46,27 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Wrap<SolveStrategy> {
         };
         Ok(Wrap(parsed))
     }
+}
+
+/// Builds the solver's flag preferences: every `prefer_flags` matcher first, then every
+/// `avoid_flags` matcher, each in the order given.
+fn parse_flag_preferences(
+    prefer_flags: Option<Vec<String>>,
+    avoid_flags: Option<Vec<String>>,
+) -> PyResult<Vec<FlagPreference>> {
+    let parse = |flag: &str| {
+        flag.parse::<StringMatcher>()
+            .map_err(|err| PyValueError::new_err(format!("invalid flag matcher '{flag}': {err}")))
+    };
+    let prefer = prefer_flags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|flag| parse(&flag).map(FlagPreference::Prefer));
+    let avoid = avoid_flags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|flag| parse(&flag).map(FlagPreference::Avoid));
+    prefer.chain(avoid).collect()
 }
 
 fn parse_exclude_newer(
@@ -100,7 +123,7 @@ fn patch_python_with_pip(record: &RepoDataRecord) -> Option<RepoDataRecord> {
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (sources, platforms, specs, constraints, gateway, locked_packages, pinned_packages, additional_packages, virtual_packages, channel_priority, timeout=None, exclude_newer_timestamp_ms=None, exclude_newer_duration_seconds=None, strategy=None, channel_relations=None, channel_relations_max_depth=None, add_pip_as_python_dependency=false, timestamp_policy="require-timestamp", package_format_selection=None)
+#[pyo3(signature = (sources, platforms, specs, constraints, gateway, locked_packages, pinned_packages, additional_packages, virtual_packages, channel_priority, timeout=None, exclude_newer_timestamp_ms=None, exclude_newer_duration_seconds=None, strategy=None, channel_relations=None, channel_relations_max_depth=None, add_pip_as_python_dependency=false, timestamp_policy="require-timestamp", package_format_selection=None, prefer_flags=None, avoid_flags=None)
 )]
 pub fn py_solve<'a>(
     py: Python<'a>,
@@ -123,6 +146,8 @@ pub fn py_solve<'a>(
     add_pip_as_python_dependency: bool,
     timestamp_policy: &str,
     package_format_selection: Option<PyPackageFormatSelection>,
+    prefer_flags: Option<Vec<String>>,
+    avoid_flags: Option<Vec<String>>,
 ) -> PyResult<Bound<'a, PyAny>> {
     // Convert Python sources to Rust Source enum
     let rust_sources: Vec<rattler_repodata_gateway::Source> = sources
@@ -135,6 +160,7 @@ pub fn py_solve<'a>(
         exclude_newer_duration_seconds,
         timestamp_policy,
     )?;
+    let flag_preferences = parse_flag_preferences(prefer_flags, avoid_flags)?;
     future_into_py(py, async move {
         let mut query = gateway
             .inner
@@ -194,7 +220,7 @@ pub fn py_solve<'a>(
                 strategy: strategy.map_or_else(Default::default, |v| v.0),
                 dependency_overrides: Vec::new(),
                 excluded_candidates: HashMap::default(),
-                flag_preferences: Vec::new(),
+                flag_preferences,
                 cancellation_token: None,
             };
 
@@ -225,7 +251,7 @@ pub fn py_solve<'a>(
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (specs, sparse_repodata, multi_sources, constraints, locked_packages, pinned_packages, additional_packages, virtual_packages, channel_priority, package_format_selection, timeout=None, exclude_newer_timestamp_ms=None, exclude_newer_duration_seconds=None, strategy=None, add_pip_as_python_dependency=false, timestamp_policy="require-timestamp")
+#[pyo3(signature = (specs, sparse_repodata, multi_sources, constraints, locked_packages, pinned_packages, additional_packages, virtual_packages, channel_priority, package_format_selection, timeout=None, exclude_newer_timestamp_ms=None, exclude_newer_duration_seconds=None, strategy=None, add_pip_as_python_dependency=false, timestamp_policy="require-timestamp", prefer_flags=None, avoid_flags=None)
 )]
 pub fn py_solve_with_sparse_repodata<'py>(
     py: Python<'py>,
@@ -245,6 +271,8 @@ pub fn py_solve_with_sparse_repodata<'py>(
     strategy: Option<Wrap<SolveStrategy>>,
     add_pip_as_python_dependency: bool,
     timestamp_policy: &str,
+    prefer_flags: Option<Vec<String>>,
+    avoid_flags: Option<Vec<String>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     // `multi_sources` names the group of every entry in `sparse_repodata`.
     if multi_sources.len() != sparse_repodata.len() {
@@ -265,6 +293,7 @@ pub fn py_solve_with_sparse_repodata<'py>(
         exclude_newer_duration_seconds,
         timestamp_policy,
     )?;
+    let flag_preferences = parse_flag_preferences(prefer_flags, avoid_flags)?;
     future_into_py(py, async move {
         let solve_result = tokio::task::spawn_blocking(move || {
             // Ensure that all the SparseRepoData instances are still valid, e.g. not closed.
@@ -324,7 +353,7 @@ pub fn py_solve_with_sparse_repodata<'py>(
                 strategy: strategy.map_or_else(Default::default, |v| v.0),
                 dependency_overrides: Vec::new(),
                 excluded_candidates: HashMap::default(),
-                flag_preferences: Vec::new(),
+                flag_preferences,
                 cancellation_token: None,
             };
 

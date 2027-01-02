@@ -4,14 +4,14 @@ use crate::{error::JsError, platform::JsPlatform};
 use rattler_conda_types::{
     Channel, ChannelConfig, Flag, MatchSpec, NoArchType, PackageName, PackageRecord,
     ParseChannelError, ParseMatchSpecOptions, ParseStrictness, RepoDataRecord, RepodataRevision,
-    Version,
+    StringMatcher, Version,
     package::{
         ArchiveIdentifier, BuildString, CondaArchiveType, DistArchiveIdentifier, DistArchiveType,
     },
 };
 use rattler_digest::{Md5, Sha256, parse_digest_from_hex};
 use rattler_repodata_gateway::{Gateway, SourceConfig};
-use rattler_solve::{SolverImpl, SolverTask};
+use rattler_solve::{FlagPreference, SolverImpl, SolverTask};
 use reqwest::Client;
 use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,13 @@ pub async fn simple_solve(
     channels: Vec<String>,
     #[wasm_bindgen(param_description = "The platforms to solve for")] platforms: Vec<JsPlatform>,
     #[wasm_bindgen(param_description = "Installed packages")] locked_packages: JsValue,
+    #[wasm_bindgen(
+        param_description = "Flag matchers (for example `debug` or `cuda:*`) of variants to prefer"
+    )]
+    prefer_flags: Option<Vec<String>>,
+    #[wasm_bindgen(param_description = "Flag matchers of variants to avoid")] avoid_flags: Option<
+        Vec<String>,
+    >,
 ) -> Result<Vec<SolvedPackage>, JsError> {
     // TODO: Dont hardcode
     let channel_config = ChannelConfig::default_with_root_dir(PathBuf::from(""));
@@ -97,6 +104,21 @@ pub async fn simple_solve(
     let channels = channels
         .into_iter()
         .map(|s| Channel::from_str(&s, &channel_config))
+        .collect::<Result<Vec<_>, _>>()?;
+    let parse_flag = |flag: &String| {
+        flag.parse::<StringMatcher>()
+            .map_err(|err| JsError::InvalidConfig(format!("invalid flag matcher '{flag}': {err}")))
+    };
+    let prefer_flags = prefer_flags.unwrap_or_default();
+    let avoid_flags = avoid_flags.unwrap_or_default();
+    let flag_preferences = prefer_flags
+        .iter()
+        .map(|flag| parse_flag(flag).map(FlagPreference::Prefer))
+        .chain(
+            avoid_flags
+                .iter()
+                .map(|flag| parse_flag(flag).map(FlagPreference::Avoid)),
+        )
         .collect::<Result<Vec<_>, _>>()?;
     let platforms = platforms
         .into_iter()
@@ -222,6 +244,7 @@ pub async fn simple_solve(
     let task = SolverTask {
         specs,
         locked_packages: installed_packages.iter().collect(),
+        flag_preferences,
         ..repodata.iter().collect::<SolverTask<'_, _>>()
     };
 

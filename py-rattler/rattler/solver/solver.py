@@ -46,6 +46,8 @@ async def solve(
     add_pip_as_python_dependency: bool = False,
     timestamp_policy: TimestampPolicy = "require-timestamp",
     package_format_selection: PackageFormatSelection | None = None,
+    prefer_flags: Sequence[str] | None = None,
+    avoid_flags: Sequence[str] | None = None,
 ) -> list[RepoDataRecord]:
     """
     Resolve the dependencies and return the `RepoDataRecord`s
@@ -126,6 +128,12 @@ async def solve(
         package_format_selection: Which archive formats of a package are considered when
             the same build is available in more than one format. Applies to every source.
             `None` uses the gateway default (`PackageFormatSelection.PREFER_CONDA`).
+        prefer_flags: Flag matchers (for example `"debug"` or `"cuda:*"`) for build
+            variants to prefer. When several variants of the same version are
+            available, the solver picks one that carries a matching flag, and falls
+            back to the others when none does. A higher version always wins.
+        avoid_flags: Flag matchers for build variants to avoid. The solver picks a
+            variant without a matching flag when one exists, and falls back otherwise.
 
     Returns:
         Resolved list of `RepoDataRecord`s.
@@ -178,6 +186,8 @@ async def solve(
             channel_relations_max_depth=channel_relations_max_depth,
             add_pip_as_python_dependency=add_pip_as_python_dependency,
             package_format_selection=package_format_selection.value if package_format_selection is not None else None,
+            prefer_flags=list(prefer_flags) if prefer_flags is not None else None,
+            avoid_flags=list(avoid_flags) if avoid_flags is not None else None,
         )
     ]
 
@@ -197,6 +207,8 @@ async def solve_with_sparse_repodata(
     package_format_selection: PackageFormatSelection = PackageFormatSelection.PREFER_CONDA,
     add_pip_as_python_dependency: bool = False,
     timestamp_policy: TimestampPolicy = "require-timestamp",
+    prefer_flags: Sequence[str] | None = None,
+    avoid_flags: Sequence[str] | None = None,
 ) -> list[RepoDataRecord]:
     """
     Resolve the dependencies and return the `RepoDataRecord`s
@@ -267,6 +279,12 @@ async def solve_with_sparse_repodata(
         package_format_selection: Defines which package formats are selected
         add_pip_as_python_dependency: Add `pip` as a dependency of Python 2 and 3
             package records before solving.
+        prefer_flags: Flag matchers (for example `"debug"` or `"cuda:*"`) for build
+            variants to prefer. When several variants of the same version are
+            available, the solver picks one that carries a matching flag, and falls
+            back to the others when none does. A higher version always wins.
+        avoid_flags: Flag matchers for build variants to avoid. The solver picks a
+            variant without a matching flag when one exists, and falls back otherwise.
 
     Returns:
         Resolved list of `RepoDataRecord`s.
@@ -317,6 +335,8 @@ async def solve_with_sparse_repodata(
             strategy=strategy,
             timestamp_policy=timestamp_policy,
             add_pip_as_python_dependency=add_pip_as_python_dependency,
+            prefer_flags=list(prefer_flags) if prefer_flags is not None else None,
+            avoid_flags=list(avoid_flags) if avoid_flags is not None else None,
             constraints=[
                 constraint._match_spec
                 if isinstance(constraint, MatchSpec)
