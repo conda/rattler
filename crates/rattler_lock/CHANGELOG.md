@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.1](https://github.com/conda/rattler/compare/rattler_lock-v0.36.0...rattler_lock-v0.36.1) - 2027-01-02
+
+### Other
+
+- update Cargo.toml dependencies
+
 ## [0.36.0](https://github.com/conda/rattler/compare/rattler_lock-v0.35.2...rattler_lock-v0.36.0) - 2026-12-17
 
 ### Added
