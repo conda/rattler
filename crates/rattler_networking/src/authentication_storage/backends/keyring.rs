@@ -30,8 +30,38 @@ fn configure_platform_default_store() -> Result<(), KeyringAuthenticationStorage
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 fn configure_platform_default_store() -> Result<(), KeyringAuthenticationStorageError> {
-    keyring_core::set_default_store(dbus_secret_service_keyring_store::Store::new()?);
-    Ok(())
+    use std::{
+        sync::OnceLock,
+        time::{Duration, Instant},
+    };
+
+    // On headless machines the session bus or the secret service may never
+    // answer. The attempt is not repeated, because every host that is looked up
+    // would have to wait for it again.
+    static FAILURE: OnceLock<Option<String>> = OnceLock::new();
+    let failure = FAILURE.get_or_init(|| {
+        let start = Instant::now();
+        let config = HashMap::from([("connect-timeout", "5")]);
+        match dbus_secret_service_keyring_store::Store::new_with_configuration(&config) {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                None
+            }
+            Err(err) => {
+                // Without a session bus this fails immediately, which is common.
+                if start.elapsed() >= Duration::from_secs(1) {
+                    tracing::warn!(
+                        "the system keyring does not respond, credentials stored in it are not used: {err}"
+                    );
+                }
+                Some(err.to_string())
+            }
+        }
+    });
+    match failure {
+        None => Ok(()),
+        Some(err) => Err(keyring_core::Error::NoStorageAccess(err.as_str().into()).into()),
+    }
 }
 
 #[cfg(not(any(
