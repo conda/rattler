@@ -16,7 +16,7 @@ use reqwest::{
     header::{HeaderMap, HeaderValue},
 };
 use retry_policies::{RetryDecision, RetryPolicy};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, PersistError};
 use tokio_util::io::StreamReader;
 use tracing::{Level, instrument};
 use url::Url;
@@ -510,11 +510,9 @@ pub async fn fetch_repo_data(
     // Persist the file to its final destination
     let repo_data_destination_path = repo_data_json_path.clone();
     let repo_data_json_metadata = tokio::task::spawn_blocking(move || {
-        let file = temp_file
-            .persist(repo_data_destination_path.clone())
-            .map_err(|e| {
-                FetchRepoDataError::FailedToPersistTemporaryFile(e, repo_data_destination_path)
-            })?;
+        let file = replace_file(temp_file, &repo_data_destination_path).map_err(|e| {
+            FetchRepoDataError::FailedToPersistTemporaryFile(e, repo_data_destination_path)
+        })?;
 
         // Determine the last modified date and size of the repodata.json file. We store
         // these values in the cache to link the cache to the corresponding
@@ -557,6 +555,37 @@ pub async fn fetch_repo_data(
             CacheResult::CacheNotPresent
         },
     })
+}
+
+/// Moves `temp_file` to `path` and replaces the file that is there, also when
+/// that file is still in use.
+#[cfg(not(windows))]
+fn replace_file(temp_file: NamedTempFile, path: &Path) -> Result<std::fs::File, PersistError> {
+    temp_file.persist(path)
+}
+
+/// Moves `temp_file` to `path` and replaces the file that is there, also when
+/// that file is still in use.
+///
+/// [`NamedTempFile::persist`] cannot replace a file that is open or memory
+/// mapped, for example by another process that uses the same cache.
+/// [`std::fs::rename`] can, because it uses POSIX semantics where Windows
+/// supports them. Whoever uses the old file keeps its old content.
+#[cfg(windows)]
+fn replace_file(temp_file: NamedTempFile, path: &Path) -> Result<std::fs::File, PersistError> {
+    let (file, temp_path) = temp_file.keep()?;
+    match std::fs::rename(&temp_path, path) {
+        Ok(()) => Ok(file),
+        Err(error) => {
+            // The temporary file must still be deleted.
+            let temp_path = tempfile::TempPath::try_from_path(temp_path)
+                .expect("the path of a temporary file is absolute");
+            Err(PersistError {
+                error,
+                file: NamedTempFile::from_parts(file, temp_path),
+            })
+        }
+    }
 }
 
 /// Streams and decodes the response to a new temporary file in the given
@@ -1295,6 +1324,46 @@ mod test {
         .unwrap();
 
         assert_matches!(cache_result, CacheResult::CacheOutdated);
+    }
+
+    /// Another process can use the cached file for a long time, because
+    /// `SparseRepoData` keeps it memory mapped.
+    #[cfg(feature = "sparse")]
+    #[tokio::test]
+    async fn outdated_cache_is_replaced_while_it_is_in_use() {
+        const NEW_REPO_DATA: &str = r#"{"packages": {}}"#;
+
+        let subdir_path = TempDir::new().unwrap();
+        std::fs::write(subdir_path.path().join("repodata.json"), FAKE_REPO_DATA).unwrap();
+        let server = SimpleChannelServer::new(subdir_path.path()).await;
+        let cache_dir = TempDir::new().unwrap();
+        let fetch = || {
+            fetch_repo_data(
+                server.url(),
+                LazyClient::default(),
+                cache_dir.path().to_owned(),
+                FetchRepoDataOptions {
+                    cache_action: crate::fetch::CacheAction::NoCache,
+                    ..FetchRepoDataOptions::default()
+                },
+                None,
+            )
+        };
+
+        let path = fetch().await.unwrap().repo_data_json_path;
+        let in_use = crate::sparse::SparseRepoData::from_file(
+            rattler_conda_types::Channel::from_url(server.url()),
+            "noarch",
+            &path,
+            None,
+        )
+        .unwrap();
+
+        std::fs::write(subdir_path.path().join("repodata.json"), NEW_REPO_DATA).unwrap();
+        assert_eq!(fetch().await.unwrap().repo_data_json_path, path);
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), NEW_REPO_DATA);
+        drop(in_use);
     }
 
     #[tracing_test::traced_test]
