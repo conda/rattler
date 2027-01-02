@@ -394,10 +394,13 @@ pub fn link_file(
             Err(LinkFileError::FailedToReadSymlink(io) | LinkFileError::FailedToLink(_, io))
                 if io.kind() == ErrorKind::NotFound =>
             {
-                tracing::warn!(
-                    "skipping symlink entry '{}': source missing in package cache (likely skipped during extraction)",
-                    path_json_entry.relative_path
-                );
+                // If the symlink itself exists, its target may be in another package.
+                if !source_path.is_symlink() {
+                    tracing::warn!(
+                        "skipping symlink entry '{}': source missing in package cache (likely skipped during extraction)",
+                        path_json_entry.relative_path
+                    );
+                }
                 return Ok(None);
             }
             Err(e) => return Err(e),
@@ -727,6 +730,59 @@ fn copy_symlink_target_to_destination(
 ) -> Result<LinkMethod, LinkFileError> {
     let resolved = fs::canonicalize(source_path).map_err(LinkFileError::FailedToReadSymlink)?;
     copy_to_destination(&resolved, destination_path)
+}
+
+/// A symlink that has to be copied, but whose target is not in the same package.
+/// The target can only be copied after all packages are linked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingSymlinkCopy {
+    /// The target of the symlink, relative to the prefix.
+    pub target: PathBuf,
+    /// Where to copy the target to, relative to the prefix.
+    pub destination: PathBuf,
+}
+
+/// Copies the targets of symlinks that were not available when their package was
+/// linked. Targets that are missing or outside the prefix are skipped.
+pub(crate) fn copy_pending_symlinks(
+    mut pending: Vec<PendingSymlinkCopy>,
+    target_prefix: &Path,
+) -> Result<(), (PathBuf, LinkFileError)> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let prefix = fs::canonicalize(target_prefix).map_err(|err| {
+        (
+            target_prefix.to_path_buf(),
+            LinkFileError::FailedToReadSymlink(err),
+        )
+    })?;
+
+    // The target can be another pending symlink, so continue while that helps.
+    loop {
+        let mut remaining = Vec::new();
+        let pending_count = pending.len();
+        for copy in pending {
+            match fs::canonicalize(prefix.join(&copy.target)) {
+                Ok(source) if source.starts_with(&prefix) && source.is_file() => {
+                    copy_to_destination(&source, &prefix.join(&copy.destination))
+                        .map_err(|err| (copy.destination, err))?;
+                }
+                _ => remaining.push(copy),
+            }
+        }
+        if remaining.is_empty() || remaining.len() == pending_count {
+            for copy in remaining {
+                tracing::warn!(
+                    "skipping symlink '{}': its target '{}' is not a file in the prefix",
+                    copy.destination.display(),
+                    copy.target.display()
+                );
+            }
+            return Ok(());
+        }
+        pending = remaining;
+    }
 }
 
 fn symlink(source_path: &Path, destination_path: &Path) -> std::io::Result<()> {

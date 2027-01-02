@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::link::PendingSymlinkCopy;
 use path_resolver::{FromClobbers, PathResolver};
 use rattler_conda_types::{
     PackageName, PackageRecord, PrefixRecord,
@@ -66,6 +67,9 @@ pub struct ClobberRegistry {
     /// Path to clobbered package files that we want to move from the
     /// next winner in clobbers after previous was removed.
     to_add: FromClobbers,
+
+    /// Symlinks to copy once all packages are linked.
+    pub(crate) pending_symlink_copies: Vec<PendingSymlinkCopy>,
 }
 
 impl ClobberRegistry {

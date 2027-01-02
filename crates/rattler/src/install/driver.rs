@@ -15,6 +15,7 @@ use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
 use super::{
     Transaction, TransactionOperation,
     clobber_registry::{ClobberError, ClobberMode, ClobberRegistry, ClobberedPath},
+    link::{LinkFileError, copy_pending_symlinks},
     link_script::{PrePostLinkError, PrePostLinkResult},
     unlink::{UnlinkError, recursively_remove_empty_directories},
 };
@@ -76,6 +77,10 @@ pub enum PostProcessingError {
     /// Clobbering was detected and the clobber mode is set to error.
     #[error("{} file(s) are provided by multiple packages", .0.len())]
     ClobberingDetected(HashMap<PathBuf, ClobberedPath>),
+
+    /// Failed to copy the target of a symlink to a file of another package.
+    #[error("failed to link '{0}'")]
+    FailedToCopySymlinkTarget(PathBuf, #[source] LinkFileError),
 }
 
 impl InstallDriverBuilder {
@@ -237,6 +242,11 @@ impl InstallDriver {
         target_prefix: &Prefix,
         reporter: Option<&dyn crate::install::installer::Reporter>,
     ) -> Result<PostProcessResult, PostProcessingError> {
+        // Before unclobbering, because that can move the destination.
+        let pending = std::mem::take(&mut self.clobber_registry().pending_symlink_copies);
+        copy_pending_symlinks(pending, target_prefix)
+            .map_err(|(path, err)| PostProcessingError::FailedToCopySymlinkTarget(path, err))?;
+
         let prefix_records: Vec<PrefixRecord> = PrefixRecord::collect_from_prefix(target_prefix)
             .map_err(PostProcessingError::FailedToDetectInstalledPackages)?;
 
