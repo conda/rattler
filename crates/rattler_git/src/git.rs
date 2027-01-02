@@ -23,7 +23,7 @@ use url::Url;
 use crate::{
     GitError,
     sha::{GitOid, GitSha},
-    url::redact_credentials,
+    url::{redact_credentials_in_text, redacted},
 };
 
 /// A file indicates that if present, `git reset` has been done and a repo
@@ -129,7 +129,8 @@ impl GitLfs {
         filter: &LfsFilter,
     ) -> Result<bool, GitError> {
         let remote = Self::remote_url(url);
-        tracing::debug!("fetching LFS objects for {remote} at {revision}");
+        let redacted_remote = redact_credentials_in_text(&remote);
+        tracing::debug!("fetching LFS objects for {redacted_remote} at {revision}");
 
         let mut command = self.cmd();
         command.arg("fetch");
@@ -143,9 +144,15 @@ impl GitLfs {
             .output()?;
         if !output.status.success() {
             let stderr = String::from_utf8(output.stderr)?;
-            return Err(GitError::LfsFetch(remote.into_owned(), stderr));
+            return Err(GitError::LfsFetch(
+                redacted_remote,
+                redact_credentials_in_text(&stderr),
+            ));
         }
-        tracing::debug!("git lfs fetch output: {:?}", output);
+        tracing::debug!(
+            "git lfs fetch output: {}",
+            redact_credentials_in_text(&format!("{output:?}"))
+        );
 
         // `git lfs fsck` supports exclusions but not includes. A successful
         // filtered fetch is therefore the best available validation for a subset;
@@ -183,8 +190,8 @@ fn git_output(cmd: &mut Command) -> Result<std::process::Output, GitError> {
             .collect::<Vec<_>>()
             .join(" ");
         return Err(GitError::Command(
-            args,
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            redact_credentials_in_text(&args),
+            redact_credentials_in_text(String::from_utf8_lossy(&output.stderr).trim()),
         ));
     }
     Ok(output)
@@ -477,10 +484,8 @@ impl GitRemote {
     }
 
     /// The URL of this remote without credentials, for diagnostics.
-    fn redacted_url(&self) -> Url {
-        let mut url = self.url.clone();
-        redact_credentials(&mut url);
-        url
+    pub(crate) fn redacted_url(&self) -> Url {
+        redacted(&self.url)
     }
 }
 
@@ -635,8 +640,7 @@ impl LfsCheckout {
             return Self::Smudge { pin: None };
         }
         if database.lfs_ready != Some(true) {
-            let mut source_url = source_url.clone();
-            redact_credentials(&mut source_url);
+            let source_url = redacted(source_url);
             tracing::warn!(
                 "skipping the git-lfs smudge filter for `{source_url}` because offline mode \
                  is enabled and no validated LFS objects are cached locally; LFS-tracked \
@@ -971,7 +975,10 @@ impl GitRepository {
 
             if !output.status.success() {
                 let stderr = String::from_utf8(output.stderr)?;
-                return Err(GitError::SubmoduleUrl(key.to_string(), stderr));
+                return Err(GitError::SubmoduleUrl(
+                    key.to_string(),
+                    redact_credentials_in_text(&stderr),
+                ));
             }
         }
 
@@ -1437,9 +1444,15 @@ impl GitRemote {
                     repository: self.redacted_url().to_string(),
                 });
             }
-            return Err(GitError::Fetch(url.to_string(), stderr));
+            return Err(GitError::Fetch(
+                self.redacted_url().to_string(),
+                redact_credentials_in_text(&stderr),
+            ));
         }
-        tracing::debug!("git fetch output: {:?}", output);
+        tracing::debug!(
+            "git fetch output: {}",
+            redact_credentials_in_text(&format!("{output:?}"))
+        );
         Ok(())
     }
 
@@ -1508,25 +1521,25 @@ impl GitRemote {
         // else
         let mut pieces = url.path_segments().ok_or_else(|| {
             GitError::GitUrlFormat(
-                url.as_str().to_string(),
+                self.redacted_url().to_string(),
                 "no path segments on url".to_string(),
             )
         })?;
         let username = pieces.next().ok_or_else(|| {
             GitError::GitUrlFormat(
-                url.as_str().to_string(),
+                self.redacted_url().to_string(),
                 "couldn't find username or organisation name".to_string(),
             )
         })?;
         let repository = pieces.next().ok_or_else(|| {
             GitError::GitUrlFormat(
-                url.as_str().to_string(),
+                self.redacted_url().to_string(),
                 "couldn't find repository name".to_string(),
             )
         })?;
         if pieces.next().is_some() {
             return Err(GitError::GitUrlFormat(
-                url.as_str().to_string(),
+                self.redacted_url().to_string(),
                 "too many segments in the url".to_string(),
             ));
         }

@@ -7,6 +7,7 @@ use ::url::Url;
 pub use git::{CheckoutOptions, LfsFilter};
 use git::{GitBinaryError, GitReference};
 use sha::{GitSha, OidParseError};
+use url::redacted;
 
 pub mod credentials;
 pub mod git;
@@ -123,7 +124,7 @@ impl TryFrom<Url> for GitUrl {
                     "branch" => reference = GitReference::Branch(suffix),
                     "rev" => reference = GitReference::from_rev(suffix),
                     // a custom reference type is not supported
-                    _ => return Err(OidParseError::UrlParse(url.to_string())),
+                    _ => return Err(OidParseError::UrlParse(redacted(&url).to_string())),
                 }
             } else {
                 // try to guess it
@@ -171,6 +172,7 @@ impl std::fmt::Display for GitUrl {
     }
 }
 
+/// The URLs passed to the reporter do not contain credentials.
 pub trait Reporter: Send + Sync {
     /// Callback to invoke when a repository checkout begins.
     fn on_checkout_start(&self, url: &Url, rev: &str) -> usize;

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 use url::Url;
 
-use crate::url::RepositoryUrl;
+use crate::url::{RepositoryUrl, redacted};
 
 /// Global authentication cache.
 ///
@@ -35,7 +35,7 @@ impl GitStore {
 /// Returns `true` if the store was updated.
 pub fn store_credentials_from_url(url: &Url) -> bool {
     if let Some(credentials) = Credentials::from_url(url) {
-        tracing::debug!("Caching credentials for {url}");
+        tracing::debug!("Caching credentials for {}", redacted(url));
         GIT_STORE.insert(RepositoryUrl::new(url), credentials);
         true
     } else {
