@@ -115,6 +115,23 @@ pub enum NamedChannelOrUrl {
 }
 
 impl NamedChannelOrUrl {
+    /// Returns a normalized copy of this [`NamedChannelOrUrl`].
+    ///
+    /// For [`NamedChannelOrUrl::Url`], this strips any trailing `/` from the
+    /// URL's path while preserving the query and fragment, so that URLs
+    /// differing only by a trailing slash compare equal under `Eq` and `Hash`.
+    pub fn normalized(&self) -> Self {
+        match self {
+            NamedChannelOrUrl::Url(url) => {
+                let mut url = url.clone();
+                let path = url.path().trim_end_matches('/').to_string();
+                url.set_path(&path);
+                NamedChannelOrUrl::Url(url)
+            }
+            NamedChannelOrUrl::Name(_) | NamedChannelOrUrl::Path(_) => self.clone(),
+        }
+    }
+
     /// Returns the string representation of the channel.
     ///
     /// This method ensures that if the channel is a url, it does not end with a
@@ -161,7 +178,10 @@ impl NamedChannelOrUrl {
 
 impl Display for NamedChannelOrUrl {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.as_str())
+        match self {
+            NamedChannelOrUrl::Url(_) => write!(f, "{}", self.normalized().as_str()),
+            _ => write!(f, "{}", self.as_str()),
+        }
     }
 }
 
@@ -946,5 +966,50 @@ mod tests {
             channel.base_url,
             named.into_channel(&channel_config).unwrap().base_url
         );
+    }
+
+    #[test]
+    fn test_named_channel_or_url_normalized() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        fn hash_of<T: Hash>(t: &T) -> u64 {
+            let mut s = DefaultHasher::new();
+            t.hash(&mut s);
+            s.finish()
+        }
+
+        let a = NamedChannelOrUrl::from_str("https://repo.example.com/ch/").unwrap();
+        let b = NamedChannelOrUrl::from_str("https://repo.example.com/ch").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a.normalized(), b.normalized());
+        assert_eq!(hash_of(&a.normalized()), hash_of(&b.normalized()));
+        assert_eq!(a.to_string(), b.to_string());
+
+        let q_with_slash =
+            NamedChannelOrUrl::from_str("https://repo.example.com/ch/?t=1#frag").unwrap();
+        let q_no_slash =
+            NamedChannelOrUrl::from_str("https://repo.example.com/ch?t=1#frag").unwrap();
+        assert_ne!(q_with_slash, q_no_slash);
+        assert_eq!(q_with_slash.normalized(), q_no_slash.normalized());
+        assert_eq!(
+            hash_of(&q_with_slash.normalized()),
+            hash_of(&q_no_slash.normalized())
+        );
+        assert_eq!(
+            q_with_slash.to_string(),
+            "https://repo.example.com/ch?t=1#frag"
+        );
+        assert_eq!(q_with_slash.to_string(), q_no_slash.to_string());
+
+        let root_a = NamedChannelOrUrl::from_str("https://repo.example.com/").unwrap();
+        let root_b = NamedChannelOrUrl::from_str("https://repo.example.com").unwrap();
+        assert_eq!(root_a.normalized(), root_b.normalized());
+
+        let name = NamedChannelOrUrl::from_str("conda-forge").unwrap();
+        assert_eq!(name.normalized(), name);
+
+        let path = NamedChannelOrUrl::from_str("./local-channel/").unwrap();
+        assert_eq!(path.normalized(), path);
     }
 }
